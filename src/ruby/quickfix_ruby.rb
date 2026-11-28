@@ -63,11 +63,25 @@ module Quickfix
 	# or its thread has ended because block() raised -- a failed start still surfaces
 	# when the returned thread is joined (#123). m_stop is atomic, so isStopped reads
 	# it without a race.
+	# block() runs through rb_thread_call_without_gvl2, which skips the call when an
+	# interrupt is already pending on the thread and so returns without running it. For
+	# a Thread#kill or raise that is intended -- let it end the thread -- but for any
+	# other pending interrupt it would leave the transport silently unstarted (#219),
+	# so the wrapped block() returns false on such a skip. Retry here: the Ruby VM
+	# delivers a pending kill or raise at this loop edge (ending the thread) and clears
+	# a benign interrupt, so the next attempt runs. Re-dispatching block() re-checks the
+	# receiver, so a transport deleted between attempts raises rather than running
+	# through a freed pointer.
 	class Initiator
 		def start
 			@quickfixThread = Thread.new { block() }
 			sleep 0.0001 while isStopped && @quickfixThread.alive?
 			@quickfixThread
+		end
+
+		alias_method :__quickfix_block, :block
+		def block
+			nil while __quickfix_block == false
 		end
 	end
 
@@ -76,6 +90,11 @@ module Quickfix
 			@quickfixThread = Thread.new { block() }
 			sleep 0.0001 while isStopped && @quickfixThread.alive?
 			@quickfixThread
+		end
+
+		alias_method :__quickfix_block, :block
+		def block
+			nil while __quickfix_block == false
 		end
 	end
 

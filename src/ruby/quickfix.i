@@ -75,8 +75,15 @@ QUICKFIX_RUBY_EXCEPTION
     {
       $cleanup
       raiseCaught(caught);
+      SWIG_fail;
     }
-    SWIG_fail;
+    // Nothing was caught, so block() did not run: an interrupt was pending when
+    // rb_thread_call_without_gvl2 was called, and it returns without running the
+    // call then (#219). Return false so Quickfix::Initiator#block retries, where
+    // the Ruby VM first delivers a pending Thread#kill or raise -- ending the
+    // thread, which a skip here is meant to allow -- and otherwise clears the
+    // interrupt, so a routine one does not leave the transport silently unstarted.
+    return Qfalse;
   }
   redeliverKill();
 }
@@ -97,8 +104,15 @@ QUICKFIX_RUBY_EXCEPTION
     {
       $cleanup
       raiseCaught(caught);
+      SWIG_fail;
     }
-    SWIG_fail;
+    // Nothing was caught, so block() did not run: an interrupt was pending when
+    // rb_thread_call_without_gvl2 was called, and it returns without running the
+    // call then (#219). Return false so Quickfix::Acceptor#block retries, where
+    // the Ruby VM first delivers a pending Thread#kill or raise -- ending the
+    // thread, which a skip here is meant to allow -- and otherwise clears the
+    // interrupt, so a routine one does not leave the transport silently unstarted.
+    return Qfalse;
   }
   redeliverKill();
 }
