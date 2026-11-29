@@ -7048,16 +7048,36 @@ public class quickfixJNI {
     jself.onLogout(SessionID.swigShare(arg0));
   }
   public static void SwigDirector_Application_toAdmin(Application jself, long arg0, long arg1) {
-    jself.toAdmin(new Message(arg0, false), SessionID.swigShare(arg1));
+    Message swigCallbackMessage = Views.beginCallback(new Message(arg0, false));
+    try {
+      jself.toAdmin(swigCallbackMessage, SessionID.swigShare(arg1));
+    } finally {
+      Views.endCallback(swigCallbackMessage);
+    }
   }
   public static void SwigDirector_Application_toApp(Application jself, long arg0, long arg1) {
-    jself.toApp(new Message(arg0, false), SessionID.swigShare(arg1));
+    Message swigCallbackMessage = Views.beginCallback(new Message(arg0, false));
+    try {
+      jself.toApp(swigCallbackMessage, SessionID.swigShare(arg1));
+    } finally {
+      Views.endCallback(swigCallbackMessage);
+    }
   }
   public static void SwigDirector_Application_fromAdmin(Application jself, long arg0, long arg1) {
-    jself.fromAdmin(new Message(arg0, false), SessionID.swigShare(arg1));
+    Message swigCallbackMessage = Views.beginCallback(new Message(arg0, false));
+    try {
+      jself.fromAdmin(swigCallbackMessage, SessionID.swigShare(arg1));
+    } finally {
+      Views.endCallback(swigCallbackMessage);
+    }
   }
   public static void SwigDirector_Application_fromApp(Application jself, long arg0, long arg1) {
-    jself.fromApp(new Message(arg0, false), SessionID.swigShare(arg1));
+    Message swigCallbackMessage = Views.beginCallback(new Message(arg0, false));
+    try {
+      jself.fromApp(swigCallbackMessage, SessionID.swigShare(arg1));
+    } finally {
+      Views.endCallback(swigCallbackMessage);
+    }
   }
 
   private final static native void swig_module_init();

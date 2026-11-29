@@ -469,7 +469,10 @@ inline FIX::SessionID *share(const FIX::SessionID &sessionID)
  * <ul>
  * <li>A {@link Message} passed in is the engine's, valid only until the callback returns: the engine reuses it
  * for the next message. Read it there (a generated class's {@code view} does so without copying), or keep a
- * copy, {@code new Message(message)}; never the argument itself.</li>
+ * copy, {@code new Message(message)}; never the argument itself, nor a view of it ({@code getHeader},
+ * {@code getGroupRef}, a {@code view}), which are ended when the callback returns and throw
+ * {@link NullPointerException} if used after (#199). A hand-off to another thread must copy inside the callback:
+ * no lock covers a view another thread still reads as the callback returns.</li>
  * <li>The FIX exceptions the engine expects of a callback -- {@link FieldNotFound}, {@link IncorrectTagValue}
  * and {@link IncorrectDataFormat} from {@code fromApp} or {@code fromAdmin}, {@link UnsupportedMessageType} from
  * {@code fromApp}, {@link RejectLogon} from {@code fromAdmin}, {@link DoNotSend} from {@code toApp} -- are
@@ -657,11 +660,16 @@ QUICKFIX_VIEWS_EXCEPTION(FIX::Message::setBytes, QuickfixViews::beforeClearingMe
 // A view of an object that a call from Java can destroy is also registered, and that call ends it first (#196;
 // Views, and QuickfixViews below): a group's view always, and a header's, a trailer's, a SessionSettings
 // dictionary's or a generated class's view() of a message when Java can destroy what it views.
+// A view taken through a callback's message proxy, which owns nothing, is instead tied to the proxy and ended
+// when the callback returns (#199; Views.beginCallback/endCallback, wired by swig.sh into the director glue).
 %typemap(javacode) FIX::FieldMap %{
   // What this proxy is a view into, if anything: kept reachable while this is (#194).
   protected Object swigOwner;
   // Whether this is a view the binding registered (#196; Views).
   transient boolean swigRegistered;
+  // A callback's message proxy, and each view taken through it, hold the views to end when the callback returns
+  // here (#199; a Views.CallbackViews set by Views.beginCallback/tieCallback); null for any other proxy.
+  transient Object swigCallbackViews;
 %}
 %typemap(javacode) FIX::Dictionary %{
   // What this proxy is a view into, if anything: kept reachable while this is (#194).

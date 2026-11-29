@@ -52,6 +52,9 @@ public class FieldMap {
   protected Object swigOwner;
   // Whether this is a view the binding registered (#196; Views).
   transient boolean swigRegistered;
+  // A callback's message proxy, and each view taken through it, hold the views to end when the callback returns
+  // here (#199; a Views.CallbackViews set by Views.beginCallback/tieCallback); null for any other proxy.
+  transient Object swigCallbackViews;
 
   public FieldMap(SWIGTYPE_p_message_order order) {
     this(quickfixJNI.new_FieldMap__SWIG_1(SWIGTYPE_p_message_order.getCPtr(order)), true);

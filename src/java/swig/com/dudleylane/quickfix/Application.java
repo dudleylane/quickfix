@@ -15,7 +15,10 @@ package com.dudleylane.quickfix;
  * <ul>
  * <li>A {@link Message} passed in is the engine's, valid only until the callback returns: the engine reuses it
  * for the next message. Read it there (a generated class's {@code view} does so without copying), or keep a
- * copy, {@code new Message(message)}; never the argument itself.</li>
+ * copy, {@code new Message(message)}; never the argument itself, nor a view of it ({@code getHeader},
+ * {@code getGroupRef}, a {@code view}), which are ended when the callback returns and throw
+ * {@link NullPointerException} if used after (#199). A hand-off to another thread must copy inside the callback:
+ * no lock covers a view another thread still reads as the callback returns.</li>
  * <li>The FIX exceptions the engine expects of a callback -- {@link FieldNotFound}, {@link IncorrectTagValue}
  * and {@link IncorrectDataFormat} from {@code fromApp} or {@code fromAdmin}, {@link UnsupportedMessageType} from
  * {@code fromApp}, {@link RejectLogon} from {@code fromAdmin}, {@link DoNotSend} from {@code toApp} -- are

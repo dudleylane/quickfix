@@ -456,8 +456,10 @@ public class EndedViewTests {
 
     /**
      * Which views are registered: a group's always; a header's, a trailer's or a dictionary's when Java can destroy
-     * what it views. Through a proxy that owns nothing, such as a callback's message, a header view is not
-     * registered, and its message's delete() cannot end it: this records that limit (#199), which README states.
+     * what it views. The Unowned proxy below owns nothing and is not a callback's, so its header view is not
+     * registered and nothing ends it. A callback's message proxy owns nothing either, but the binding ties the views
+     * taken through it to the proxy and ends them when the callback returns (#199, CallbackViewTests) -- by the
+     * proxy, not by registration, so this test, which makes no callback, is unaffected.
      */
     public void testWhatIsRegistered() {
         Message owned = message();

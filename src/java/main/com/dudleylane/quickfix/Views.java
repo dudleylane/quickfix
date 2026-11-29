@@ -30,21 +30,94 @@ final class Views {
     static <T extends FieldMap> T group(T view, long cPtr) {
         register(view, cPtr, true);
         view.swigRegistered = true;
+        tieCallback(view.swigOwner, view);
         return view;
     }
 
     /**
      * A view into owner -- its header, its trailer, or a generated class's view() of it: registered when a call from
      * Java can destroy owner, which is when owner's proxy owns its object or is itself a registered view. A
-     * callback's message is the engine's, and its proxy is neither, so a view taken through it is not registered,
-     * and lasts only as long as the callback (#199).
+     * callback's message proxy is the engine's and owns nothing, so a header, trailer or typed view taken through it
+     * is not registered; it is instead tied to the proxy and ended when the callback returns (#199, tieCallback).
      */
     static <T extends FieldMap> T into(FieldMap owner, T view, long cPtr) {
         if (owner.swigCMemOwn || owner.swigRegistered) {
             register(view, cPtr, false);
             view.swigRegistered = true;
         }
+        tieCallback(owner, view);
         return view;
+    }
+
+    // A callback's Message proxy (quickfixJNI's SwigDirector_Application_* glue, wrapped by swig.sh) is the engine's
+    // own object and owns nothing: the views taken through it -- a group's (group, above), a header's, a trailer's or
+    // a generated class's view() (into, above) -- point into a message the engine reuses on its next parse and frees
+    // when its thread exits, and no call from Java ends them. beginCallback gives the proxy a holder; tieCallback
+    // adds each view taken through it to that holder and propagates the holder, so views of views are held too;
+    // endCallback, in the glue's finally, ends those views and then the proxy when the callback returns. Tied by the
+    // proxy object, not by address, so a view of the script's own message that an outbound toApp/toAdmin aliases is
+    // left alone (#199). Unlike Python's and Ruby's bindings there is no GIL, so another thread holding the proxy can
+    // tie a view while the callback thread drains: the holder synchronises the two, and once drained it is closed, so
+    // a late tie ends its view at once rather than throwing out of the finally -- where it would replace the
+    // callback's own DoNotSend or RejectLogon, or reach exitOnCallbackError. A view in use on another thread as the
+    // callback returns is a race the holder cannot cover; README tells a hand-off to copy inside the callback.
+
+    // end() is never called while this holder's monitor is held: a view's delete() takes the view's own monitor, and a
+    // thread that holds that monitor and then takes a view (tieCallback) would deadlock the draining callback thread.
+    // So the flag is set under the lock and the views are ended outside it (#196's rule, which Views keeps throughout).
+    /** The views a callback's message proxy handed out, ended together when the callback returns; see above. */
+    private static final class CallbackViews {
+        private final ArrayList<FieldMap> views = new ArrayList<>();
+        private boolean closed;
+
+        void tie(FieldMap view) {
+            boolean ended;
+            synchronized (this) {
+                ended = closed;
+                if (!ended) {
+                    views.add(view);
+                }
+            }
+            if (ended) {
+                end(view); // the callback has returned: born ended, so a call through it throws, not reads freed memory
+            }
+        }
+
+        void close() {
+            synchronized (this) {
+                if (closed) {
+                    return;
+                }
+                closed = true;
+            }
+            // closed now, so tie() adds no more: the list is complete and stable, and ends outside the lock.
+            for (FieldMap view : views) {
+                end(view);
+            }
+            views.clear();
+        }
+    }
+
+    /** The glue marks a callback's message proxy here, before the callback; views taken through it are then tied. */
+    static Message beginCallback(Message proxy) {
+        proxy.swigCallbackViews = new CallbackViews();
+        return proxy;
+    }
+
+    /** The glue ends a callback's message proxy and the views taken through it here, in a finally, on return. */
+    static void endCallback(Message proxy) {
+        if (proxy.swigCallbackViews instanceof CallbackViews held) {
+            held.close();
+        }
+        end(proxy);
+    }
+
+    /** Ties view to owner's callback holder, if owner has one, and propagates the holder for views of views. */
+    private static void tieCallback(Object owner, FieldMap view) {
+        if (owner instanceof FieldMap map && map.swigCallbackViews instanceof CallbackViews held) {
+            held.tie(view);
+            view.swigCallbackViews = held;
+        }
     }
 
     /** One of owner's dictionaries: registered when owner's proxy owns its object. */
