@@ -1253,6 +1253,31 @@ def _quickfixClose(self, timeout=15.0):
 
 Initiator.close = _quickfixClose
 Acceptor.close = _quickfixClose
+
+# ~Acceptor (reactor) and its SSL and threaded twins run onLogout for every session still logged on, up into the
+# application (#204). A poll()-driven acceptor whose application refers back to it is an app<->transport cycle; the
+# cyclic GC collects it, and tp_clear can free the application proxy before ~Acceptor runs, so that onLogout reaches
+# freed memory (ASan: heap-use-after-free in FIX::Session::disconnect; a SEGV without it). PEP 442 runs this
+# finalizer before any tp_clear, so tear the transport down here: its onLogout then reaches a live application, and
+# the C++ object is gone before the proxies are cleared. nocycle shapes, which refcounting already tore down
+# cleanly, simply run the destroy from here instead, once. The teardown is the internal destroy, not close():
+# close() refuses inside a callback (#207), and a GC can fire this finalizer while an unrelated transport's callback
+# is on the thread's stack, where close() would refuse and leave the crash. The internal destroy refuses only an
+# active block() -- which a collectable transport cannot be -- clears the proxy pointer before the delete (so the
+# __swig_destroy__ that still follows is a no-op) and is idempotent, so a prior close() (_quickfixClosed) or a
+# half-constructed proxy (no C++ pointer) makes it a no-op. _destroy is bound at definition so a finalizer running
+# at interpreter exit, with the module globals part torn down, still finds it; try/except so it cannot raise there.
+# Acceptors only: an initiator's destructor calls no onLogout, and a logged-on initiator can be dropped with none.
+def _quickfixAcceptorDel(self, _destroy=_quickfixDestroyAcceptor):
+  try:
+    if getattr(self, '_quickfixClosed', False):
+      return
+    if _destroy(self) == 0:
+      self._quickfixClosed = True
+  except BaseException:
+    pass
+
+Acceptor.__del__ = _quickfixAcceptorDel
 %}
 
 %init %{
