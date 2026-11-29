@@ -280,6 +280,75 @@ struct InCallbackGuard
 };
 VALUE inCallback(VALUE) { return t_inCallback > 0 ? Qtrue : Qfalse; }
 
+// A callback is handed its Message as a proxy that owns nothing and points at the engine's own
+// object, which the engine reuses on the next parse or frees when the thread exits; the views taken
+// from it (its header, trailer, groups) point into that same object. Neither outlives the callback,
+// yet nothing ended one the Ruby code kept past the callback, so it read the next message or freed
+// memory (#199). Each running callback gets a frame on the callback thread's C stack: a director:in
+// flags the Message proxy into it, the view typemaps add the views taken from the proxy (through
+// views of views), and the frame ends them all when the callback returns -- so a kept proxy or view
+// raises ObjectPreviouslyDeleted instead. The frame lives on the stack, so the GC marks its proxy
+// (and, through the proxy, its views); it is destroyed where InCallbackGuard is, before any
+// rb_jump_tag, so it ends them on the normal, deferred-kill and C++-exception paths alike. The end
+// is quickfixEndView alone -- it only nulls a pointer, calling nothing that allocates, raises or
+// checks for interrupts, so it needs no redelivery and cannot land a tag the callback path drops.
+bool quickfixEndView(VALUE view); // with the view machinery below
+static ID quickfixCallbackRootId = 0;  // @quickfixCallbackRoot: the proxy a view came from, through views of views
+static ID quickfixCallbackViewsId = 0; // @quickfixCallbackViews: a proxy's list of views, ended with it on return
+
+struct CallbackFrame;
+thread_local CallbackFrame *t_callbackFrame = nullptr;
+struct CallbackFrame
+{
+  VALUE proxy = Qnil;
+  CallbackFrame *outer;
+  CallbackFrame() : outer(t_callbackFrame) { t_callbackFrame = this; }
+  ~CallbackFrame()
+  {
+    t_callbackFrame = outer;
+    if (proxy == Qnil)
+      return;
+    VALUE views = rb_attr_get(proxy, quickfixCallbackViewsId);
+    if (RB_TYPE_P(views, T_ARRAY))
+      for (long i = 0; i < RARRAY_LEN(views); ++i)
+        quickfixEndView(RARRAY_AREF(views, i));
+    quickfixEndView(proxy);
+  }
+  CallbackFrame(const CallbackFrame &) = delete;
+  CallbackFrame &operator=(const CallbackFrame &) = delete;
+};
+
+// A director:in calls this with the Message proxy it just made, to flag it into the running callback.
+// Each callback takes one Message, so one frame sees one proxy. A proxy made with no frame running --
+// none of the Application callbacks -- is left unflagged, as before.
+void quickfixBeginCallbackProxy(VALUE proxy)
+{
+  if (!t_callbackFrame)
+    return;
+  t_callbackFrame->proxy = proxy;
+  rb_ivar_set(proxy, quickfixCallbackRootId, proxy);
+}
+
+// The one place a view's owner is set (#194): it also ties the view to the callback proxy its owner
+// belongs to, if any, so the callback ends it (#199). The flag is on the Ruby proxy object, never a
+// C++ address, so a view of the script's own message -- a different object that may alias the
+// callback proxy's C++ Message on an outbound send -- is never tied, and survives.
+void quickfixOwnView(VALUE view, VALUE owner)
+{
+  rb_iv_set(view, "@quickfixOwner", owner);
+  VALUE root = rb_attr_get(owner, quickfixCallbackRootId);
+  if (!RTEST(root))
+    return;
+  rb_ivar_set(view, quickfixCallbackRootId, root);
+  VALUE views = rb_attr_get(root, quickfixCallbackViewsId);
+  if (!RB_TYPE_P(views, T_ARRAY))
+  {
+    views = rb_ary_new();
+    rb_ivar_set(root, quickfixCallbackViewsId, views);
+  }
+  rb_ary_push(views, view);
+}
+
 bool deferKill(VALUE error)
 {
   if (!FIXNUM_P(error) || FIX2INT(error) != killTag)
@@ -482,6 +551,7 @@ VALUE dispatcherLoop(VALUE)
         // Destroyed at the end of this scope, before finishDispatch and the
         // redeliverKill rb_jump_tag below, so a deferred kill cannot skip it.
         InCallbackGuard inCallbackGuard;
+        CallbackFrame callbackFrame;
         (*dispatch->callback)();
       }
       catch (...)
@@ -601,6 +671,7 @@ void withGvl(const std::function<void()> &callback)
   if (ruby_thread_has_gvl_p())
   {
     InCallbackGuard inCallbackGuard;
+    CallbackFrame callbackFrame;
     callback();
     return;
   }
@@ -626,6 +697,7 @@ void withGvl(const std::function<void()> &callback)
         try
         {
           InCallbackGuard inCallbackGuard;
+          CallbackFrame callbackFrame;
           c->callback();
         }
         catch (...)
@@ -915,13 +987,13 @@ private:
 %typemap(out, noblock=1) FIX::Header &getHeader, const FIX::Header &getHeader, FIX::Trailer &getTrailer,
                          const FIX::Trailer &getTrailer, const FIX::Dictionary &get {
   $result = SWIG_NewPointerObj(SWIG_as_voidptr($1), $descriptor, 0);
-  rb_iv_set($result, "@quickfixOwner", self);
+  quickfixOwnView($result, self);
 }
 // A group's view is also registered, so the calls that destroy its group can end it (#196, QuickfixViews below).
 // This runs after the method's own redeliverKill, so it raises what lands while it registers the view.
 %typemap(out, noblock=1) FIX::FieldMap &getGroupRef, FIX::FieldMap *getGroupPtr {
   $result = SWIG_NewPointerObj(SWIG_as_voidptr($1), $descriptor, 0);
-  rb_iv_set($result, "@quickfixOwner", self);
+  quickfixOwnView($result, self);
   if ($1)
   {
     bool registered = QuickfixViews::registerView($result, $1);
@@ -930,6 +1002,14 @@ private:
     if (!registered)
       rb_memerror();
   }
+}
+// A callback's Message proxy owns nothing and points at the engine's own message, reused on the next
+// parse (#199). Flag it into the running callback's frame, which ends it and the views taken from it
+// when the callback returns. The pointer and own flag (0) match SWIG's default director proxy; only
+// Application's four callbacks take a FIX::Message &, so only they are flagged.
+%typemap(directorin, noblock=1) FIX::Message &, const FIX::Message & {
+  $input = SWIG_NewPointerObj(SWIG_as_voidptr(&$1), $descriptor(FIX::Message *), 0);
+  quickfixBeginCallbackProxy($input);
 }
 %{
 // Ends a view: a proxy that owns nothing, of an object that is destroyed or about to be. Its pointer becomes null,
@@ -1586,6 +1666,10 @@ QUICKFIX_RUBY_EXIT_ON_ERROR(FIX::LogFactory::destroy)
 %}
 
 %init %{
+  // Interned once, so a callback frame's destructor -- which ends a kept proxy's views after the
+  // director's obj0 is gone -- reads them without ever allocating an id (#199).
+  quickfixCallbackRootId = rb_intern("@quickfixCallbackRoot");
+  quickfixCallbackViewsId = rb_intern("@quickfixCallbackViews");
   rb_define_module_function(mQuickfix, "_destroyInitiator", RUBY_METHOD_FUNC(destroyInitiator), 1);
   rb_define_module_function(mQuickfix, "_destroyAcceptor", RUBY_METHOD_FUNC(destroyAcceptor), 1);
   rb_define_module_function(mQuickfix, "_initiatorBlocking", RUBY_METHOD_FUNC(isInitiatorBlocking), 1);

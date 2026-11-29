@@ -394,8 +394,14 @@ keep past its owner and so read freed memory (#194):
   Ruby a call that ends a view also walks every view not yet collected. Registering a group view and ending it
   costs about 2 µs in Ruby and 0.6 µs in Java, more when several threads do so at once, and nothing measurable
   in Python; in Java, a header or trailer view of a message Java owns costs about 0.2 µs. A view of a callback's
-  message is valid only until the callback returns, which no call through the binding marks, so nothing ends
-  it: keep a copy instead (#199).
+  message is valid only until the callback returns: the engine reuses that message for the next one and frees the
+  groups it parsed. The Ruby binding ends the callback's message proxy and every view taken from it -- its header,
+  trailer, groups, and views of those -- when the callback returns, so one kept past it raises as a call through a
+  deleted object does rather than reading the reused message or freed memory (#199); a view of the script's own
+  message, which an outbound `toApp` or `toAdmin` aliases but is a separate object, is left untouched. To use a
+  callback's message after the callback returns, keep a copy (`Message.new(message)`), never the proxy or a view of
+  it. Python and Java do not yet end these, so there a kept view reads freed memory instead of raising -- copy the
+  message there too.
 - **A copy** where C++ returns `const`: `getFieldRef`, `getFieldPtr`, a `SessionID`'s getters, and Java's
   `getSessions()`. Writing it changes nothing else. Java's `DataDictionary.getGroupDictionary` returns a copy
   too, though C++ returns a pointer, because a dictionary replaces a group's dictionary when it reads or adds
