@@ -15,6 +15,8 @@ public class SocketInitiator extends SocketInitiatorBase implements AutoCloseabl
     public SocketInitiator(Application application, MessageStoreFactory storeFactory, SessionSettings settings) {
         super(application, storeFactory, settings);
         this.application = application;
+        application.swigRetainForTransport();
+        swigAppRetained = true;
         this.storeFactory = storeFactory;
         this.settings = settings;
         this.logFactory = null;
@@ -24,6 +26,8 @@ public class SocketInitiator extends SocketInitiatorBase implements AutoCloseabl
                   LogFactory logFactory) {
         super(application, storeFactory, settings, logFactory);
         this.application = application;
+        application.swigRetainForTransport();
+        swigAppRetained = true;
         this.storeFactory = storeFactory;
         this.settings = settings;
         this.logFactory = logFactory;
@@ -35,6 +39,7 @@ public class SocketInitiator extends SocketInitiatorBase implements AutoCloseabl
     // close() frees the transport only once nothing is inside it, and after close() a call does nothing.
     private int inFlight;
     private boolean closed;
+    private boolean swigAppRetained;
 
     private boolean enter() {
         synchronized (this) {
@@ -159,5 +164,9 @@ public class SocketInitiator extends SocketInitiatorBase implements AutoCloseabl
         closed = true;
         Transports.stopped(this);
         super.delete();
+        if (swigAppRetained) {
+            swigAppRetained = false;
+            application.swigReleaseForTransport();
+        }
     }
 }

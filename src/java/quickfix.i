@@ -487,6 +487,47 @@ inline FIX::SessionID *share(const FIX::SessionID &sessionID)
  */
 public class%}
 
+// #204: a logged-on acceptor's ~SocketAcceptor (and its SSL and threaded twins) calls this application's
+// onLogout from the acceptor proxy's own finalizer. Java does not order a cycle's finalizers, so the
+// application proxy's finalizer can run delete_Application -- freeing the C++ director the engine holds as
+// Application& -- before the acceptor's finalizer runs that onLogout, which then reads a freed director
+// (ASan: heap-use-after-free in FIX::Session::disconnect). Unlike the pin the Ruby binding needs, the Java
+// application object itself stays reachable while the acceptor's finalizer runs (its transport holds a strong
+// reference to it); only the two native deletes are unordered. So a use count orders them with no leak: each
+// transport retains the application when constructed and releases it after its own native delete, and the
+// application's native delete is deferred until the last release. The count is guarded by this, the monitor
+// delete() holds; release is strictly after the transport's super.delete(), so the count is > 0 for the whole
+// of every transport destructor and the director is freed (under the monitor, count 0) only once no transport
+// destructor can still be running.
+%typemap(javacode) FIX::Application %{
+  private int swigTransportUsers;
+  private boolean swigDeleteWaiting;
+
+  synchronized void swigRetainForTransport() {
+    ++swigTransportUsers;
+  }
+
+  synchronized void swigReleaseForTransport() {
+    if (--swigTransportUsers == 0 && swigDeleteWaiting) {
+      swigDeleteWaiting = false;
+      delete();
+    }
+  }
+%}
+%typemap(javadestruct, methodname="delete", methodmodifiers="public synchronized", parameters="") FIX::Application {
+    if (swigTransportUsers > 0) {
+      swigDeleteWaiting = true;
+      return;
+    }
+    if (swigCPtr != 0) {
+      if (swigCMemOwn) {
+        swigCMemOwn = false;
+        $jnicall;
+      }
+      swigCPtr = 0;
+    }
+  }
+
 // The transports are the hand-written classes in main/, which keep their arguments and register while
 // started (Transports); the SWIG classes they extend are not for direct use.
 %javamethodmodifiers FIX::SocketInitiator::SocketInitiator "protected";

@@ -62,6 +62,10 @@ public class Application {
   }
 
   public synchronized void delete() {
+    if (swigTransportUsers > 0) {
+      swigDeleteWaiting = true;
+      return;
+    }
     if (swigCPtr != 0) {
       if (swigCMemOwn) {
         swigCMemOwn = false;
@@ -84,6 +88,20 @@ public class Application {
   public void swigTakeOwnership() {
     swigCMemOwn = true;
     quickfixJNI.Application_change_ownership(this, swigCPtr, true);
+  }
+
+  private int swigTransportUsers;
+  private boolean swigDeleteWaiting;
+
+  synchronized void swigRetainForTransport() {
+    ++swigTransportUsers;
+  }
+
+  synchronized void swigReleaseForTransport() {
+    if (--swigTransportUsers == 0 && swigDeleteWaiting) {
+      swigDeleteWaiting = false;
+      delete();
+    }
   }
 
   public void onCreate(SessionID arg0) {
