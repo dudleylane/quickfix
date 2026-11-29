@@ -413,10 +413,10 @@ keep past its owner and so read freed memory (#194):
   `getSessions()`. Writing it changes nothing else. Java's `DataDictionary.getGroupDictionary` returns a copy
   too, though C++ returns a pointer, because a dictionary replaces a group's dictionary when it reads or adds
   that group again (#196); copying one of the largest groups takes about a millisecond, so keep the result.
-  Python's and Ruby's `DataDictionary.getGroup(message, field, delimiter, target)` likewise copies the group's
-  whole dictionary into `target` on every call, and costs the same for the largest FIX 5.0 SP2 groups, so keep
-  its result rather than calling it per message; `isGroup` and `getGroupDelimiter` answer the per-message
-  questions without a copy (#200).
+  Python's `DataDictionary.getGroup(msg, field, delim, pDataDictionary)` copies the group's whole dictionary into
+  `pDataDictionary`, and Ruby's `getGroup(msgType, group)` returns a `[delim, dictionary]` pair whose dictionary
+  is a copy, on every call -- the same cost for the largest FIX 5.0 SP2 groups -- so keep the result rather than
+  calling it per message; `isGroup` answers whether a field is a group without a copy (#200).
 - **The argument itself** where that is the result: `getField(field)` and `getGroup(..., group)`, as its own
   class.
 - **A view that ends with its transport**: a `Session` from `lookupSession`, `registerSession` or a transport's
