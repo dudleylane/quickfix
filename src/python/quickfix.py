@@ -61,6 +61,14 @@ class _SwigNonDynamicMeta(type):
 import weakref
 
 
+def _quickfix_own_view(val, self):
+    val._quickfixOwner = self
+    _views = getattr(self, '_quickfixCallbackViews', None)
+    if _views is not None:
+        _views.append(val.this)
+        val._quickfixCallbackViews = _views
+
+
 def _endView(view):
     return _quickfix._endView(view)
 class SwigPyIterator(object):
@@ -1313,14 +1321,14 @@ class FieldMap(object):
 
     def getGroupRef(self, num, tag):
         val = _quickfix.FieldMap_getGroupRef(self, num, tag)
-        val._quickfixOwner = self
+        _quickfix_own_view(val, self)
 
         return val
 
 
     def getGroupPtr(self, num, tag):
         val = _quickfix.FieldMap_getGroupPtr(self, num, tag)
-        val._quickfixOwner = self
+        _quickfix_own_view(val, self)
 
         return val
 
@@ -1478,14 +1486,14 @@ class Message(FieldMap):
 
     def getHeader(self, *args):
         val = _quickfix.Message_getHeader(self, *args)
-        val._quickfixOwner = self
+        _quickfix_own_view(val, self)
 
         return val
 
 
     def getTrailer(self, *args):
         val = _quickfix.Message_getTrailer(self, *args)
-        val._quickfixOwner = self
+        _quickfix_own_view(val, self)
 
         return val
 
@@ -7544,7 +7552,7 @@ class SessionSettings(object):
 
     def get(self, *args):
         val = _quickfix.SessionSettings_get(self, *args)
-        val._quickfixOwner = self
+        _quickfix_own_view(val, self)
 
         return val
 

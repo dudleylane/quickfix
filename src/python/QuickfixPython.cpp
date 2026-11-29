@@ -4260,6 +4260,72 @@ SWIGINTERNINLINE PyObject*
 }
 
 
+// #199: a callback's Message proxy (obj0 in the SwigDirector upcall) is a non-owning view of the engine's own
+// object. Inbound (fromApp/fromAdmin) it is Session::next's thread_local message, reused on the next parse and
+// freed when the thread exits; the group views taken from it point into parsed groups the next parse frees
+// (Message::clear -> FieldMap::clear). Nothing ended one the script kept past the callback -- the #196 registry,
+// keyed by a group's address, is driven only by a binding call that destroys the group, never by the engine's
+// own reuse. End the proxy and the views taken from it when the callback returns. By proxy, not by address:
+// outbound (toApp/toAdmin) obj0 may alias the script's own message, and a view the script took of its own message
+// is registered under the same group address, so ending by address would end a still-valid own-view (hazard B).
+// obj0 is a distinct Python object per callback; only views whose owner-chain roots at it carry its view list
+// (quickfix.py _quickfix_own_view), so an own-view, owned by the script's own Message, is left alone.
+//
+// The frame is declared in the directorin typemap, so it lives in the director's inner block: its destructor runs
+// after the callback with the GIL held (the SWIG_Python_Thread_Block from SWIG_PYTHON_THREAD_BEGIN_BLOCK is
+// declared first and released last) and obj0 alive (the frame, declared after obj0, is destroyed before it) -- on
+// the normal return, on the C++ throw throwToEngine makes for a FIX exception the engine expects (which has
+// already PyErr_Fetch'd the error, so none is set), and on the DirectorException the 'self' uninitialized check
+// raises with a Python error still set (which is why the destructor must not clear one). A non-FIX callback
+// exception ends the process through exitOnCallbackError's _exit, so a destructor skipped there is moot. The
+// destructor looks up nothing and cannot fail: it holds the view list itself, ends each view's proxy (a pointer
+// null via SWIG_Python_GetSwigThis, which raises nothing and sets no error) and obj0's, then empties the list.
+static PyObject *quickfixCallbackViewsName = nullptr; // interned "_quickfixCallbackViews"; %init sets it
+
+class QuickfixCallbackFrame
+{
+public:
+  explicit QuickfixCallbackFrame(PyObject *proxy) : m_proxy(proxy), m_views(nullptr)
+  {
+    if (!proxy || !quickfixCallbackViewsName)
+      return;
+    m_views = PyList_New(0);
+    if (!m_views)
+    {
+      PyErr_Clear();
+      return;
+    }
+    if (PyObject_SetAttr(proxy, quickfixCallbackViewsName, m_views) < 0)
+    {
+      PyErr_Clear();
+      Py_CLEAR(m_views); // no list to tie views to; the destructor still ends m_proxy
+    }
+  }
+  ~QuickfixCallbackFrame()
+  {
+    // GIL held, m_proxy alive. A Python error may be set (the 'self' uninitialized DirectorException unwinds
+    // through here); touch nothing that reads or clears it. quickfixEndView and PyList_* below do neither.
+    if (m_views)
+    {
+      Py_ssize_t n = PyList_GET_SIZE(m_views);
+      for (Py_ssize_t i = 0; i < n; ++i)
+        quickfixEndView(PyList_GET_ITEM(m_views, i)); // each is a view's `this` SwigPyObject
+      if (n)
+        PyList_SetSlice(m_views, 0, n, nullptr); // empty it, so no view's `this` outlives the callback
+      Py_CLEAR(m_views);
+    }
+    if (m_proxy)
+      quickfixEndView(m_proxy);
+  }
+  QuickfixCallbackFrame(const QuickfixCallbackFrame &) = delete;
+  QuickfixCallbackFrame &operator=(const QuickfixCallbackFrame &) = delete;
+
+private:
+  PyObject *m_proxy; // borrowed: obj0 outlives the frame (destroyed after it)
+  PyObject *m_views; // owned
+};
+
+
 #include <set>
 namespace QuickfixBlocking
 {
@@ -7963,7 +8029,8 @@ void SwigDirector_Application::toAdmin(FIX::Message &arg0,FIX::SessionID const &
   QuickfixInCallback::Guard _qfInCallbackGuard;
   {
     swig::SwigVar_PyObject obj0;
-    obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(&arg0), SWIGTYPE_p_FIX__Message,  0 );
+    obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(&arg0), SWIGTYPE_p_FIX__Message, 0);
+    QuickfixCallbackFrame _qfCallbackFrame(obj0);
     swig::SwigVar_PyObject obj1;
     obj1 = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(arg1)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN);
     if (!swig_get_self()) {
@@ -7999,7 +8066,8 @@ void SwigDirector_Application::toApp(FIX::Message &arg0,FIX::SessionID const &ar
   QuickfixInCallback::Guard _qfInCallbackGuard;
   {
     swig::SwigVar_PyObject obj0;
-    obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(&arg0), SWIGTYPE_p_FIX__Message,  0 );
+    obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(&arg0), SWIGTYPE_p_FIX__Message, 0);
+    QuickfixCallbackFrame _qfCallbackFrame(obj0);
     swig::SwigVar_PyObject obj1;
     obj1 = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(arg1)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN);
     if (!swig_get_self()) {
@@ -8041,7 +8109,8 @@ void SwigDirector_Application::fromAdmin(FIX::Message const &arg0,FIX::SessionID
   QuickfixInCallback::Guard _qfInCallbackGuard;
   {
     swig::SwigVar_PyObject obj0;
-    obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(&arg0), SWIGTYPE_p_FIX__Message,  0 );
+    obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(&arg0), SWIGTYPE_p_FIX__Message, 0);
+    QuickfixCallbackFrame _qfCallbackFrame(obj0);
     swig::SwigVar_PyObject obj1;
     obj1 = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(arg1)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN);
     if (!swig_get_self()) {
@@ -8089,7 +8158,8 @@ void SwigDirector_Application::fromApp(FIX::Message const &arg0,FIX::SessionID c
   QuickfixInCallback::Guard _qfInCallbackGuard;
   {
     swig::SwigVar_PyObject obj0;
-    obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(&arg0), SWIGTYPE_p_FIX__Message,  0 );
+    obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(&arg0), SWIGTYPE_p_FIX__Message, 0);
+    QuickfixCallbackFrame _qfCallbackFrame(obj0);
     swig::SwigVar_PyObject obj1;
     obj1 = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(arg1)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN);
     if (!swig_get_self()) {
@@ -170974,6 +171044,7 @@ SWIG_init(void) {
   SWIG_Python_SetConstant(d, "SSL_HANDSHAKE_SUCCEDED",SWIG_From_int(static_cast< int >(FIX::SSL_HANDSHAKE_SUCCEDED)));
   SWIG_Python_SetConstant(d, "SSL_HANDSHAKE_IN_PROGRESS",SWIG_From_int(static_cast< int >(FIX::SSL_HANDSHAKE_IN_PROGRESS)));
   
+  quickfixCallbackViewsName = PyUnicode_InternFromString( "_quickfixCallbackViews" ); // #199
 #ifndef _MSC_VER
   struct sigaction new_action, old_action;
   new_action.sa_handler = SIG_DFL;
