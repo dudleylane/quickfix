@@ -61,6 +61,7 @@ private:
     void onStart();
     bool onPoll();
     void onStop();
+    bool pollDrainsStop() const { return true; }
 
     void onConnect(SocketServer &, socket_handle, socket_handle);
     void onWrite(SocketServer &, socket_handle);
@@ -87,6 +88,9 @@ private:
     Mutex m_serverMutex;
     bool m_reactorActive;
     time_t m_lastPreSessionSweep;
+    // #203: the deadline for the stopped-poll() logout drain, armed once on
+    // entering the stopped state; 0 when not draining.
+    time_t m_stopStart = 0;
     PortToSessions m_portToSessions;
     SessionToPort m_sessionToPort;
     SocketConnections m_connections;

@@ -174,23 +174,35 @@ bool SocketAcceptor::onPoll()
         return false;
     }
 
-    time_t start = 0;
-    time_t now = 0;
-
     if (isStopped())
     {
-        if (start == 0)
+        // #203: drain the logout the poll()-path stop() queued. The sessions are
+        // still disabled, so expirePendingReads() below drives the Logout out and
+        // block() reads the peer's answer. The deadline is a member armed once, so
+        // the 5 s cutoff actually elapses -- a local reset every call never did.
+        // When the last session has logged out, or the deadline passes, disconnect
+        // whatever remains (so a silent peer's onLogout arrives here, not from the
+        // destructor -- #204), close the server as onStart()'s tail does, and
+        // re-enable the sessions stop() disabled.
+        if (m_stopStart == 0)
         {
-            ::time(&start);
+            ::time(&m_stopStart);
         }
-        if (!isLoggedOn())
+        time_t now = 0;
+        if (!isLoggedOn() || ::time(&now) - 5 >= m_stopStart)
         {
-            start = 0;
-            return false;
-        }
-        if (::time(&now) - 5 >= start)
-        {
-            start = 0;
+            disconnectRemaining();
+            {
+                Locker l(m_serverMutex);
+                if (m_pServer)
+                {
+                    m_pServer->close();
+                    delete m_pServer;
+                    m_pServer = 0;
+                }
+            }
+            completePollStop();
+            m_stopStart = 0;
             return false;
         }
     }

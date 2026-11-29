@@ -36,6 +36,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace FIX
 {
@@ -109,6 +110,9 @@ private:
     virtual bool onPoll() = 0;
     /// Implemented to stop a running acceptor.
     virtual void onStop() = 0;
+    /// True on a transport whose onPoll() runs the #203 stopped-logout drain (the
+    /// reactor acceptors); false otherwise, so stop() tears those down itself.
+    virtual bool pollDrainsStop() const { return false; }
 
     static THREAD_PROC startThread(void *p);
 
@@ -124,6 +128,10 @@ private:
 protected:
     SessionSettings m_settings;
 
+    /// Re-enable the sessions a poll()-path stop() left disabled for the drain,
+    /// called by onPoll() once the drain has finished (#203).
+    void completePollStop();
+
 private:
     LogFactory *m_pLogFactory;
     Log *m_pLog;
@@ -136,6 +144,10 @@ private:
     std::mutex m_stopMutex;
     std::condition_variable m_stopDone;
     bool m_stopping = false;
+    // #203: on the poll() path stop() leaves these enabled sessions disabled and
+    // hands the logout drain to onPoll(); completePollStop() re-enables them when
+    // the drain ends. Guarded by m_stopMutex.
+    std::vector<Session *> m_pollStopSessions;
     int m_maxPendingConnections = 0;
 };
 /*! @} */

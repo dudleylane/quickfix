@@ -297,6 +297,26 @@ void Acceptor::stop(bool force)
         }
     }
 
+    // #203: on the poll() path there is no reactor thread to drive the queued
+    // logout during the wait below, and re-enabling the sessions afterwards would
+    // discard it before any poll() could send it -- so the peer never sees a
+    // Logout and poll() spins. Hand the logout, the disconnect and the re-enable
+    // to onPoll()'s stopped drain and return now; poll() drives it to completion.
+    // Only the reactor acceptors drain in onPoll() (pollDrainsStop), and only when
+    // poll() drives them: m_threadid == 0 rules out a start() thread (which this
+    // stop must still join), and m_firstPoll being clear -- only poll() clears it
+    // -- rules out block(), whose own onStart() tail drains. A forced stop, and
+    // every other transport, tear down at once below, as before.
+    if (pollDrainsStop() && m_threadid == 0 && !m_firstPoll && !force)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_stopMutex);
+            m_pollStopSessions = enabledSessions;
+        }
+        m_stop = true;
+        return;
+    }
+
     if (!force)
     {
         for (int second = 1; second <= 10 && isLoggedOn(); ++second)
@@ -317,6 +337,16 @@ void Acceptor::stop(bool force)
     {
         session->logon();
     }
+}
+
+void Acceptor::completePollStop()
+{
+    std::lock_guard<std::mutex> lock(m_stopMutex);
+    for (Session *session : m_pollStopSessions)
+    {
+        session->logon();
+    }
+    m_pollStopSessions.clear();
 }
 
 bool Acceptor::isLoggedOn() const

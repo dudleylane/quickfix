@@ -313,23 +313,29 @@ bool SSLSocketAcceptor::onPoll()
         return false;
     }
 
-    time_t start = 0;
-    time_t now = 0;
-
     if (isStopped())
     {
-        if (start == 0)
+        // #203: drain the logout the poll()-path stop() queued, as SocketAcceptor
+        // does. The sessions are still disabled, so expireSetup() below drives the
+        // Logout out and block() reads the peer's answer. The deadline is a member
+        // armed once so the 5 s cutoff actually elapses. At the end disconnect what
+        // remains (a silent peer's onLogout then arrives here, not from the
+        // destructor -- #204) and close the server as onStart()'s tail does --
+        // onStop() is empty on this transport, so nothing else closes the listener
+        // on the poll path.
+        if (m_stopStart == 0)
         {
-            ::time(&start);
+            ::time(&m_stopStart);
         }
-        if (!isLoggedOn())
+        time_t now = 0;
+        if (!isLoggedOn() || ::time(&now) - 5 >= m_stopStart)
         {
-            start = 0;
-            return false;
-        }
-        if (::time(&now) - 5 >= start)
-        {
-            start = 0;
+            disconnectRemaining();
+            m_pServer->close();
+            delete m_pServer;
+            m_pServer = 0;
+            completePollStop();
+            m_stopStart = 0;
             return false;
         }
     }
