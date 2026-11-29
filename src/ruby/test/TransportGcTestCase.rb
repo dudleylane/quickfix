@@ -27,8 +27,8 @@ class TransportGcTestCase < Test::Unit::TestCase
 		collected('stopped')
 	end
 
-	# The application is not pinned (#204): one that refers to its transport is
-	# still freed with it.
+	# The #204 pin holds the application only while a session is logged on; this mode never logs one
+	# on, so an application that refers to its transport is still freed with it.
 	def test_application_referring_to_its_transport
 		collected('appcycle')
 	end

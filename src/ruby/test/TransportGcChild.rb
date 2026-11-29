@@ -8,8 +8,8 @@
 #   threaded   ThreadedSocketAcceptorBase, the class SWIG makes, each with a
 #              LogFactory written in Ruby that keeps its logs and counts destroy
 #   stopped    SocketAcceptors started and stopped first
-#   appcycle   each Application refers to its transport: the application is not
-#              pinned (#204), so each is still freed, and its sessions go
+#   appcycle   each Application refers to its transport and never logs on, so the #204 pin never
+#              engages: each application is still freed, and its sessions go
 #   factorycycle     each LogFactory, written in Ruby, refers to its transport:
 #                    pinned, it keeps the transport, which is never freed until
 #                    the at_exit hook deletes it, and its session stays registered

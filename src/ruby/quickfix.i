@@ -747,11 +747,37 @@ public:
   }
   void onLogon(const FIX::SessionID &sessionID) override
   {
-    withGvl([&]() { m_application.onLogon(sessionID); });
+    // #204: pin the Ruby application while an acceptor session it serves is logged on, so the engine's
+    // onLogout -- which ~SocketAcceptor runs from the GC for a session still logged on -- reaches a live
+    // application rather than one the same GC pass has freed. Only an acceptor's destructor calls
+    // onLogout: an initiator's does not, and a logged-on initiator can be torn down with no onLogout at
+    // all (dropped and collected), so pinning its session would never be released -- a leak where
+    // nothing crashed. The acceptor test is read before the GVL: lookupSession takes the registry's own
+    // lock and needs no GVL, so there is no GVL-then-registry order to reason about.
+    FIX::Session *session = FIX::Session::lookupSession(sessionID);
+    bool acceptorSession = session && session->isAcceptor();
+    withGvl([&]() {
+      if (acceptorSession)
+      {
+        m_loggedOn.insert(sessionID);
+        pinSelf();
+      }
+      m_application.onLogon(sessionID);
+    });
   }
   void onLogout(const FIX::SessionID &sessionID) override
   {
-    withGvl([&]() { m_application.onLogout(sessionID); });
+    // #204: the upcall runs first, then the pin is released once no acceptor session is left logged on --
+    // after the Ruby onLogout has returned, never from under it. An onLogout for a session not in the set
+    // -- an initiator's, which is never pinned -- erases nothing and leaves the pin as it was.
+    withGvl([&]() {
+      m_application.onLogout(sessionID);
+      m_loggedOn.erase(sessionID);
+      if (m_loggedOn.empty())
+      {
+        unpinSelf();
+      }
+    });
   }
   void toAdmin(FIX::Message &message, const FIX::SessionID &sessionID) override
   {
@@ -775,7 +801,40 @@ public:
 private:
   explicit RubyApplication(FIX::Application &application) : m_application(application) {}
 
+  // #204: root the Ruby application object (the director's self) for as long as an acceptor session it
+  // serves is logged on. rb_gc_register_address keeps the address of a VALUE as a GC root; m_self lives in this
+  // adapter, which is heap-allocated and held for the life of the process in adapt()'s static map, so the
+  // address is stable. Every caller is inside withGvl, so this and m_loggedOn run under the GVL and need
+  // no further lock.
+  void pinSelf()
+  {
+    if (m_pinned)
+    {
+      return;
+    }
+    if (Swig::Director *director = dynamic_cast<Swig::Director *>(&m_application))
+    {
+      m_self = director->swig_get_self();
+      rb_gc_register_address(&m_self);
+      m_pinned = true;
+    }
+  }
+
+  void unpinSelf()
+  {
+    if (!m_pinned)
+    {
+      return;
+    }
+    rb_gc_unregister_address(&m_self);
+    m_self = Qnil;
+    m_pinned = false;
+  }
+
   FIX::Application &m_application;
+  std::set<FIX::SessionID> m_loggedOn;
+  VALUE m_self = Qnil;
+  bool m_pinned = false;
 };
 
 class RubyLog : public FIX::Log
