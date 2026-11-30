@@ -16,6 +16,8 @@ class App(fix.Application):
         self.on_logon = None
         self.on_logout = None
         self.on_toapp = None
+        self.on_fromadmin = None
+        self.on_toadmin = None
 
     def onCreate(self, sessionID): pass
     def onLogon(self, sessionID):
@@ -24,12 +26,32 @@ class App(fix.Application):
     def onLogout(self, sessionID):
         if self.on_logout:
             self.on_logout()
-    def toAdmin(self, message, sessionID): pass
-    def fromAdmin(self, message, sessionID): pass
+    def toAdmin(self, message, sessionID):
+        if self.on_toadmin:
+            self.on_toadmin()
+    def fromAdmin(self, message, sessionID):
+        if self.on_fromadmin:
+            self.on_fromadmin()
     def toApp(self, message, sessionID):
         if self.on_toapp:
             self.on_toapp()
     def fromApp(self, message, sessionID): pass
+
+
+def logon_wire(sender, target, seq):
+    # A valid FIX.4.2 Logon on the wire (length and checksum from toString), for a raw-socket peer that drives a
+    # poll()-based transport into a callback (#214).
+    msg = fix.Message()
+    header = msg.getHeader()
+    header.setField(fix.StringField(8, 'FIX.4.2'))
+    header.setField(fix.StringField(35, 'A'))
+    header.setField(fix.StringField(49, sender))
+    header.setField(fix.StringField(56, target))
+    header.setField(fix.IntField(34, seq))
+    header.setField(fix.StringField(52, time.strftime('%Y%m%d-%H:%M:%S', time.gmtime())))
+    msg.setField(fix.IntField(98, 0))
+    msg.setField(fix.IntField(108, 30))
+    return msg.toString()
 
 
 class QuietLog(fix.Log):
@@ -275,6 +297,128 @@ elif mode == 'aftergc':
     del acc, session
     gc.collect()
     say('after_gc', 'ok')  # no second delete of the transport the proxy no longer owns
+
+elif mode == 'poll_race':
+    # close() from another thread while a poll()-driven acceptor is inside a poll()-delivered callback (#214):
+    # poll() is registered in QuickfixBlocking, so close() reports the transport still running (RuntimeError)
+    # rather than free it under the parked callback; once the callback returns and the loop stops, close() deletes.
+    port = free_port()
+    parked = threading.Event()
+    release = threading.Event()
+    app = App()
+    app.on_fromadmin = lambda: (parked.set(), release.wait(60))
+    acceptor = fix.SocketAcceptor(app, store(), settings('acceptor', port, 'ACC', 'INI'), quiet())
+    poll_raise = [None]
+
+    def loop():
+        try:
+            while acceptor.poll():
+                time.sleep(0.002)
+        except Exception as exc:
+            poll_raise[0] = type(exc).__name__
+    poller = threading.Thread(target=loop)
+    poller.start()
+    sock = None
+    for _ in range(40):
+        try:
+            sock = socket.create_connection(('127.0.0.1', port))
+            break
+        except OSError:
+            time.sleep(0.05)
+    sock.sendall(logon_wire('INI', 'ACC', 1).encode('latin-1'))
+    parked.wait(20)
+    say('first_close', name_of(lambda: (acceptor.close(2), 'closed(no-refusal)')[1]))
+    release.set()
+    poller.join(15)
+    say('poller_joined', not poller.is_alive())
+    say('second_close', name_of(lambda: (acceptor.close(15), 'closed')[1]))
+    sock.close()
+
+elif mode == 'poll_race_initiator':
+    # The Initiator::poll registration: a poll()-driven initiator parked in a poll()-delivered toAdmin (its
+    # outgoing Logon), closed from another thread, must not be freed under the poll (#214).
+    port = free_port()
+    peer = socket.socket()
+    peer.bind(('127.0.0.1', port))
+    peer.listen(1)
+    accepted = []
+
+    def accept_loop():
+        try:
+            while True:
+                accepted.append(peer.accept()[0])
+        except OSError:
+            pass
+    accepter = threading.Thread(target=accept_loop, daemon=True)
+    accepter.start()
+    parked = threading.Event()
+    release = threading.Event()
+    app = App()
+    app.on_toadmin = lambda: (parked.set(), release.wait(60))
+    ini = fix.SocketInitiator(app, store(), settings('initiator', port, 'INI', 'ACC'), quiet())
+    poll_raise = [None]
+
+    def iloop():
+        try:
+            while ini.poll():
+                time.sleep(0.002)
+        except Exception as exc:
+            poll_raise[0] = type(exc).__name__
+    poller = threading.Thread(target=iloop)
+    poller.start()
+    parked.wait(20)
+    say('first_close', name_of(lambda: (ini.close(2), 'closed(no-refusal)')[1]))
+    release.set()
+    poller.join(15)
+    say('poller_joined', not poller.is_alive())
+    say('second_close', name_of(lambda: (ini.close(15), 'closed')[1]))
+    peer.close()
+
+elif mode == 'poll_throw':
+    # A poll() that raises (its bind fails: the port is held) must still unregister via the Guard, so the
+    # transport is not left reported blocking and close() succeeds -- the Guard runs on the C++ exception path (#214).
+    port = free_port()
+    held = socket.socket()
+    held.bind(('127.0.0.1', port))
+    held.listen(1)
+    acceptor = fix.SocketAcceptor(App(), store(), settings('acceptor', port, 'ACC', 'INI'), quiet())
+    say('poll_raised', name_of(lambda: (acceptor.poll(), 'no-raise')[1]))
+    say('blocking_after_throw', fix._quickfixBlocking(acceptor))
+    say('close_after_throw', name_of(lambda: (acceptor.close(5), 'closed')[1]))
+    held.close()
+
+elif mode == 'poll_unparked':
+    # The ordinary case: a conformant `while acc.poll()` loop with a peer logged on, closed from another thread
+    # (#214). On master this UAFs mid-pass; fixed, close() never frees under a running poll(), so it succeeds and
+    # the loop ends -- cleanly or with ReferenceError on the next poll(), never a corrupt read.
+    port = free_port()
+    logged = threading.Event()
+    app = App()
+    app.on_logon = lambda: logged.set()
+    acceptor = fix.SocketAcceptor(app, store(), settings('acceptor', port, 'ACC', 'INI'), quiet())
+    poll_raise = [None]
+
+    def uloop():
+        try:
+            while acceptor.poll():
+                time.sleep(0.002)
+        except Exception as exc:
+            poll_raise[0] = type(exc).__name__
+    poller = threading.Thread(target=uloop)
+    poller.start()
+    sock = None
+    for _ in range(40):
+        try:
+            sock = socket.create_connection(('127.0.0.1', port))
+            break
+        except OSError:
+            time.sleep(0.05)
+    sock.sendall(logon_wire('INI', 'ACC', 1).encode('latin-1'))
+    logged.wait(20)
+    say('close_unparked', name_of(lambda: (acceptor.close(15), 'closed')[1]))
+    poller.join(15)
+    say('poller_joined', not poller.is_alive())
+    sock.close()
 
 say('pins', fix._quickfixPinCount())
 print('end=true', flush=True)

@@ -505,8 +505,8 @@ VALUE blockWithoutGvl(std::function<VALUE()> call, Transport &transport)
 // from its destructor (#105). quickfix_ruby.rb's at_exit hook, which runs while
 // they are all alive, deletes each one through these instead: the Ruby object
 // gives up the pointer, so its finalizer does nothing, and any later call on it
-// raises ObjectPreviouslyDeleted. One whose block() is still running is not
-// touched. The delete goes through QuickfixPins, as the finalizer's does, so
+// raises ObjectPreviouslyDeleted. One whose block() or poll() is still running
+// is not touched. The delete goes through QuickfixPins, as the finalizer's does, so
 // the factories it was made with are let go once it has run (#201).
 namespace QuickfixPins
 {

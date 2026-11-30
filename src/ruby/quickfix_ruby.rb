@@ -226,8 +226,8 @@ module Quickfix
 		end)
 	end
 
-	# Deletes transport, as at exit, unless its block() is still running: false
-	# then. The views of what its destructor frees are ended before it runs, and
+	# Deletes transport, as at exit, unless its block() or poll() is still running:
+	# false then. The views of what its destructor frees are ended before it runs, and
 	# again after, since a Ruby store or log factory runs inside it (#197).
 	def self._destroyTransport(transport)
 		initiator = transport.is_a?(Initiator)

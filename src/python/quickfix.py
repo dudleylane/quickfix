@@ -9473,8 +9473,8 @@ del _cls
 # ReferenceError rather than reaching freed memory. It refuses from inside a callback, on any thread -- a callback
 # that closed its own transport would delete it under its own stack -- as stop() does; the refusal is before the
 # lock, so a callback's close() raises at once rather than deadlocking a teardown that holds the lock (#111). A
-# second close() is a no-op. A transport another thread is still inside block() on is not deleted: close() stops it
-# and waits, up to timeout seconds, for block() to return, and raises RuntimeError if it does not.
+# second close() is a no-op. A transport another thread is still inside block() or poll() on is not deleted: close()
+# stops it and waits, up to timeout seconds, for that call to return, and raises RuntimeError if it does not (#214).
 import threading as _threading
 import time as _time
 
@@ -9495,7 +9495,7 @@ def _quickfixClose(self, timeout=15.0):
         self._quickfixClosed = True
         return
       if _time.monotonic() >= deadline:
-        raise RuntimeError('transport still inside block() after %g s; not closed' % timeout)
+        raise RuntimeError('transport still inside block() or poll() after %g s; not closed' % timeout)
       _time.sleep(0.02)
 
 Initiator.close = _quickfixClose

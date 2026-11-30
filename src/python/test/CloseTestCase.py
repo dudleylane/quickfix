@@ -109,6 +109,37 @@ class CloseTestCase(unittest.TestCase):
         self.assertEqual('ok', lines.get('after_gc'), output)                      # no second delete
         self.assertEqual('0', lines.get('pins'), output)
 
+    def test_close_does_not_free_a_transport_inside_a_poll_delivered_callback(self):
+        lines, output = self.child('poll_race')
+        # poll() is registered while it runs, so close() from another thread reported the transport still running
+        # rather than free it under the parked poll()-delivered callback (#214); it closed once the loop stopped.
+        # child() asserts no 'Sanitizer' in the output, so a free-under-poll would fail here under ASan.
+        self.assertEqual('RuntimeError', lines.get('first_close'), output)
+        self.assertEqual('True', lines.get('poller_joined'), output)
+        self.assertEqual('closed', lines.get('second_close'), output)
+        self.assertEqual('0', lines.get('pins'), output)
+
+    def test_close_does_not_free_an_initiator_inside_a_poll_delivered_callback(self):
+        lines, output = self.child('poll_race_initiator')
+        self.assertEqual('RuntimeError', lines.get('first_close'), output)
+        self.assertEqual('True', lines.get('poller_joined'), output)
+        self.assertEqual('closed', lines.get('second_close'), output)
+        self.assertEqual('0', lines.get('pins'), output)
+
+    def test_a_poll_that_raises_unregisters_so_close_succeeds(self):
+        lines, output = self.child('poll_throw')
+        # A poll() that raises (its bind fails) unwinds through the Guard, which unregisters on the C++ exception
+        # path, so close() afterward succeeds rather than report the transport forever running (#214).
+        self.assertEqual('False', lines.get('blocking_after_throw'), output)
+        self.assertEqual('closed', lines.get('close_after_throw'), output)
+
+    def test_close_an_unparked_poll_driven_acceptor_from_another_thread(self):
+        lines, output = self.child('poll_unparked')
+        # The ordinary `while acc.poll()` loop with a peer logged on, closed from another thread: on master this
+        # UAFs mid-pass; fixed, close() never frees under a running poll(), so it succeeds and the loop ends (#214).
+        self.assertEqual('closed', lines.get('close_unparked'), output)
+        self.assertEqual('True', lines.get('poller_joined'), output)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -4328,12 +4328,16 @@ private:
 };
 
 
+#include <map>
 #include <set>
 namespace QuickfixBlocking
 {
-inline std::set<const void *> &registry()
+// A count, not a set: block() and poll() both register a transport here while they run (below), and a poll()
+// during a block(), or two poll()s, can register one transport at once -- a set would drop it when the first
+// ended (#214).
+inline std::map<const void *, int> &registry()
 {
-  static std::set<const void *> *blocking = new std::set<const void *>;
+  static std::map<const void *, int> *blocking = new std::map<const void *, int>;
   return *blocking;
 }
 inline bool isBlocking(const void *transport) { return transport && registry().count(transport) != 0; }
@@ -4343,11 +4347,11 @@ public:
   explicit Guard(const void *transport) : m_transport(transport)
   {
     if (m_transport)
-      registry().insert(m_transport);
+      ++registry()[m_transport];
   }
   ~Guard()
   {
-    if (m_transport)
+    if (m_transport && --registry()[m_transport] <= 0)
       registry().erase(m_transport);
   }
   Guard(const Guard &) = delete;
@@ -7550,7 +7554,7 @@ static int quickfixDestroyTransport(PyObject *self, swig_type_info *type)
     return 0;
   Transport *transport = static_cast<Transport *>(argp);
   if (QuickfixBlocking::isBlocking(transport))
-    return 1; // another thread is inside block() -- leave the proxy owning it, for the GC
+    return 1; // another thread is inside block() or poll() -- leave the proxy owning it, for the GC
   proxy->ptr = 0;
   proxy->own = 0;
   QuickfixTransportViews::Teardown<Transport> teardown(*transport);
@@ -149833,9 +149837,10 @@ SWIGINTERN PyObject *_wrap_Initiator_poll(PyObject *self, PyObject *args) {
   }
   arg1 = reinterpret_cast< FIX::Initiator * >(argp1);
   {
-    if(!tryPythonException([&]() mutable 
+    if(!tryPythonException([&]() mutable
         {
-      {
+      QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1));
+          {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (bool)(arg1)->poll();
             SWIG_PYTHON_THREAD_END_ALLOW;
@@ -149843,7 +149848,7 @@ SWIGINTERN PyObject *_wrap_Initiator_poll(PyObject *self, PyObject *args) {
           return true;
         fail:
           return false;
-        })) 
+        }))
     {
       SWIG_fail;
     }
@@ -150998,9 +151003,10 @@ SWIGINTERN PyObject *_wrap_Acceptor_poll(PyObject *self, PyObject *args) {
   }
   arg1 = reinterpret_cast< FIX::Acceptor * >(argp1);
   {
-    if(!tryPythonException([&]() mutable 
+    if(!tryPythonException([&]() mutable
         {
-      {
+      QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));
+          {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (bool)(arg1)->poll();
             SWIG_PYTHON_THREAD_END_ALLOW;
@@ -151008,7 +151014,7 @@ SWIGINTERN PyObject *_wrap_Acceptor_poll(PyObject *self, PyObject *args) {
           return true;
         fail:
           return false;
-        })) 
+        }))
     {
       SWIG_fail;
     }

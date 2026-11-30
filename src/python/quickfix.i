@@ -463,21 +463,25 @@ QUICKFIX_TRANSPORT_VIEWS(FIX::SSLSocketAcceptor, SSLSocketAcceptor)
 QUICKFIX_TRANSPORT_VIEWS(FIX::ThreadedSSLSocketInitiator, ThreadedSSLSocketInitiator)
 QUICKFIX_TRANSPORT_VIEWS(FIX::ThreadedSSLSocketAcceptor, ThreadedSSLSocketAcceptor)
 
-// #207: a public close() deletes a transport now, but it must not delete one while another thread is still inside
-// its block() -- that would free the transport under block()'s own stack. block()'s with-GIL hook (the
-// QUICKFIX_VIEWS_EXCEPTION mechanism above, run before $action takes the GIL away) registers the transport here for
-// the duration of the call, keyed by its FIX::Acceptor/FIX::Initiator subobject -- the same pointer the destroy
-// helper computes -- and the helper reports it still running, touching nothing, while it is registered. Both the
-// hook's insert and the helper's check hold the GIL, so the GIL orders them: no thread can enter block() between the
-// helper reading the registry and its clearing of the proxy. A leaked set, never destroyed, so no static destructor
-// races a transport still blocking at exit.
+// #207/#214: a public close() deletes a transport now, but it must not delete one while another thread is still
+// inside its block() or poll() -- that would free the transport under the running call's own stack. block()'s and
+// poll()'s with-GIL hook (the QUICKFIX_VIEWS_EXCEPTION mechanism above, run before $action takes the GIL away)
+// registers the transport here for the duration of the call, keyed by its FIX::Acceptor/FIX::Initiator subobject --
+// the same pointer the destroy helper computes -- and the helper reports it still running, touching nothing, while
+// it is registered. Both the hook's insert and the helper's check hold the GIL, so the GIL orders them: no thread
+// can enter block() or poll() between the helper reading the registry and its clearing of the proxy. A leaked map,
+// never destroyed, so no static destructor races a transport still running at exit.
 %{
+#include <map>
 #include <set>
 namespace QuickfixBlocking
 {
-inline std::set<const void *> &registry()
+// A count, not a set: block() and poll() both register a transport here while they run (below), and a poll()
+// during a block(), or two poll()s, can register one transport at once -- a set would drop it when the first
+// ended (#214).
+inline std::map<const void *, int> &registry()
 {
-  static std::set<const void *> *blocking = new std::set<const void *>;
+  static std::map<const void *, int> *blocking = new std::map<const void *, int>;
   return *blocking;
 }
 inline bool isBlocking(const void *transport) { return transport && registry().count(transport) != 0; }
@@ -487,11 +491,11 @@ public:
   explicit Guard(const void *transport) : m_transport(transport)
   {
     if (m_transport)
-      registry().insert(m_transport);
+      ++registry()[m_transport];
   }
   ~Guard()
   {
-    if (m_transport)
+    if (m_transport && --registry()[m_transport] <= 0)
       registry().erase(m_transport);
   }
   Guard(const Guard &) = delete;
@@ -504,6 +508,11 @@ private:
 %}
 QUICKFIX_VIEWS_EXCEPTION(FIX::Acceptor::block, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));)
 QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::block, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1));)
+// poll() drives one reactor pass with the GIL released, like block(), so it is registered the same way (#214):
+// the Guard runs before $action takes the GIL away, so close() and the GC finalizer, which the destroy helper
+// gates on isBlocking, do not free the transport while a poll() -- or a callback it is delivering -- runs.
+QUICKFIX_VIEWS_EXCEPTION(FIX::Acceptor::poll, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));)
+QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::poll, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1));)
 
 // A script LogFactory's Log (#205): create keeps it on the factory (so the GC does not free one the engine still
 // uses), and destroy is handed the object create returned, not a fresh proxy, so a factory can match it to what it
@@ -849,7 +858,7 @@ static int quickfixDestroyTransport(PyObject *self, swig_type_info *type)
     return 0;
   Transport *transport = static_cast<Transport *>(argp);
   if (QuickfixBlocking::isBlocking(transport))
-    return 1; // another thread is inside block() -- leave the proxy owning it, for the GC
+    return 1; // another thread is inside block() or poll() -- leave the proxy owning it, for the GC
   proxy->ptr = 0;
   proxy->own = 0;
   QuickfixTransportViews::Teardown<Transport> teardown(*transport);
@@ -1237,8 +1246,8 @@ del _cls
 # ReferenceError rather than reaching freed memory. It refuses from inside a callback, on any thread -- a callback
 # that closed its own transport would delete it under its own stack -- as stop() does; the refusal is before the
 # lock, so a callback's close() raises at once rather than deadlocking a teardown that holds the lock (#111). A
-# second close() is a no-op. A transport another thread is still inside block() on is not deleted: close() stops it
-# and waits, up to timeout seconds, for block() to return, and raises RuntimeError if it does not.
+# second close() is a no-op. A transport another thread is still inside block() or poll() on is not deleted: close()
+# stops it and waits, up to timeout seconds, for that call to return, and raises RuntimeError if it does not (#214).
 import threading as _threading
 import time as _time
 
@@ -1259,7 +1268,7 @@ def _quickfixClose(self, timeout=15.0):
         self._quickfixClosed = True
         return
       if _time.monotonic() >= deadline:
-        raise RuntimeError('transport still inside block() after %g s; not closed' % timeout)
+        raise RuntimeError('transport still inside block() or poll() after %g s; not closed' % timeout)
       _time.sleep(0.02)
 
 Initiator.close = _quickfixClose
