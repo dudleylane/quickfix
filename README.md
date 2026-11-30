@@ -440,9 +440,11 @@ keep past its owner and so read freed memory (#194):
   registered, until that reference is cleared or, in Java, Ruby or Python, the transport is closed (#207) --
   `close()` stops the transport and deletes it at once, rather than leaving it to the collector or the exit hook.
   Like destroying a transport in C++, it must not race another thread's call on the same transport, `block()`
-  excepted, which it is designed to end: every other call runs without the GIL or GVL and so races a concurrent
-  `close()`, as a C++ caller would race a `delete` (#214), so end a poll loop before closing from another thread,
-  or close from its own thread. Ruby's and Python's `close()` refuse a call made from inside an engine callback,
+  excepted, which it is designed to end -- and, in Ruby, `poll()` too (#214): `close()` and the exit hook there wait
+  for an in-flight `block()` or `poll()` to return before freeing the transport, so neither frees one under a running
+  reactor pass or a callback it is delivering. Its other calls run without the GIL or GVL and so still race a
+  concurrent `close()`, as a C++ caller would race a `delete`, so end a poll loop -- stop it and poll to false --
+  before closing from another thread, or close from its own thread. Ruby's and Python's `close()` refuse a call made from inside an engine callback,
   which would delete the transport under the callback's own stack -- in Python a `toApp` reached through
   `Session.sendToTarget`, on the caller's own thread, confirmed under AddressSanitizer.
 

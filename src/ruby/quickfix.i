@@ -117,6 +117,58 @@ QUICKFIX_RUBY_EXCEPTION
   redeliverKill();
 }
 
+// poll() drives one reactor pass without the GVL -- the generic %exception releases it for every
+// Acceptor/Initiator/Session method -- so, like block(), the transport is registered while it runs:
+// close() and the at_exit hook would otherwise free it under a running poll(), or under a callback
+// poll() is delivering, on another thread (#214). It needs no unblock thread (poll() returns on its
+// own), so it registers around the generic without-GVL body rather than through blockWithoutGvl.
+// arg1 is the FIX::Initiator*/FIX::Acceptor* that destroyTransport and _*Blocking also test by.
+%exception FIX::Initiator::poll
+{
+  QuickfixCaught caught;
+  if(tryRubyException([&]() mutable
+  {
+    BlockingRegistration registration(arg1);
+    return withoutGvl([&]() mutable -> VALUE
+    {
+      $action
+      return self;
+    });
+  }, caught) == Qnil)
+  {
+    if(caught.caught)
+    {
+      $cleanup
+      raiseCaught(caught);
+    }
+    SWIG_fail;
+  }
+  redeliverKill();
+}
+
+%exception FIX::Acceptor::poll
+{
+  QuickfixCaught caught;
+  if(tryRubyException([&]() mutable
+  {
+    BlockingRegistration registration(arg1);
+    return withoutGvl([&]() mutable -> VALUE
+    {
+      $action
+      return self;
+    });
+  }, caught) == Qnil)
+  {
+    if(caught.caught)
+    {
+      $cleanup
+      raiseCaught(caught);
+    }
+    SWIG_fail;
+  }
+  redeliverKill();
+}
+
 // An Application, LogFactory or Log implemented in Ruby is handed to the engine
 // behind an adapter that takes the GVL before calling it.
 %typemap(in) FIX::Application & (void *argp = 0, int res = 0) {
@@ -383,9 +435,15 @@ void redeliverKill()
 // own calls stop(true) -- the unblock function may not block, and stop() takes
 // engine locks -- and block() returns once the transport has stopped. That
 // thread never enters Ruby, and is joined before this returns.
-// The transports whose block() is running, which may not be deleted yet.
+// The transports a block() or poll() call is running, which may not be deleted while it runs: close()
+// and the at_exit hook delete through destroyTransport, which refuses while isBlocking, and
+// _closeTransport waits while _acceptorBlocking/_initiatorBlocking report it. Both calls run the
+// transport without the GVL, so a delete on another thread would free it under the running call -- or
+// under a callback the call is delivering -- a use after free, as destroying a transport in C++ is
+// (#214). A count, not a set: two poll()s, or a poll() during a block(), can register the same
+// transport at once, and a set would drop it when the first of them ended.
 std::mutex g_blockingMutex;
-std::set<const void *> g_blocking;
+std::map<const void *, int> g_blocking;
 
 bool isBlocking(const void *transport)
 {
@@ -393,22 +451,33 @@ bool isBlocking(const void *transport)
   return g_blocking.count(transport) != 0;
 }
 
+// Registered while the GVL is held, before the call releases it, so no delete on another thread can
+// fall between the release and the registration. The guard unregisters however the call is left: a
+// return, a C++ exception from a raising callback, or a Thread#kill redelivered as one (#147).
+struct BlockingRegistration
+{
+  const void *transport;
+  BlockingRegistration(const void *t) : transport(t)
+  {
+    std::lock_guard<std::mutex> lock(g_blockingMutex);
+    ++g_blocking[transport];
+  }
+  ~BlockingRegistration()
+  {
+    std::lock_guard<std::mutex> lock(g_blockingMutex);
+    if (--g_blocking[transport] <= 0)
+    {
+      g_blocking.erase(transport);
+    }
+  }
+  BlockingRegistration(const BlockingRegistration &) = delete;
+  BlockingRegistration &operator=(const BlockingRegistration &) = delete;
+};
+
 template <typename Transport>
 VALUE blockWithoutGvl(std::function<VALUE()> call, Transport &transport)
 {
-  {
-    std::lock_guard<std::mutex> lock(g_blockingMutex);
-    g_blocking.insert(&transport);
-  }
-  struct Unregister
-  {
-    const void *transport;
-    ~Unregister()
-    {
-      std::lock_guard<std::mutex> lock(g_blockingMutex);
-      g_blocking.erase(transport);
-    }
-  } unregister{&transport};
+  BlockingRegistration registration(&transport);
   std::thread stopper;
   struct Join
   {

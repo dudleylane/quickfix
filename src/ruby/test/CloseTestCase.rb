@@ -103,6 +103,65 @@ class CloseTestCase < Test::Unit::TestCase
 		assert(status.success?, "exit status #{status.inspect}\n#{output}")
 	end
 
+	def test_close_does_not_free_a_transport_inside_a_poll_delivered_callback
+		lines, status, output = runChild('poll_race')
+		# poll() is registered while it runs, so close() from another thread reported the transport still
+		# running rather than free it under the parked poll()-delivered callback (#214); it closed cleanly
+		# once the callback returned and the poll loop stopped. Under ASan a free-under-poll would abort here.
+		assert_equal('RuntimeError', lines['first_close'], output)
+		assert_equal('true', lines['poller_joined'], output)   # the conformant loop exited after stop(), not timed out
+		assert_equal('closed', lines['second_close'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	def test_close_does_not_free_an_initiator_inside_a_poll_delivered_callback
+		lines, status, output = runChild('poll_race_initiator')
+		# The Initiator::poll registration and the _initiatorBlocking predicate: close() refused to free the
+		# initiator under its parked poll()-delivered toAdmin, then closed once the poll stopped (#214).
+		assert_equal('RuntimeError', lines['first_close'], output)
+		assert_equal('true', lines['poller_joined'], output)
+		assert_equal('closed', lines['second_close'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	def test_close_an_unparked_poll_driven_acceptor_from_another_thread
+		lines, status, output = runChild('poll_unparked')
+		# The ordinary `while acc.poll` loop with a peer logged on, closed from another thread: on master this
+		# UAFs mid-pass; fixed, close() never frees under a running poll(), so it succeeds and the loop ends --
+		# either cleanly or with ObjectPreviouslyDeleted on the next poll(), never a corrupt read (#214).
+		assert_equal('closed', lines['close_unparked'], output)
+		assert_equal('true', lines['poller_joined'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	def test_a_poll_that_raises_unregisters_so_close_succeeds
+		lines, status, output = runChild('poll_throw')
+		# A poll() that raises (its bind fails) unwinds through the registration guard, which unregisters on the
+		# C++ exception path too (not only Thread#kill), so close() afterward succeeds rather than report the
+		# transport forever running (#214).
+		assert_equal('false', lines['blocking_after_throw'], output)
+		assert_equal('closed', lines['close_after_throw'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	def test_exit_does_not_free_a_transport_inside_a_poll_delivered_callback
+		lines, status, output = runChild('poll_race_exit')
+		# The at_exit hook shares _closeTransport, so a poll() in flight keeps it from freeing the transport
+		# under the poll thread (#214). Under ASan a free-under-poll would abort the child.
+		assert_equal('true', lines['exiting_with_poll_active'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	def test_kill_a_poller_in_a_callback_unregisters_so_close_succeeds
+		lines, status, output = runChild('poll_kill')
+		# Thread#kill of a poller parked in a poll()-delivered callback unwinds through the registration guard,
+		# which unregisters (#147), so the transport is no longer reported blocking and close() succeeds rather
+		# than report it forever running and leave it to the finalizer (#214).
+		assert_equal('false', lines['blocking_after_kill'], output)
+		assert_equal('closed', lines['close_after_kill'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
 	def runChild(mode)
 		Dir.mktmpdir do |dir|
 			child = File.join(__dir__, 'CloseChild.rb')

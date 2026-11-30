@@ -8,12 +8,12 @@ $stdout.sync = true
 dir, mode = ARGV
 
 class App < Quickfix::Application
-	attr_accessor :on_logon, :on_logout, :on_toapp
+	attr_accessor :on_logon, :on_logout, :on_toapp, :on_fromadmin, :on_toadmin
 	def onCreate(sessionID); end
 	def onLogon(sessionID); @on_logon&.call; end
 	def onLogout(sessionID); @on_logout&.call; end
-	def toAdmin(message, sessionID); end
-	def fromAdmin(message, sessionID); end
+	def toAdmin(message, sessionID); @on_toadmin&.call; end
+	def fromAdmin(message, sessionID); @on_fromadmin&.call; end
 	def toApp(message, sessionID); @on_toapp&.call; end
 	def fromApp(message, sessionID); end
 end
@@ -22,6 +22,22 @@ def app_message
 	msg = Quickfix::Message.new
 	msg.getHeader.setField(Quickfix::StringField.new(35, 'D')) # MsgType=D, an app message -> toApp
 	msg
+end
+
+# A valid FIX.4.2 Logon on the wire (body length and checksum computed by toString), for a raw-socket peer
+# that drives a poll()-based acceptor into fromAdmin without a second engine.
+def raw_logon(sender, target, seq)
+	msg = Quickfix::Message.new
+	header = msg.getHeader
+	header.setField(Quickfix::StringField.new(8, 'FIX.4.2'))
+	header.setField(Quickfix::StringField.new(35, 'A'))
+	header.setField(Quickfix::StringField.new(49, sender))
+	header.setField(Quickfix::StringField.new(56, target))
+	header.setField(Quickfix::IntField.new(34, seq))
+	header.setField(Quickfix::StringField.new(52, Time.now.utc.strftime('%Y%m%d-%H:%M:%S')))
+	msg.setField(Quickfix::IntField.new(98, 0))
+	msg.setField(Quickfix::IntField.new(108, 30))
+	msg.respond_to?(:toString) ? msg.toString : msg.to_s
 end
 
 class QuietLog < Quickfix::Log
@@ -230,6 +246,152 @@ when 'failed_start'
 	held.close
 	puts "failed_start=#{failed}"
 	puts "method_after_close=#{after}"
+
+when 'poll_race', 'poll_race_exit'
+	# close()/at_exit on one thread while a poll()-driven acceptor is INSIDE a poll()-delivered callback on
+	# another (#214). poll() runs the transport without the GVL, so freeing it there frees the Session the
+	# poll thread is using -- a use-after-free, as destroying a transport in C++ is. poll() is registered in
+	# g_blocking like block(), so the delete does not land under the running poll(): close() reports the
+	# transport still running (raises) while the callback is parked, and the at_exit hook leaves it; once the
+	# callback returns and the poll loop stops, a plain close() deletes it. Unfixed: close() frees it under
+	# the parked callback and the poll thread returns into freed memory (ASan: heap-use-after-free).
+	port = free_port
+	parked = Queue.new
+	release = Queue.new
+	app = App.new
+	app.on_fromadmin = lambda { parked.push(true); release.pop }
+	acceptor = Quickfix::SocketAcceptor.new(app, store.call, settings(dir, 'a', acceptor_body(port)), quiet)
+	poll_raise = nil
+	poller = Thread.new do
+		begin
+			while acceptor.poll; end            # conformant loop: exits when poll() returns false after stop()
+		rescue => e
+			poll_raise = e.class.name
+		end
+	end
+	sock = nil                                # retry: the first poll() binds the listener, and CI runs under load
+	40.times { break if (sock = (TCPSocket.new('127.0.0.1', port) rescue nil)); sleep 0.05 }
+	raise 'no listener' unless sock
+	sock.write(raw_logon('INI', 'ACC', 1))    # a peer Logon -> fromAdmin on the poll thread, which parks
+	sock.flush
+	parked.pop                                # the poll thread is now inside a poll()-delivered callback
+	if mode == 'poll_race'
+		first = (acceptor.close(2); 'closed(no-refusal)') rescue $!.class.name   # must NOT free under the poll
+		release.push(true)                      # let fromAdmin return; the poll loop sees the stop and exits
+		joined = poller.join(15)                # 15 s: a logged-on session's #203 drain can take ~5 s under load
+		second = (acceptor.close(15); 'closed') rescue $!.class.name
+		puts "first_close=#{first}"
+		puts "poller_joined=#{!joined.nil?}"    # the conformant loop exited after stop(), not timed out
+		puts "poll_raised=#{poll_raise.inspect}"
+		puts "second_close=#{second}"
+	else                                      # poll_race_exit: resume the poller, then let the at_exit hook run
+		release.push(true)
+		sleep 0.05
+		puts 'exiting_with_poll_active=true'
+		exit                                    # at_exit deletes each transport through _closeTransport (isBlocking-gated)
+	end
+	sock.close rescue nil
+
+when 'poll_kill'
+	# Thread#kill a poller parked in a poll()-delivered callback (#214 point 2): the BlockingRegistration guard must
+	# unregister as the kill unwinds (#147), so _acceptorBlocking goes false and close() then succeeds. A leaked
+	# registration would report the transport forever running and leave it to the finalizer (#105).
+	port = free_port
+	parked = Queue.new
+	app = App.new
+	app.on_fromadmin = lambda { parked.push(true); sleep 1_000_000 }   # park until killed
+	acceptor = Quickfix::SocketAcceptor.new(app, store.call, settings(dir, 'a', acceptor_body(port)), quiet)
+	poller = Thread.new do
+		Thread.current.report_on_exception = false
+		while acceptor.poll; sleep 0.002; end rescue nil
+	end
+	sock = nil
+	40.times { break if (sock = (TCPSocket.new('127.0.0.1', port) rescue nil)); sleep 0.05 }
+	raise 'no listener' unless sock
+	sock.write(raw_logon('INI', 'ACC', 1)); sock.flush
+	parked.pop                                # the poller is inside fromAdmin, registered
+	poller.kill
+	poller.join(5)
+	puts "blocking_after_kill=#{Quickfix._acceptorBlocking(acceptor)}"   # false: the guard unregistered as the kill unwound
+	puts "close_after_kill=#{(acceptor.close(5); 'closed') rescue $!.class.name}"
+	sock.close rescue nil
+
+when 'poll_throw'
+	# A poll() that RAISES must still unregister via the guard (#214 point 2): the RAII guard runs on a C++
+	# exception path, not only on Thread#kill. The port is held, so the acceptor's first poll() -- which binds
+	# the listener -- raises; afterward the transport is not reported blocking and close() succeeds.
+	port = free_port
+	held = TCPServer.new('127.0.0.1', port)   # hold the port so poll()'s bind fails
+	acceptor = Quickfix::SocketAcceptor.new(App.new, store.call, settings(dir, 'a', acceptor_body(port)), quiet)
+	raised = (acceptor.poll; 'no-raise') rescue $!.class.name
+	puts "poll_raised=#{raised}"
+	puts "blocking_after_throw=#{Quickfix._acceptorBlocking(acceptor)}"   # false: the guard unregistered on the unwind
+	puts "close_after_throw=#{(acceptor.close(5); 'closed') rescue $!.class.name}"
+	held.close
+
+when 'poll_race_initiator'
+	# The Initiator::poll %exception and the _initiatorBlocking predicate close() uses for an initiator (#214):
+	# a poll-driven initiator parked in a poll()-delivered toAdmin (its outgoing Logon), closed from another
+	# thread, must not be freed under the poll.
+	port = free_port
+	peer = TCPServer.new('127.0.0.1', port)
+	accepter = Thread.new { loop { (peer.accept rescue break) } }   # accept the TCP connect; never reply
+	parked = Queue.new
+	release = Queue.new
+	app = App.new
+	app.on_toadmin = lambda { parked.push(true); release.pop }      # park in the outgoing Logon on the poll thread
+	ini = Quickfix::SocketInitiator.new(app, store.call, settings(dir, 'i', initiator_body(port)), quiet)
+	poll_raise = nil
+	poller = Thread.new do
+		Thread.current.report_on_exception = false
+		begin
+			while ini.poll; sleep 0.002; end
+		rescue => e
+			poll_raise = e.class.name
+		end
+	end
+	parked.pop                                # the poller is inside toAdmin (registered), _initiatorBlocking true
+	first = (ini.close(2); 'closed(no-refusal)') rescue $!.class.name
+	release.push(true)
+	joined = poller.join(15)
+	second = (ini.close(15); 'closed') rescue $!.class.name
+	peer.close rescue nil
+	accepter.kill
+	puts "first_close=#{first}"
+	puts "poller_joined=#{!joined.nil?}"
+	puts "poll_raised=#{poll_raise.inspect}"
+	puts "second_close=#{second}"
+
+when 'poll_unparked'
+	# The ordinary case: a conformant `while acc.poll` loop with a peer logged on, closed from another thread
+	# (#214). On master this UAFs (close lands mid-pass, FieldBase::getTag). Fixed: close() does not free under a
+	# running poll(), so it either waits out the brief pass then deletes, or deletes between passes and the next
+	# poll() raises ObjectPreviouslyDeleted -- never a corrupt read. close() succeeds, the poll loop ends clean.
+	port = free_port
+	logged = Queue.new
+	app = App.new
+	app.on_logon = lambda { logged.push(true) }
+	acceptor = Quickfix::SocketAcceptor.new(app, store.call, settings(dir, 'a', acceptor_body(port)), quiet)
+	poll_raise = nil
+	poller = Thread.new do
+		Thread.current.report_on_exception = false
+		begin
+			while acceptor.poll; sleep 0.002; end
+		rescue => e
+			poll_raise = e.class.name
+		end
+	end
+	sock = nil
+	40.times { break if (sock = (TCPSocket.new('127.0.0.1', port) rescue nil)); sleep 0.05 }
+	raise 'no listener' unless sock
+	sock.write(raw_logon('INI', 'ACC', 1)); sock.flush
+	logged.pop                                # the session is logged on; the poller is actively polling it
+	closed = (acceptor.close(15); 'closed') rescue $!.class.name
+	joined = poller.join(15)
+	sock.close rescue nil
+	puts "close_unparked=#{closed}"
+	puts "poller_joined=#{!joined.nil?}"
+	puts "poll_raised=#{poll_raise.inspect}"   # nil (loop ended on stop) or ObjectPreviouslyDeleted (deleted between passes)
 end
 
 puts "pins=#{Quickfix._quickfixPinCount}"

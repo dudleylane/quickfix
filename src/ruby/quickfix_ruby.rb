@@ -294,10 +294,11 @@ module Quickfix
 	# for block() to finish, then deletes it: its sessions are unregistered, its factories let go, its views
 	# ended. It raises if called from inside an engine callback -- it would delete the transport under the
 	# callback's own stack, as stop refuses a threaded callback (#111) -- and if the transport is still
-	# running after timeout seconds. close is the delete, so, as when a transport is destroyed in C++, it
-	# must not race another thread's call on the same transport (block() excepted, which close is designed to
-	# end): a script driving poll() ends its poll loop before closing from another thread, or closes from the
-	# poll thread itself. Idempotent; afterward the proxy raises ObjectPreviouslyDeleted, as a deleted view
+	# running after timeout seconds. close is the delete. It waits for an in-flight block() or poll() to return
+	# before freeing the transport, so it never frees one under a running reactor pass, or under a callback one
+	# is delivering (#214). As when a transport is destroyed in C++, it must still not race the transport's other
+	# calls on another thread; the graceful path for a poll loop is to stop it and poll to false before closing
+	# from another thread, or to close from the poll thread itself. Idempotent; afterward the proxy raises ObjectPreviouslyDeleted, as a deleted view
 	# does (#197).
 	module Closeable
 		def close(timeout = 15)
