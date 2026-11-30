@@ -8446,11 +8446,9 @@ class SynchronizedApplication(Application):
 
     def fromApp(self, message, sessionID):
         return _quickfix.SynchronizedApplication_fromApp(self, message, sessionID)
-    m_mutex = property(_quickfix.SynchronizedApplication_m_mutex_get, _quickfix.SynchronizedApplication_m_mutex_set)
 
     def app(self):
         return _quickfix.SynchronizedApplication_app(self)
-    m_app = property(_quickfix.SynchronizedApplication_m_app_get, _quickfix.SynchronizedApplication_m_app_set)
     __swig_destroy__ = _quickfix.delete_SynchronizedApplication
 
 # Register SynchronizedApplication in _quickfix:

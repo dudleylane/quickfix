@@ -55,6 +55,13 @@ namespace std
 %ignore FIX::DateTime::getYMD;
 %ignore FIX::DateTime::getHMS;
 
+// SynchronizedApplication's m_mutex and m_app are its own internals: a binding script must not reach them
+// (setM_mutex could overwrite the Mutex that serialises every callback; the getters hand out non-owning views).
+// They stay public in C++ -- SessionTestCase's #45 deadlock section holds m_mutex -- so only the generated
+// binding accessors are dropped (#209).
+%ignore FIX::SynchronizedApplication::m_mutex;
+%ignore FIX::SynchronizedApplication::m_app;
+
 %{
 #include <config.h>
 #include <Except.h>

@@ -103245,48 +103245,6 @@ SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_SynchronizedApp
 }
 
 
-SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_SynchronizedApplication_1m_1mutex_1set(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jlong jarg2) {
-  FIX::SynchronizedApplication *arg1 = (FIX::SynchronizedApplication *) 0 ;
-  Mutex arg2 ;
-  Mutex *argp2 ;
-  
-  (void)jenv;
-  (void)jcls;
-  (void)jarg1_;
-  arg1 = *(FIX::SynchronizedApplication **)&jarg1; 
-  argp2 = *(Mutex **)&jarg2; 
-  if (!argp2) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null Mutex");
-    return ;
-  }
-  arg2 = *argp2; 
-  if (!arg1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "SynchronizedApplication_m_mutex_set: its object was deleted, or the view ended");
-    return ;
-  }
-  if (arg1) (arg1)->m_mutex = arg2;
-}
-
-
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_SynchronizedApplication_1m_1mutex_1get(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
-  jlong jresult = 0 ;
-  FIX::SynchronizedApplication *arg1 = (FIX::SynchronizedApplication *) 0 ;
-  Mutex result;
-  
-  (void)jenv;
-  (void)jcls;
-  (void)jarg1_;
-  arg1 = *(FIX::SynchronizedApplication **)&jarg1; 
-  if (!arg1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "SynchronizedApplication_m_mutex_get: its object was deleted, or the view ended");
-    return 0;
-  }
-  result =  ((arg1)->m_mutex);
-  *(Mutex **)&jresult = new Mutex(result); 
-  return jresult;
-}
-
-
 SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_SynchronizedApplication_1app(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
   jlong jresult = 0 ;
   FIX::SynchronizedApplication *arg1 = (FIX::SynchronizedApplication *) 0 ;
@@ -103321,47 +103279,6 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_SynchronizedAp
       return 0;
     }
   }
-  *(FIX::Application **)&jresult = result; 
-  return jresult;
-}
-
-
-SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_SynchronizedApplication_1m_1app_1set(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jlong jarg2, jobject jarg2_) {
-  FIX::SynchronizedApplication *arg1 = (FIX::SynchronizedApplication *) 0 ;
-  FIX::Application *arg2 = 0 ;
-  
-  (void)jenv;
-  (void)jcls;
-  (void)jarg1_;
-  (void)jarg2_;
-  arg1 = *(FIX::SynchronizedApplication **)&jarg1; 
-  arg2 = *(FIX::Application **)&jarg2;
-  if (!arg2) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "FIX::Application & is null");
-    return ;
-  } 
-  if (!arg1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "SynchronizedApplication_m_app_set: its object was deleted, or the view ended");
-    return ;
-  }
-  if (arg1) (arg1)->m_app = *arg2;
-}
-
-
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_SynchronizedApplication_1m_1app_1get(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
-  jlong jresult = 0 ;
-  FIX::SynchronizedApplication *arg1 = (FIX::SynchronizedApplication *) 0 ;
-  FIX::Application *result = 0 ;
-  
-  (void)jenv;
-  (void)jcls;
-  (void)jarg1_;
-  arg1 = *(FIX::SynchronizedApplication **)&jarg1; 
-  if (!arg1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "SynchronizedApplication_m_app_get: its object was deleted, or the view ended");
-    return 0;
-  }
-  result = (FIX::Application *) &(FIX::Application &) ((arg1)->m_app);
   *(FIX::Application **)&jresult = result; 
   return jresult;
 }

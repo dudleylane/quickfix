@@ -6669,11 +6669,7 @@ public class quickfixJNI {
   public final static native void SynchronizedApplication_toApp(long jarg1, SynchronizedApplication jarg1_, long jarg2, Message jarg2_, long jarg3, SessionID jarg3_);
   public final static native void SynchronizedApplication_fromAdmin(long jarg1, SynchronizedApplication jarg1_, long jarg2, Message jarg2_, long jarg3, SessionID jarg3_);
   public final static native void SynchronizedApplication_fromApp(long jarg1, SynchronizedApplication jarg1_, long jarg2, Message jarg2_, long jarg3, SessionID jarg3_);
-  public final static native void SynchronizedApplication_m_mutex_set(long jarg1, SynchronizedApplication jarg1_, long jarg2);
-  public final static native long SynchronizedApplication_m_mutex_get(long jarg1, SynchronizedApplication jarg1_);
   public final static native long SynchronizedApplication_app(long jarg1, SynchronizedApplication jarg1_);
-  public final static native void SynchronizedApplication_m_app_set(long jarg1, SynchronizedApplication jarg1_, long jarg2, Application jarg2_);
-  public final static native long SynchronizedApplication_m_app_get(long jarg1, SynchronizedApplication jarg1_);
   public final static native void delete_SynchronizedApplication(long jarg1);
   public final static native long new_NullApplication();
   public final static native void delete_NullApplication(long jarg1);

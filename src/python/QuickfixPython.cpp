@@ -3889,64 +3889,63 @@ namespace Swig {
 #define SWIGTYPE_p_IntField swig_types[124]
 #define SWIGTYPE_p_MYSQL swig_types[125]
 #define SWIGTYPE_p_MsgType swig_types[126]
-#define SWIGTYPE_p_Mutex swig_types[127]
-#define SWIGTYPE_p_PGconn swig_types[128]
-#define SWIGTYPE_p_RSA swig_types[129]
-#define SWIGTYPE_p_Responder swig_types[130]
-#define SWIGTYPE_p_SessionID swig_types[131]
-#define SWIGTYPE_p_SessionToPort swig_types[132]
-#define SWIGTYPE_p_StringField swig_types[133]
-#define SWIGTYPE_p_TimeRange swig_types[134]
-#define SWIGTYPE_p_UtcDateField swig_types[135]
-#define SWIGTYPE_p_X509 swig_types[136]
-#define SWIGTYPE_p_allocator_type swig_types[137]
-#define SWIGTYPE_p_bool swig_types[138]
-#define SWIGTYPE_p_char swig_types[139]
-#define SWIGTYPE_p_const_iterator swig_types[140]
-#define SWIGTYPE_p_difference_type swig_types[141]
-#define SWIGTYPE_p_double swig_types[142]
-#define SWIGTYPE_p_g_const_iterator swig_types[143]
-#define SWIGTYPE_p_g_iterator swig_types[144]
-#define SWIGTYPE_p_g_value_type swig_types[145]
-#define SWIGTYPE_p_int swig_types[146]
-#define SWIGTYPE_p_iterator swig_types[147]
-#define SWIGTYPE_p_key_type swig_types[148]
-#define SWIGTYPE_p_long_long swig_types[149]
-#define SWIGTYPE_p_message_order swig_types[150]
-#define SWIGTYPE_p_p_FIX__DataDictionary swig_types[151]
-#define SWIGTYPE_p_p_PyObject swig_types[152]
-#define SWIGTYPE_p_short swig_types[153]
-#define SWIGTYPE_p_signed_char swig_types[154]
-#define SWIGTYPE_p_size_type swig_types[155]
-#define SWIGTYPE_p_ssize_t swig_types[156]
-#define SWIGTYPE_p_std__allocatorT_std__string_t swig_types[157]
-#define SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator swig_types[158]
-#define SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator swig_types[159]
-#define SWIGTYPE_p_std__invalid_argument swig_types[160]
-#define SWIGTYPE_p_std__istream swig_types[161]
-#define SWIGTYPE_p_std__lessT_FIX__SessionID_t swig_types[162]
-#define SWIGTYPE_p_std__logic_error swig_types[163]
-#define SWIGTYPE_p_std__mapT_std__string_std__string_t__const_iterator swig_types[164]
-#define SWIGTYPE_p_std__ostream swig_types[165]
-#define SWIGTYPE_p_std__setT_FIX__SessionID_t swig_types[166]
-#define SWIGTYPE_p_std__setT_std__string_std__lessT_std__string_t_std__allocatorT_std__string_t_t swig_types[167]
-#define SWIGTYPE_p_std__string swig_types[168]
-#define SWIGTYPE_p_std__string__size_type swig_types[169]
-#define SWIGTYPE_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t_t swig_types[170]
-#define SWIGTYPE_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t_t swig_types[171]
-#define SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator swig_types[172]
-#define SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator swig_types[173]
-#define SWIGTYPE_p_std__vectorT_std__string_t swig_types[174]
-#define SWIGTYPE_p_swig__SwigPyIterator swig_types[175]
-#define SWIGTYPE_p_time_t swig_types[176]
-#define SWIGTYPE_p_tm swig_types[177]
-#define SWIGTYPE_p_unsigned_char swig_types[178]
-#define SWIGTYPE_p_unsigned_int swig_types[179]
-#define SWIGTYPE_p_unsigned_long_long swig_types[180]
-#define SWIGTYPE_p_unsigned_short swig_types[181]
-#define SWIGTYPE_p_value_type swig_types[182]
-static swig_type_info *swig_types[184];
-static swig_module_info swig_module = {swig_types, 183, 0, 0, 0, 0};
+#define SWIGTYPE_p_PGconn swig_types[127]
+#define SWIGTYPE_p_RSA swig_types[128]
+#define SWIGTYPE_p_Responder swig_types[129]
+#define SWIGTYPE_p_SessionID swig_types[130]
+#define SWIGTYPE_p_SessionToPort swig_types[131]
+#define SWIGTYPE_p_StringField swig_types[132]
+#define SWIGTYPE_p_TimeRange swig_types[133]
+#define SWIGTYPE_p_UtcDateField swig_types[134]
+#define SWIGTYPE_p_X509 swig_types[135]
+#define SWIGTYPE_p_allocator_type swig_types[136]
+#define SWIGTYPE_p_bool swig_types[137]
+#define SWIGTYPE_p_char swig_types[138]
+#define SWIGTYPE_p_const_iterator swig_types[139]
+#define SWIGTYPE_p_difference_type swig_types[140]
+#define SWIGTYPE_p_double swig_types[141]
+#define SWIGTYPE_p_g_const_iterator swig_types[142]
+#define SWIGTYPE_p_g_iterator swig_types[143]
+#define SWIGTYPE_p_g_value_type swig_types[144]
+#define SWIGTYPE_p_int swig_types[145]
+#define SWIGTYPE_p_iterator swig_types[146]
+#define SWIGTYPE_p_key_type swig_types[147]
+#define SWIGTYPE_p_long_long swig_types[148]
+#define SWIGTYPE_p_message_order swig_types[149]
+#define SWIGTYPE_p_p_FIX__DataDictionary swig_types[150]
+#define SWIGTYPE_p_p_PyObject swig_types[151]
+#define SWIGTYPE_p_short swig_types[152]
+#define SWIGTYPE_p_signed_char swig_types[153]
+#define SWIGTYPE_p_size_type swig_types[154]
+#define SWIGTYPE_p_ssize_t swig_types[155]
+#define SWIGTYPE_p_std__allocatorT_std__string_t swig_types[156]
+#define SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator swig_types[157]
+#define SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator swig_types[158]
+#define SWIGTYPE_p_std__invalid_argument swig_types[159]
+#define SWIGTYPE_p_std__istream swig_types[160]
+#define SWIGTYPE_p_std__lessT_FIX__SessionID_t swig_types[161]
+#define SWIGTYPE_p_std__logic_error swig_types[162]
+#define SWIGTYPE_p_std__mapT_std__string_std__string_t__const_iterator swig_types[163]
+#define SWIGTYPE_p_std__ostream swig_types[164]
+#define SWIGTYPE_p_std__setT_FIX__SessionID_t swig_types[165]
+#define SWIGTYPE_p_std__setT_std__string_std__lessT_std__string_t_std__allocatorT_std__string_t_t swig_types[166]
+#define SWIGTYPE_p_std__string swig_types[167]
+#define SWIGTYPE_p_std__string__size_type swig_types[168]
+#define SWIGTYPE_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t_t swig_types[169]
+#define SWIGTYPE_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t_t swig_types[170]
+#define SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator swig_types[171]
+#define SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator swig_types[172]
+#define SWIGTYPE_p_std__vectorT_std__string_t swig_types[173]
+#define SWIGTYPE_p_swig__SwigPyIterator swig_types[174]
+#define SWIGTYPE_p_time_t swig_types[175]
+#define SWIGTYPE_p_tm swig_types[176]
+#define SWIGTYPE_p_unsigned_char swig_types[177]
+#define SWIGTYPE_p_unsigned_int swig_types[178]
+#define SWIGTYPE_p_unsigned_long_long swig_types[179]
+#define SWIGTYPE_p_unsigned_short swig_types[180]
+#define SWIGTYPE_p_value_type swig_types[181]
+static swig_type_info *swig_types[183];
+static swig_module_info swig_module = {swig_types, 182, 0, 0, 0, 0};
 #define SWIG_TypeQuery(name) SWIG_TypeQueryModule(&swig_module, &swig_module, name)
 #define SWIG_MangledTypeQuery(name) SWIG_MangledTypeQueryModule(&swig_module, &swig_module, name)
 
@@ -149495,84 +149494,6 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_SynchronizedApplication_m_mutex_set(PyObject *self, PyObject *args) {
-  PyObject *resultobj = 0;
-  FIX::SynchronizedApplication *arg1 = (FIX::SynchronizedApplication *) 0 ;
-  Mutex arg2 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  void *argp2 ;
-  int res2 = 0 ;
-  PyObject *swig_obj[2] ;
-  
-  (void)self;
-  if (!SWIG_Python_UnpackTuple(args, "SynchronizedApplication_m_mutex_set", 2, 2, swig_obj)) SWIG_fail;
-  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_FIX__SynchronizedApplication, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "SynchronizedApplication_m_mutex_set" "', argument " "1"" of type '" "FIX::SynchronizedApplication *""'");
-  }
-  if (!argp1 && swig_obj[0] != Py_None) {
-    PyErr_SetString(PyExc_ReferenceError, "in method 'SynchronizedApplication_m_mutex_set', argument 1: what it refers to was destroyed");
-    SWIG_fail;
-  }
-  arg1 = reinterpret_cast< FIX::SynchronizedApplication * >(argp1);
-  {
-    res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_Mutex,  0  | 0);
-    if (!SWIG_IsOK(res2)) {
-      SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "SynchronizedApplication_m_mutex_set" "', argument " "2"" of type '" "Mutex""'"); 
-    }  
-    if (!argp2) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "SynchronizedApplication_m_mutex_set" "', argument " "2"" of type '" "Mutex""'");
-    } else {
-      Mutex * temp = reinterpret_cast< Mutex * >(argp2);
-      arg2 = *temp;
-      if (SWIG_IsNewObj(res2)) delete temp;
-    }
-  }
-  {
-    SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-    if (arg1) (arg1)->m_mutex = arg2;
-    SWIG_PYTHON_THREAD_END_ALLOW;
-  }
-  resultobj = SWIG_Py_Void();
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
-SWIGINTERN PyObject *_wrap_SynchronizedApplication_m_mutex_get(PyObject *self, PyObject *args) {
-  PyObject *resultobj = 0;
-  FIX::SynchronizedApplication *arg1 = (FIX::SynchronizedApplication *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  PyObject *swig_obj[1] ;
-  Mutex result;
-  
-  (void)self;
-  if (!args) SWIG_fail;
-  swig_obj[0] = args;
-  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_FIX__SynchronizedApplication, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "SynchronizedApplication_m_mutex_get" "', argument " "1"" of type '" "FIX::SynchronizedApplication *""'");
-  }
-  if (!argp1 && swig_obj[0] != Py_None) {
-    PyErr_SetString(PyExc_ReferenceError, "in method 'SynchronizedApplication_m_mutex_get', argument 1: what it refers to was destroyed");
-    SWIG_fail;
-  }
-  arg1 = reinterpret_cast< FIX::SynchronizedApplication * >(argp1);
-  {
-    SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-    result =  ((arg1)->m_mutex);
-    SWIG_PYTHON_THREAD_END_ALLOW;
-  }
-  resultobj = SWIG_NewPointerObj((new Mutex(result)), SWIGTYPE_p_Mutex, SWIG_POINTER_OWN |  0 );
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
 SWIGINTERN PyObject *_wrap_SynchronizedApplication_app(PyObject *self, PyObject *args) {
   PyObject *resultobj = 0;
   FIX::SynchronizedApplication *arg1 = (FIX::SynchronizedApplication *) 0 ;
@@ -149609,86 +149530,6 @@ SWIGINTERN PyObject *_wrap_SynchronizedApplication_app(PyObject *self, PyObject 
     {
       SWIG_fail;
     }
-  }
-  director = SWIG_DIRECTOR_CAST(result);
-  if (director) {
-    resultobj = director->swig_get_self();
-    SWIG_Py_INCREF(resultobj);
-  } else {
-    resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_FIX__Application, 0 |  0 );
-  }
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
-SWIGINTERN PyObject *_wrap_SynchronizedApplication_m_app_set(PyObject *self, PyObject *args) {
-  PyObject *resultobj = 0;
-  FIX::SynchronizedApplication *arg1 = (FIX::SynchronizedApplication *) 0 ;
-  FIX::Application *arg2 = 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  void *argp2 = 0 ;
-  int res2 = 0 ;
-  PyObject *swig_obj[2] ;
-  
-  (void)self;
-  if (!SWIG_Python_UnpackTuple(args, "SynchronizedApplication_m_app_set", 2, 2, swig_obj)) SWIG_fail;
-  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_FIX__SynchronizedApplication, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "SynchronizedApplication_m_app_set" "', argument " "1"" of type '" "FIX::SynchronizedApplication *""'");
-  }
-  if (!argp1 && swig_obj[0] != Py_None) {
-    PyErr_SetString(PyExc_ReferenceError, "in method 'SynchronizedApplication_m_app_set', argument 1: what it refers to was destroyed");
-    SWIG_fail;
-  }
-  arg1 = reinterpret_cast< FIX::SynchronizedApplication * >(argp1);
-  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_FIX__Application,  0 );
-  if (!SWIG_IsOK(res2)) {
-    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "SynchronizedApplication_m_app_set" "', argument " "2"" of type '" "FIX::Application &""'"); 
-  }
-  if (!argp2) {
-    SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "SynchronizedApplication_m_app_set" "', argument " "2"" of type '" "FIX::Application &""'"); 
-  }
-  arg2 = reinterpret_cast< FIX::Application * >(argp2);
-  {
-    SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-    if (arg1) (arg1)->m_app = *arg2;
-    SWIG_PYTHON_THREAD_END_ALLOW;
-  }
-  resultobj = SWIG_Py_Void();
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
-SWIGINTERN PyObject *_wrap_SynchronizedApplication_m_app_get(PyObject *self, PyObject *args) {
-  PyObject *resultobj = 0;
-  FIX::SynchronizedApplication *arg1 = (FIX::SynchronizedApplication *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  PyObject *swig_obj[1] ;
-  Swig::Director *director = 0;
-  FIX::Application *result = 0 ;
-  
-  (void)self;
-  if (!args) SWIG_fail;
-  swig_obj[0] = args;
-  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_FIX__SynchronizedApplication, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "SynchronizedApplication_m_app_get" "', argument " "1"" of type '" "FIX::SynchronizedApplication *""'");
-  }
-  if (!argp1 && swig_obj[0] != Py_None) {
-    PyErr_SetString(PyExc_ReferenceError, "in method 'SynchronizedApplication_m_app_get', argument 1: what it refers to was destroyed");
-    SWIG_fail;
-  }
-  arg1 = reinterpret_cast< FIX::SynchronizedApplication * >(argp1);
-  {
-    SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-    result = (FIX::Application *) &(FIX::Application &) ((arg1)->m_app);
-    SWIG_PYTHON_THREAD_END_ALLOW;
   }
   director = SWIG_DIRECTOR_CAST(result);
   if (director) {
@@ -169100,11 +168941,7 @@ static PyMethodDef SwigMethods[] = {
 	 { "SynchronizedApplication_toApp", _wrap_SynchronizedApplication_toApp, METH_VARARGS, NULL},
 	 { "SynchronizedApplication_fromAdmin", _wrap_SynchronizedApplication_fromAdmin, METH_VARARGS, NULL},
 	 { "SynchronizedApplication_fromApp", _wrap_SynchronizedApplication_fromApp, METH_VARARGS, NULL},
-	 { "SynchronizedApplication_m_mutex_set", _wrap_SynchronizedApplication_m_mutex_set, METH_VARARGS, NULL},
-	 { "SynchronizedApplication_m_mutex_get", _wrap_SynchronizedApplication_m_mutex_get, METH_O, NULL},
 	 { "SynchronizedApplication_app", _wrap_SynchronizedApplication_app, METH_O, NULL},
-	 { "SynchronizedApplication_m_app_set", _wrap_SynchronizedApplication_m_app_set, METH_VARARGS, NULL},
-	 { "SynchronizedApplication_m_app_get", _wrap_SynchronizedApplication_m_app_get, METH_O, NULL},
 	 { "delete_SynchronizedApplication", _wrap_delete_SynchronizedApplication, METH_O, NULL},
 	 { "SynchronizedApplication_swigregister", SynchronizedApplication_swigregister, METH_O, NULL},
 	 { "SynchronizedApplication_swiginit", SynchronizedApplication_swiginit, METH_VARARGS, NULL},
@@ -169904,7 +169741,6 @@ static swig_type_info _swigt__p_IntArray = {"_p_IntArray", "IntArray *", 0, 0, (
 static swig_type_info _swigt__p_IntField = {"_p_IntField", "LengthField *|NumInGroupField *|SeqNumField *|TagNumField *|IntField *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_MYSQL = {"_p_MYSQL", "MYSQL *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_MsgType = {"_p_MsgType", "MsgType *", 0, 0, (void*)0, 0};
-static swig_type_info _swigt__p_Mutex = {"_p_Mutex", "Mutex *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_PGconn = {"_p_PGconn", "PGconn *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_RSA = {"_p_RSA", "RSA *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_Responder = {"_p_Responder", "Responder *", 0, 0, (void*)0, 0};
@@ -170089,7 +169925,6 @@ static swig_type_info *swig_type_initial[] = {
   &_swigt__p_IntField,
   &_swigt__p_MYSQL,
   &_swigt__p_MsgType,
-  &_swigt__p_Mutex,
   &_swigt__p_PGconn,
   &_swigt__p_RSA,
   &_swigt__p_Responder,
@@ -170274,7 +170109,6 @@ static swig_cast_info _swigc__p_IntArray[] = {  {&_swigt__p_IntArray, 0, 0, 0},{
 static swig_cast_info _swigc__p_IntField[] = {  {&_swigt__p_IntField, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_MYSQL[] = {  {&_swigt__p_MYSQL, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_MsgType[] = {  {&_swigt__p_MsgType, 0, 0, 0},{0, 0, 0, 0}};
-static swig_cast_info _swigc__p_Mutex[] = {  {&_swigt__p_Mutex, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_PGconn[] = {  {&_swigt__p_PGconn, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_RSA[] = {  {&_swigt__p_RSA, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_Responder[] = {  {&_swigt__p_Responder, 0, 0, 0},{0, 0, 0, 0}};
@@ -170459,7 +170293,6 @@ static swig_cast_info *swig_cast_initial[] = {
   _swigc__p_IntField,
   _swigc__p_MYSQL,
   _swigc__p_MsgType,
-  _swigc__p_Mutex,
   _swigc__p_PGconn,
   _swigc__p_RSA,
   _swigc__p_Responder,

@@ -84,24 +84,8 @@ public class SynchronizedApplication extends Application {
     quickfixJNI.SynchronizedApplication_fromApp(swigCPtr, this, Message.getCPtr(message), message, SessionID.getCPtr(sessionID), sessionID);
   }
 
-  public void setM_mutex(SWIGTYPE_p_Mutex value) {
-    quickfixJNI.SynchronizedApplication_m_mutex_set(swigCPtr, this, SWIGTYPE_p_Mutex.getCPtr(value));
-  }
-
-  public SWIGTYPE_p_Mutex getM_mutex() {
-    return new SWIGTYPE_p_Mutex(quickfixJNI.SynchronizedApplication_m_mutex_get(swigCPtr, this), true);
-  }
-
   public Application app() {
     return new Application(quickfixJNI.SynchronizedApplication_app(swigCPtr, this), false);
-  }
-
-  public void setM_app(Application value) {
-    quickfixJNI.SynchronizedApplication_m_app_set(swigCPtr, this, Application.getCPtr(value), value);
-  }
-
-  public Application getM_app() {
-    return new Application(quickfixJNI.SynchronizedApplication_m_app_get(swigCPtr, this), false);
   }
 
 }
