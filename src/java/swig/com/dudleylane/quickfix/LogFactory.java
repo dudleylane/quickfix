@@ -63,11 +63,23 @@ public class LogFactory {
     quickfixJNI.LogFactory_change_ownership(this, swigCPtr, true);
   }
 
-  private final java.util.Map<Long, Log> swigLogs = new java.util.concurrent.ConcurrentHashMap<>();
+  private static final class SwigKeptLog {
+    final Log log;
+    int count;
+    SwigKeptLog(Log log) { this.log = log; this.count = 1; }
+  }
+
+  private final java.util.Map<Long, SwigKeptLog> swigLogs = new java.util.concurrent.ConcurrentHashMap<>();
 
   static Log swigKeep(LogFactory factory, Log log) {
     if (log != null) {
-      factory.swigLogs.put(Log.getCPtr(log), log);
+      factory.swigLogs.compute(Log.getCPtr(log), (cPtr, kept) -> {
+        if (kept == null) {
+          return new SwigKeptLog(log);
+        }
+        kept.count++;
+        return kept;
+      });
     }
     return log;
   }
@@ -76,8 +88,15 @@ public class LogFactory {
     if (cPtr == 0) {
       return null;
     }
-    Log log = factory.swigLogs.remove(cPtr);
-    return log != null ? log : new Log(cPtr, false);
+    final Log[] held = new Log[1];
+    factory.swigLogs.compute(cPtr, (key, kept) -> {
+      if (kept == null) {
+        return null;
+      }
+      held[0] = kept.log;
+      return --kept.count == 0 ? null : kept;
+    });
+    return held[0] != null ? held[0] : new Log(cPtr, false);
   }
 
   public Log create() {
