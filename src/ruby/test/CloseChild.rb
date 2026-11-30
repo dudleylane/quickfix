@@ -392,6 +392,40 @@ when 'poll_unparked'
 	puts "close_unparked=#{closed}"
 	puts "poller_joined=#{!joined.nil?}"
 	puts "poll_raised=#{poll_raise.inspect}"   # nil (loop ended on stop) or ObjectPreviouslyDeleted (deleted between passes)
+
+when 'stop_skip_acc', 'stop_skip_ini', 'close_skip_acc', 'close_skip_ini', 'stop_skip_reactor'
+	# #220: a stop()/close() whose rb_thread_call_without_gvl2 is skipped (an interrupt already pending)
+	# would, on master, run with the GVL HELD and deadlock a threaded transport -- onStop joins the
+	# connection threads while holding the GVL, and their graceful-Logout callbacks (toAdmin, onLogout)
+	# wait for the "quickfix callbacks" dispatcher, which needs the GVL. The fix reports the skip and the
+	# Ruby stop() retry re-runs it GVL-released. Quickfix._forceNextGvlSkip forces the skip on the next
+	# wrapped call; the stop/close below is that call (no wrapped call between), and it must RETURN -- a
+	# regression hangs GVL-held and the parent kills on timeout. For stop, isStopped afterward proves it
+	# actually ran, not a vacuous false-return (a retry-removed build leaves it false). The reactor path is
+	# a bounded stall on master, not a deadlock, and the fix returns at once: it shows stop still works there.
+	reactor = (mode == 'stop_skip_reactor')
+	closing = mode.start_with?('close')
+	ini_target = mode.end_with?('ini')
+	aklass = reactor ? Quickfix::SocketAcceptor : Quickfix::ThreadedSocketAcceptorBase
+	iklass = reactor ? Quickfix::SocketInitiator : Quickfix::ThreadedSocketInitiatorBase
+	port = free_port
+	acceptor = aklass.new(App.new, store.call, settings(dir, 'a', acceptor_body(port)), quiet)
+	initiator = iklass.new(App.new, store.call, settings(dir, 'i', initiator_body(port)), quiet)
+	acceptor.start
+	initiator.start
+	target = ini_target ? initiator : acceptor
+	other = ini_target ? acceptor : initiator
+	deadline = Time.now + 20
+	sleep 0.05 while !target.isLoggedOn && Time.now < deadline
+	puts "logged_on=#{target.isLoggedOn}"
+	Quickfix._forceNextGvlSkip                 # the next wrapped call -- the stop/close below -- skips
+	if closing
+		puts "operation=#{(target.close; 'closed') rescue $!.class.name}"
+	else
+		puts "operation=#{(target.stop; 'stopped') rescue $!.class.name}"
+		puts "stopped=#{target.isStopped}"       # true only if stop actually ran (a build without the retry: false)
+	end
+	Thread.new { other.stop rescue nil }.join(20)
 end
 
 puts "pins=#{Quickfix._quickfixPinCount}"

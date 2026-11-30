@@ -2581,6 +2581,13 @@ struct WithoutGvl
 // The call this thread made without the GVL, if any.
 thread_local WithoutGvl *t_withoutGvl = nullptr;
 
+// A one-shot, thread-local test seam (#220): makes the next withoutGvl on this thread leave its call
+// unrun, exactly as rb_thread_call_without_gvl2 does when an interrupt is already pending on the thread.
+// Quickfix._forceNextGvlSkip sets it; withoutGvl clears and acts on it. Test-only and inert unless
+// called, like the _endView and s_landed hooks: it lets the StopSkip tests drive the otherwise
+// unforceable skip -- a deadlock on master, a return on the fixed tree -- through the real !w.ran branch.
+thread_local bool t_forceNextGvlSkip = false;
+
 void *runWithoutGvl(void *p)
 {
   WithoutGvl *w = static_cast<WithoutGvl *>(p);
@@ -2613,15 +2620,27 @@ void unblockWithoutGvl(void *p)
 // Makes call with the GVL released. rb_thread_call_without_gvl2 rather than
 // rb_thread_call_without_gvl: it never raises, so no Ruby exception unwinds
 // through the C++ frames here. It skips the call if an interrupt is already
-// pending; a call that cannot be unblocked then runs with the GVL held, and
-// block() returns at once, to be interrupted.
-VALUE withoutGvl(std::function<VALUE()> call, std::function<void()> unblock = {})
+// pending. On that skip, block() (which passes an unblock) and stop() (which
+// passes reportSkip, #220) return Qnil, so their wrapper returns false and the
+// Ruby method retries, where the pending interrupt is delivered or cleared; any
+// other method's call then runs with the GVL held, as before -- only stop() is
+// shown to deadlock that way, so only it is changed. t_forceNextGvlSkip
+// reproduces the skip for the tests (#220): leave the call unrun, as a pending
+// interrupt would.
+VALUE withoutGvl(std::function<VALUE()> call, std::function<void()> unblock = {}, bool reportSkip = false)
 {
   WithoutGvl w{&call, &unblock};
-  rb_thread_call_without_gvl2(runWithoutGvl, &w, unblock ? unblockWithoutGvl : nullptr, &w);
+  if (t_forceNextGvlSkip)
+  {
+    t_forceNextGvlSkip = false;
+  }
+  else
+  {
+    rb_thread_call_without_gvl2(runWithoutGvl, &w, unblock ? unblockWithoutGvl : nullptr, &w);
+  }
   if (!w.ran)
   {
-    return unblock ? Qnil : call();
+    return (reportSkip || unblock) ? Qnil : call();
   }
   if (w.error)
   {
@@ -2665,6 +2684,10 @@ struct InCallbackGuard
   InCallbackGuard &operator=(const InCallbackGuard &) = delete;
 };
 VALUE inCallback(VALUE) { return t_inCallback > 0 ? Qtrue : Qfalse; }
+
+// Sets the one-shot test seam (#220): the next withoutGvl on this thread leaves its call unrun, as a
+// pending interrupt makes rb_thread_call_without_gvl2 do. Test-only, like inCallback above.
+VALUE forceNextGvlSkip(VALUE) { t_forceNextGvlSkip = true; return Qnil; }
 
 // A callback is handed its Message as a proxy that owns nothing and points at the engine's own
 // object, which the engine reuses on the next parse or frees when the thread exits; the views taken
@@ -117760,14 +117783,17 @@ _wrap_Initiator_stop__SWIG_0(int argc, VALUE *argv, VALUE self) {
             {
         (arg1)->stop(arg2);
               return self;
-            });
+            }, {
+        
+      }, true);
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
+        SWIG_fail;
       }
-      SWIG_fail;
+      return Qfalse;
     }
     redeliverKill();
   }
@@ -117799,14 +117825,17 @@ _wrap_Initiator_stop__SWIG_1(int argc, VALUE *argv, VALUE self) {
             {
         (arg1)->stop();
               return self;
-            });
+            }, {
+        
+      }, true);
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
+        SWIG_fail;
       }
-      SWIG_fail;
+      return Qfalse;
     }
     redeliverKill();
   }
@@ -118856,14 +118885,17 @@ _wrap_Acceptor_stop__SWIG_0(int argc, VALUE *argv, VALUE self) {
             {
         (arg1)->stop(arg2);
               return self;
-            });
+            }, {
+        
+      }, true);
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
+        SWIG_fail;
       }
-      SWIG_fail;
+      return Qfalse;
     }
     redeliverKill();
   }
@@ -118895,14 +118927,17 @@ _wrap_Acceptor_stop__SWIG_1(int argc, VALUE *argv, VALUE self) {
             {
         (arg1)->stop();
               return self;
-            });
+            }, {
+        
+      }, true);
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
+        SWIG_fail;
       }
-      SWIG_fail;
+      return Qfalse;
     }
     redeliverKill();
   }
@@ -143148,6 +143183,7 @@ SWIGEXPORT void Init_quickfix(void) {
   rb_define_module_function(mQuickfix, "_sessionAddresses", RUBY_METHOD_FUNC(quickfixSessionAddresses), 1);
   rb_define_module_function(mQuickfix, "_liveSessions", RUBY_METHOD_FUNC(quickfixLiveSessions), 0);
   rb_define_module_function(mQuickfix, "_viewAddress", RUBY_METHOD_FUNC(quickfixViewAddress), 1);
+  rb_define_module_function(mQuickfix, "_forceNextGvlSkip", RUBY_METHOD_FUNC(forceNextGvlSkip), 0);
   // The group views' map (QuickfixViews): a root before it exists, so no GC can take it in between.
   rb_gc_register_address(&QuickfixViews::s_map);
   QuickfixViews::s_map = rb_class_new_instance(0, nullptr, rb_path2class("ObjectSpace::WeakMap"));

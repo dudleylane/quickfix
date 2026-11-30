@@ -72,6 +72,12 @@ module Quickfix
 	# a benign interrupt, so the next attempt runs. Re-dispatching block() re-checks the
 	# receiver, so a transport deleted between attempts raises rather than running
 	# through a freed pointer.
+	# stop() shares that skip: the generic without-GVL wrapper would run a skipped stop() with the GVL
+	# held, which on a threaded transport deadlocks the join against the "quickfix callbacks" dispatcher
+	# (#220). The wrapped stop() returns false on a skip too, so the same retry runs it GVL-released -- the
+	# VM delivers a pending kill/raise (ending the thread) or clears a benign interrupt at the loop edge.
+	# It passes stop()'s optional force argument through, and is defined on both transport base classes,
+	# below StopsOutsideCallbacks#stop (which super-calls it) for the threaded transports.
 	class Initiator
 		def start
 			@quickfixThread = Thread.new { block() }
@@ -82,6 +88,11 @@ module Quickfix
 		alias_method :__quickfix_block, :block
 		def block
 			nil while __quickfix_block == false
+		end
+
+		alias_method :__quickfix_stop, :stop
+		def stop(*args)
+			nil while __quickfix_stop(*args) == false
 		end
 	end
 
@@ -95,6 +106,11 @@ module Quickfix
 		alias_method :__quickfix_block, :block
 		def block
 			nil while __quickfix_block == false
+		end
+
+		alias_method :__quickfix_stop, :stop
+		def stop(*args)
+			nil while __quickfix_stop(*args) == false
 		end
 	end
 

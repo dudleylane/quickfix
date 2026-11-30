@@ -162,6 +162,51 @@ class CloseTestCase < Test::Unit::TestCase
 		assert(status.success?, "exit status #{status.inspect}\n#{output}")
 	end
 
+	# #220: a stop()/close() whose rb_thread_call_without_gvl2 is skipped (an interrupt already pending) must
+	# not run GVL-held -- on a threaded transport that deadlocks the join against the callback dispatcher.
+	# _forceNextGvlSkip forces the otherwise-unforceable skip; the operation must return (a full regression
+	# hangs and the parent kills on timeout). The stop tests are the deterministic guard: isStopped is true
+	# only if stop actually ran, and a build without the retry leaves it false. The close tests only confirm
+	# close() completes; a build without the retry fails them through status.success? instead -- an unstopped
+	# transport that close then frees crashed in a plain run (cause not established) -- so they guard less.
+	def test_stop_skip_does_not_deadlock_a_threaded_acceptor
+		lines, status, output = runChild('stop_skip_acc')
+		assert_equal('true', lines['logged_on'], output)
+		assert_equal('stopped', lines['operation'], output)
+		assert_equal('true', lines['stopped'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	def test_stop_skip_does_not_deadlock_a_threaded_initiator
+		lines, status, output = runChild('stop_skip_ini')
+		assert_equal('true', lines['logged_on'], output)
+		assert_equal('stopped', lines['operation'], output)
+		assert_equal('true', lines['stopped'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	def test_close_skip_does_not_deadlock_a_threaded_acceptor
+		lines, status, output = runChild('close_skip_acc')
+		assert_equal('true', lines['logged_on'], output)
+		assert_equal('closed', lines['operation'], output)   # close completed; status.success? below also catches a crash
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	def test_close_skip_does_not_deadlock_a_threaded_initiator
+		lines, status, output = runChild('close_skip_ini')
+		assert_equal('true', lines['logged_on'], output)
+		assert_equal('closed', lines['operation'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	def test_stop_skip_returns_on_a_reactor_acceptor
+		lines, status, output = runChild('stop_skip_reactor')
+		assert_equal('true', lines['logged_on'], output)
+		assert_equal('stopped', lines['operation'], output)  # reactor skip was a bounded stall; the fix returns
+		assert_equal('true', lines['stopped'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
 	def runChild(mode)
 		Dir.mktmpdir do |dir|
 			child = File.join(__dir__, 'CloseChild.rb')
