@@ -898,26 +898,6 @@ bool _quickfixBlocking(PyObject *self)
 }
 %}
 
-%pythoncode %{
-try:
-  import thread
-except ImportError:
-  import _thread as thread
-
-def _quickfix_start_thread(i_or_a):
-  i_or_a.block()
-%}
-
-%feature("shadow") FIX::Initiator::start() %{
-def start(self):
-  thread.start_new_thread(_quickfix_start_thread, (self,))
-%}
-
-%feature("shadow") FIX::Acceptor::start() %{
-def start(self):
-  thread.start_new_thread(_quickfix_start_thread, (self,))
-%}
-
 %feature("director:except") FIX::Log::clear {
   if( $error != NULL ) {
     PyObject *ptype, *pvalue, *ptraceback;

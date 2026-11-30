@@ -9290,15 +9290,6 @@ def _quickfixDestroyInitiator(_self):
 def _quickfixBlocking(_self):
     return _quickfix._quickfixBlocking(_self)
 
-try:
-  import thread
-except ImportError:
-  import _thread as thread
-
-def _quickfix_start_thread(i_or_a):
-  i_or_a.block()
-
-
 class SocketInitiator(SocketInitiatorBase):
   application = 0
   storeFactory = 0
