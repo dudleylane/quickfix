@@ -33,10 +33,12 @@ public class SSLSocketAcceptor extends SSLSocketAcceptorBase implements AutoClos
         this.logFactory = logFactory;
     }
 
-    // Guarded by this: the calls into the engine in flight (start, block, stop), and whether close() has
+    // Guarded by this: the calls into the engine in flight (start, block, poll, stop), and whether close() has
     // begun. No lock is held across the engine call -- the engine's stop() takes concurrent callers since
     // #174, and a callback that stops its own transport while another thread does returns at once -- but
-    // close() frees the transport only once nothing is inside it, and after close() a call does nothing.
+    // close() frees the transport only once none of those calls is inside it (poll since #225), and after
+    // close() they do nothing. The other generated methods are not counted: like a call on a C++ transport,
+    // they must not race close().
     private int inFlight;
     private boolean closed;
     private boolean swigAppRetained;
@@ -94,6 +96,23 @@ public class SSLSocketAcceptor extends SSLSocketAcceptorBase implements AutoClos
         }
     }
 
+    /**
+     * Counted like start() and block(), so a close() on another thread waits for this call -- and for a callback
+     * it is delivering -- to return before freeing the transport (#225); once close() has begun it returns false
+     * without entering the engine, which ends a {@code while (t.poll())} loop that races the close().
+     */
+    @Override
+    public boolean poll() {
+        if (!enter()) {
+            return false;
+        }
+        try {
+            return super.poll();
+        } finally {
+            leave();
+        }
+    }
+
     @Override
     public void stop() {
         if (enter()) {
@@ -119,9 +138,11 @@ public class SSLSocketAcceptor extends SSLSocketAcceptorBase implements AutoClos
     }
 
     /**
-     * Stops the transport and frees it, once no other call is inside it; after that every call does nothing,
-     * or, for start() and block(), throws. Not from a callback of this transport, which would free it under
-     * the callback's own thread: stop() it there, and close() it elsewhere.
+     * Stops the transport and frees it, once no start(), block(), poll() or stop() is inside it, waiting for those
+     * with no timeout; after that they do nothing -- poll() returns false -- or, for start() and block(), throw.
+     * Not from a callback of this transport, which would free it under the callback's own thread or, from a
+     * callback that block() or poll() delivers, wait for that call for ever: stop() it there, and close() it
+     * elsewhere.
      */
     @Override
     public void close() {

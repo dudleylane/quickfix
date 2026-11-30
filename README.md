@@ -354,11 +354,19 @@ try (var acceptor = new ThreadedSocketAcceptor(new Orders(), new MemoryStoreFact
   running transport is never collected, and a shutdown hook stops those still running when the JVM exits,
   so a callback must not call `System.exit`: the hook would wait for the very callback that called it.
   `stop()` and `close()` may be called from any threads, the hook's included: a `stop()` waits for one
-  already running (#174), `close()` frees the transport only once no other call is inside it, and calls
-  after `close()` do nothing. A callback may `stop()` its own transport: if another thread is stopping it,
+  already running (#174), and `close()` frees the transport only once no `start()`, `block()`, `poll()` or
+  `stop()` is inside it, waiting for those with no timeout (`poll()` since #225). After `close()`, `stop()`
+  does nothing, `poll()` returns false -- so a poll loop that races the `close()` ends -- and `start()` and
+  `block()` throw. Such a race is safe but not graceful: the loop ends before the logout drain #203 gave
+  `poll()`, so a logged-on peer gets the Logout only if a `poll()` happens to run between the `close()`'s stop
+  and its free, and is disconnected at once; for a clean logout, `stop()`, poll to false, then `close()`.
+  The transport's other methods are not waited for: like a call on a C++ transport racing its
+  `delete`, one must not race a `close()`, and after it one throws as on any deleted object. `delete()` frees
+  at once, waiting for nothing. A callback may `stop()` its own transport: if another thread is stopping it,
   the callback's stop returns at once; if not, a threaded transport's returns once its wait for that
   callback times out, about 15 s. A callback must not `close()` its own transport, which would free it
-  under the callback's thread.
+  under the callback's thread or, from a callback that `block()` or `poll()` delivers, wait for that call
+  for ever.
 - **Engine threads attach to the JVM once**, as daemons, on their first callback, and detach when they end.
 - **Strings cross JNI as modified UTF-8**, which arbitrary bytes do not survive: read and write a data
   field (RawData, SecureData, XmlData) with `getFieldBytes`/`setFieldBytes`, and a whole message holding
@@ -440,10 +448,11 @@ keep past its owner and so read freed memory (#194):
   registered, until that reference is cleared or, in Java, Ruby or Python, the transport is closed (#207) --
   `close()` stops the transport and deletes it at once, rather than leaving it to the collector or the exit hook.
   Like destroying a transport in C++, it must not race another thread's call on the same transport, `block()`
-  excepted, which it is designed to end -- and, in Ruby and Python, `poll()` too (#214): `close()` waits for an
-  in-flight `block()` or `poll()` to return before freeing the transport, so it never frees one under a running
-  reactor pass or a callback it is delivering. Its other calls run without the GIL or GVL and so still race a
-  concurrent `close()`, as a C++ caller would race a `delete`, so end a poll loop -- stop it and poll to false --
+  excepted, which it is designed to end -- and `poll()` too, in Ruby and Python since #214 and in Java since #225:
+  `close()` waits for an in-flight `block()` or `poll()` to return before freeing the transport -- in Ruby and
+  Python for its timeout, then raising, in Java for as long as it takes -- so it never frees one under a running
+  reactor pass or a callback it is delivering. Its other calls, which in Ruby and Python run without the GIL or
+  GVL, still race a concurrent `close()`, as a C++ caller would race a `delete`, so end a poll loop -- stop it and poll to false --
   before closing from another thread, or close from its own thread. Ruby's and Python's `close()` refuse a call made from inside an engine callback,
   which would delete the transport under the callback's own stack -- in Python a `toApp` reached through
   `Session.sendToTarget`, on the caller's own thread, confirmed under AddressSanitizer.
