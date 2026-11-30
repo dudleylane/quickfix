@@ -1064,6 +1064,7 @@ TEST_CASE("ThreadedSendTests")
         {
             Session session([] { return UtcTimeStamp::now(); }, application, factory, sessionID, provider, always, 30,
                             nullptr);
+            session.setIsNonStopSession(true); // always on: don't reset at the 00:00-UTC rollover (#218)
             ThreadedSocketConnection connection(sessionID, pair[0], "", 0, nullptr);
 
             Message logout;
@@ -1156,6 +1157,7 @@ TEST_CASE("ThreadedSendTests")
         {
             Session session([] { return UtcTimeStamp::now(); }, application, factory, sessionID, provider, always, 30,
                             nullptr);
+            session.setIsNonStopSession(true); // always on: don't reset at the 00:00-UTC rollover (#218)
             ThreadedSocketConnection connection(sessionID, pair[0], "", 0, nullptr, "", 0,
                                                 true); // SocketQueuedWrites=Y
 
@@ -2073,6 +2075,7 @@ TEST_CASE("ThreadedQueuedWriteTests")
     DataDictionaryProvider provider;
     TimeRange always(UtcTimeOnly(0, 0, 0), UtcTimeOnly(0, 0, 0));
     Session session([] { return UtcTimeStamp::now(); }, application, factory, sessionID, provider, always, 30, nullptr);
+    session.setIsNonStopSession(true); // always on: don't reset at the 00:00-UTC rollover (#218)
     // heartBtInt=30 makes this an initiator (Session's ctor runs m_state.initiate(heartBtInt != 0)), so the
     // connection's own thread, driving next() once a second, sends a Logon no dumb-socket peer will ever answer.
     // Leave its logon timeout beyond any run: the 10 s default would otherwise disconnect the session mid-test
