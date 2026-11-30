@@ -3347,7 +3347,11 @@ private:
       rb_ary_store(entry, 1, INT2FIX(FIX2INT(rb_ary_entry(entry, 1)) + 1));
     }
   }
-  // Allocates nothing and raises nothing: destroy runs in the GC's teardown and the at_exit hook.
+  // Allocates nothing and raises nothing: destroy runs in the GC's teardown and the at_exit hook. On the release that
+  // drops the keep, give the Log's Ruby object back the ownership create disowned, with SWIG's own inverse, so
+  // collecting it deletes the C++ director the engine is now done with (#213). swig_release_ownership returns what
+  // create recorded; SWIG_Ruby_AcquirePtr writes dfree unconditionally, so only re-own when there is a record
+  // (datafree non-null) -- a borrowed Log a factory never owned keeps dfree 0 and is not double-freed.
   static void releaseLog(FIX::LogFactory &factory, FIX::Log *log)
   {
     VALUE kept = logs(factory, false);
@@ -3363,6 +3367,14 @@ private:
     int count = FIX2INT(rb_ary_entry(entry, 1)) - 1;
     if (count <= 0)
     {
+      if (Swig::Director *director = dynamic_cast<Swig::Director *>(&factory))
+      {
+        swig_ruby_owntype own = director->swig_release_ownership(log);
+        if (own.datafree)
+        {
+          SWIG_Ruby_AcquirePtr(rb_ary_entry(entry, 0), own);
+        }
+      }
       rb_hash_delete(kept, key(log));
     }
     else

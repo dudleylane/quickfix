@@ -4208,11 +4208,14 @@ static void keepLog( PyObject *factory, void *log, PyObject *pyLog )
 }
 
 // Returns an owned reference to the Log create returned, if it is still kept, and drops the keep once destroy has
-// been called for it as many times as create made it; otherwise NULL, for the caller to make a fresh proxy. Leaves
-// no Python error set: destroy runs in the GC's teardown and at the interpreter's exit.
-static PyObject *releaseLog( PyObject *factory, void *log )
+// been called for it as many times as create made it; otherwise NULL, for the caller to make a fresh proxy. Sets
+// *dropped when this release drops the keep (the last one), so the caller gives the proxy back the ownership create
+// disowned and its collection deletes the C++ director (#213). Leaves no Python error set: destroy runs in the GC's
+// teardown and at the interpreter's exit.
+static PyObject *releaseLog( PyObject *factory, void *log, int *dropped )
 {
   PyObject *result = NULL;
+  if( dropped ) *dropped = 0;
   if( factory )
   {
     PyObject *logs = PyObject_GetAttrString( factory, "_quickfixLogs" );
@@ -4225,7 +4228,7 @@ static PyObject *releaseLog( PyObject *factory, void *log )
         result = PyList_GET_ITEM( entry, 0 );
         Py_XINCREF( result );
         long count = PyLong_AsLong( PyList_GET_ITEM( entry, 1 ) ) - 1;
-        if( count <= 0 ) PyDict_DelItem( logs, key );
+        if( count <= 0 ) { PyDict_DelItem( logs, key ); if( dropped ) *dropped = 1; }
         else { PyObject *c = PyLong_FromLong( count ); if( c ) PyList_SetItem( entry, 1, c ); }
       }
       Py_XDECREF( key );
@@ -7700,9 +7703,12 @@ void SwigDirector_LogFactory::destroy(FIX::Log *arg0) {
   {
     swig::SwigVar_PyObject obj0;
     {
-      obj0 = releaseLog(swig_get_self(), SWIG_as_voidptr(arg0));
+      int swig_dropped = 0;
+      obj0 = releaseLog(swig_get_self(), SWIG_as_voidptr(arg0), &swig_dropped);
       if (!obj0) {
         obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(arg0), SWIGTYPE_p_FIX__Log, 0);
+      } else if (swig_dropped) {
+        SWIG_AcquirePtr(obj0, swig_release_ownership(SWIG_as_voidptr(arg0)));
       }
     }
     if (!swig_get_self()) {

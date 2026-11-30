@@ -115,11 +115,14 @@ static void keepLog( PyObject *factory, void *log, PyObject *pyLog )
 }
 
 // Returns an owned reference to the Log create returned, if it is still kept, and drops the keep once destroy has
-// been called for it as many times as create made it; otherwise NULL, for the caller to make a fresh proxy. Leaves
-// no Python error set: destroy runs in the GC's teardown and at the interpreter's exit.
-static PyObject *releaseLog( PyObject *factory, void *log )
+// been called for it as many times as create made it; otherwise NULL, for the caller to make a fresh proxy. Sets
+// *dropped when this release drops the keep (the last one), so the caller gives the proxy back the ownership create
+// disowned and its collection deletes the C++ director (#213). Leaves no Python error set: destroy runs in the GC's
+// teardown and at the interpreter's exit.
+static PyObject *releaseLog( PyObject *factory, void *log, int *dropped )
 {
   PyObject *result = NULL;
+  if( dropped ) *dropped = 0;
   if( factory )
   {
     PyObject *logs = PyObject_GetAttrString( factory, "_quickfixLogs" );
@@ -132,7 +135,7 @@ static PyObject *releaseLog( PyObject *factory, void *log )
         result = PyList_GET_ITEM( entry, 0 );
         Py_XINCREF( result );
         long count = PyLong_AsLong( PyList_GET_ITEM( entry, 1 ) ) - 1;
-        if( count <= 0 ) PyDict_DelItem( logs, key );
+        if( count <= 0 ) { PyDict_DelItem( logs, key ); if( dropped ) *dropped = 1; }
         else { PyObject *c = PyLong_FromLong( count ); if( c ) PyList_SetItem( entry, 1, c ); }
       }
       Py_XDECREF( key );
@@ -505,7 +508,8 @@ QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::block, QuickfixBlocking::Guard _qfBlock
 // A script LogFactory's Log (#205): create keeps it on the factory (so the GC does not free one the engine still
 // uses), and destroy is handed the object create returned, not a fresh proxy, so a factory can match it to what it
 // kept. Only LogFactory::create returns a FIX::Log * from a director, and only LogFactory::destroy takes one in; the
-// directorout is SWIG's own SWIGTYPE * directorout (typemaps/swigtype.swg) with the keep appended.
+// directorout is SWIG's own SWIGTYPE * directorout (typemaps/swigtype.swg) with the keep appended -- it disowns the
+// proxy and records, keyed by the C++ Log, the ownership it took, so the directorin can give it back (#213).
 %typemap(directorout,noblock=1,warning=SWIGWARN_TYPEMAP_DIRECTOROUT_PTR_MSG)
   FIX::Log *(void *swig_argp, int swig_res, swig_owntype own) {
   swig_res = SWIG_ConvertPtrAndOwn($input, &swig_argp, $descriptor, %convertptr_flags | SWIG_POINTER_DISOWN, &own);
@@ -516,10 +520,17 @@ QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::block, QuickfixBlocking::Guard _qfBlock
   swig_acquire_ownership_obj(%as_voidptr($result), own /* & TODO: SWIG_POINTER_OWN */);
   keepLog(swig_get_self(), %as_voidptr($result), $input);
 }
+// On the release that drops the keep, give the proxy back the ownership create disowned, with SWIG's own inverse, so
+// collecting it deletes the C++ director that the engine is now done with (#213). swig_release_ownership returns what
+// create recorded -- 0 for a borrowed Log a delegating factory never owned, which SWIG_Python_AcquirePtr leaves
+// alone, so nothing is double-freed.
 %typemap(directorin) FIX::Log * {
-  $input = releaseLog(swig_get_self(), %as_voidptr($1));
+  int swig_dropped = 0;
+  $input = releaseLog(swig_get_self(), %as_voidptr($1), &swig_dropped);
   if (!$input) {
     $input = SWIG_NewPointerObj(%as_voidptr($1), $descriptor, 0);
+  } else if (swig_dropped) {
+    SWIG_AcquirePtr($input, swig_release_ownership(%as_voidptr($1)));
   }
 }
 
