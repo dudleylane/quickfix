@@ -428,9 +428,10 @@ keep past its owner and so read freed memory (#194):
   read freed memory (#197). In Ruby and Java a view also keeps its transport, so the GC never collects a
   transport a view can reach. A view used on another thread while its transport is destroyed is still a use
   after free, as in C++. A log that a Python `LogFactory` made is returned as the script's own object, not a view.
-  Registering a view costs about 1 µs a `lookupSession` or `getSession` call in Ruby and 0.2 µs in Java, more
-  when several threads do so at once, and about 0.1 µs in Python, so keep the `Session` rather than looking it
-  up for each message.
+  Registering a view costs about 1 µs a `lookupSession` or `getSession` call in Ruby and 0.2 µs in Java, and
+  about 0.1 µs in Python; in Java it rises to a few microseconds when several threads take views at once, on the
+  one lock the transport-view registry shares, so keep the `Session`, `Log` or store view rather than taking one
+  per call (#202).
 - **What a transport was made with**: `getApplication()` and `getMessageStoreFactory()` return the very objects
   passed to its constructor, which it keeps (#107, #110), and `getSessionSettings()` returns a copy, as Java's
   `getAllowedRemoteAddresses()` does (#197). Its store and log factories are also held from a root until its
