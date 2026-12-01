@@ -4093,7 +4093,88 @@ namespace swig {
 
 
 #include <cstdio>
+#include <exception>
+#include <pthread.h>
 #include <unistd.h>
+
+// #226: before 3.14, once the interpreter has begun finalizing, CPython ends any other thread that takes the GIL
+// with pthread_exit -- a forced unwind through every frame the thread is in. Two of the binding's frames cannot be
+// unwound so, and turned a daemon thread's exit at the end of the program into an abort:
+// - a wrapper retaking the GIL as poll(), block() or any call that releases it returns: the unwind reached
+//   tryPythonException's catch(...), which stopped it, and glibc ends the process when a thread's exit is not
+//   rethrown -- or, when the exit had begun below in the engine, the wrapper's GIL guard took the GIL again in its
+//   destructor during the unwind: a second thread exit there, std::terminate;
+// - a callback running Python code: the unwind reached the director's PyObject holders, whose destructors take the
+//   GIL (SWIG's runtime) -- the same terminate.
+// At both, a Sentry stops the unwind where it would enter those frames and hangs the thread instead, as Python 3.14
+// does itself (gh-87135): it touches nothing more, and the process exits around it. The binding never decides to end
+// or hang a thread; it only keeps CPython's own exit out of the frames that cannot take it. A director taking the GIL
+// for a callback is left to CPython: the unwind from there runs back through the engine's frames, which unwind
+// cleanly, either to a wrapper below, which hangs the thread, or to the start of an engine thread, which ends as
+// CPython means it to -- so a stop() that joins that thread, run during finalization, still returns.
+namespace QuickfixExit
+{
+[[noreturn]] inline void hang()
+{
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, nullptr);
+  for (;;)
+    pause();
+}
+// Guards a call into CPython that can end the thread there: hangs the thread if the call is left by an unwind that
+// is no C++ exception -- the thread's exit -- before the unwind leaves the call. A destructor, not a catch: a catch
+// of the thread's exit inside another catch handler (the engine sends a reject from one, and a callback runs under
+// it) ends the process, since the C++ runtime cannot hold the exit over an exception already caught. A C++ exception
+// passes as before.
+class Sentry
+{
+  int exceptions = std::uncaught_exceptions();
+  bool returned = false;
+
+public:
+  void done() { returned = true; }
+  ~Sentry()
+  {
+    if (!returned && std::uncaught_exceptions() == exceptions)
+      hang();
+  }
+};
+// A director's upcall into Python: the callback's code takes the GIL back in CPython's eval loop, which can end the
+// thread there, and the unwind would reach the director's PyObject holders, whose destructors take the GIL. swig.sh
+// runs every upcall through this.
+template <class Call> PyObject *upcall(Call call)
+{
+  Sentry sentry;
+  PyObject *result = call();
+  sentry.done();
+  return result;
+}
+}
+
+// SWIG's guard for a call that releases the GIL (SWIG_Python_Thread_Allow), but taking the GIL back under a Sentry.
+// Defined here, after SWIG's runtime and before every wrapper, which use the macros.
+class QuickfixThreadAllow
+{
+  bool status;
+  PyThreadState *save;
+
+public:
+  void end()
+  {
+    if (status)
+    {
+      status = false;
+      QuickfixExit::Sentry sentry;
+      PyEval_RestoreThread(save);
+      sentry.done();
+    }
+  }
+  QuickfixThreadAllow() : status(true), save(PyEval_SaveThread()) {}
+  ~QuickfixThreadAllow() { end(); }
+};
+#undef SWIG_PYTHON_THREAD_BEGIN_ALLOW
+#undef SWIG_PYTHON_THREAD_END_ALLOW
+#define SWIG_PYTHON_THREAD_BEGIN_ALLOW QuickfixThreadAllow _swig_thread_allow
+#define SWIG_PYTHON_THREAD_END_ALLOW _swig_thread_allow.end()
 
 // An exception a Python callback lets out, other than the FIX exceptions the
 // engine expects, ends the process (#122). Py_Exit would finalize the
@@ -7626,10 +7707,10 @@ FIX::Log *SwigDirector_LogFactory::create() {
     const char *const swig_method_name = "create";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
     swig::SwigVar_PyObject args = PyTuple_New(0);
-    swig::SwigVar_PyObject result = PyObject_Call(method, (PyObject *) args, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_Call(method, (PyObject *) args, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("create");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -7673,10 +7754,10 @@ FIX::Log *SwigDirector_LogFactory::create(FIX::SessionID const &arg0) {
     const size_t swig_method_index = 1;
     const char *const swig_method_name = "create";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
-    swig::SwigVar_PyObject result = PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("create");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -7723,10 +7804,10 @@ void SwigDirector_LogFactory::destroy(FIX::Log *arg0) {
     const size_t swig_method_index = 2;
     const char *const swig_method_name = "destroy";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
-    swig::SwigVar_PyObject result = PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("destroy");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -7766,10 +7847,10 @@ void SwigDirector_Log::clear() {
     const char *const swig_method_name = "clear";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
     swig::SwigVar_PyObject args = PyTuple_New(0);
-    swig::SwigVar_PyObject result = PyObject_Call(method, (PyObject *) args, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_Call(method, (PyObject *) args, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("clear");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -7799,10 +7880,10 @@ void SwigDirector_Log::backup() {
     const char *const swig_method_name = "backup";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
     swig::SwigVar_PyObject args = PyTuple_New(0);
-    swig::SwigVar_PyObject result = PyObject_Call(method, (PyObject *) args, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_Call(method, (PyObject *) args, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("backup");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -7833,10 +7914,10 @@ void SwigDirector_Log::onIncoming(std::string const &arg0) {
     const size_t swig_method_index = 2;
     const char *const swig_method_name = "onIncoming";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
-    swig::SwigVar_PyObject result = PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("onIncoming");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -7867,10 +7948,10 @@ void SwigDirector_Log::onOutgoing(std::string const &arg0) {
     const size_t swig_method_index = 3;
     const char *const swig_method_name = "onOutgoing";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
-    swig::SwigVar_PyObject result = PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("onOutgoing");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -7901,10 +7982,10 @@ void SwigDirector_Log::onEvent(std::string const &arg0) {
     const size_t swig_method_index = 4;
     const char *const swig_method_name = "onEvent";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
-    swig::SwigVar_PyObject result = PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("onEvent");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -7945,10 +8026,10 @@ void SwigDirector_Application::onCreate(FIX::SessionID const &arg0) {
     const size_t swig_method_index = 0;
     const char *const swig_method_name = "onCreate";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
-    swig::SwigVar_PyObject result = PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("onCreate");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -7979,10 +8060,10 @@ void SwigDirector_Application::onLogon(FIX::SessionID const &arg0) {
     const size_t swig_method_index = 1;
     const char *const swig_method_name = "onLogon";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
-    swig::SwigVar_PyObject result = PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("onLogon");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -8013,10 +8094,10 @@ void SwigDirector_Application::onLogout(FIX::SessionID const &arg0) {
     const size_t swig_method_index = 2;
     const char *const swig_method_name = "onLogout";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
-    swig::SwigVar_PyObject result = PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("onLogout");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -8050,10 +8131,10 @@ void SwigDirector_Application::toAdmin(FIX::Message &arg0,FIX::SessionID const &
     const size_t swig_method_index = 3;
     const char *const swig_method_name = "toAdmin";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
-    swig::SwigVar_PyObject result = PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0,(PyObject *)obj1, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0,(PyObject *)obj1, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("toAdmin");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0,(PyObject *)obj1, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0,(PyObject *)obj1, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -8087,10 +8168,10 @@ void SwigDirector_Application::toApp(FIX::Message &arg0,FIX::SessionID const &ar
     const size_t swig_method_index = 4;
     const char *const swig_method_name = "toApp";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
-    swig::SwigVar_PyObject result = PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0,(PyObject *)obj1, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0,(PyObject *)obj1, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("toApp");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0,(PyObject *)obj1, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0,(PyObject *)obj1, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -8130,10 +8211,10 @@ void SwigDirector_Application::fromAdmin(FIX::Message const &arg0,FIX::SessionID
     const size_t swig_method_index = 5;
     const char *const swig_method_name = "fromAdmin";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
-    swig::SwigVar_PyObject result = PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0,(PyObject *)obj1, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0,(PyObject *)obj1, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("fromAdmin");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0,(PyObject *)obj1, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0,(PyObject *)obj1, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();
@@ -8179,10 +8260,10 @@ void SwigDirector_Application::fromApp(FIX::Message const &arg0,FIX::SessionID c
     const size_t swig_method_index = 6;
     const char *const swig_method_name = "fromApp";
     PyObject *method = swig_get_method(swig_method_index, swig_method_name);
-    swig::SwigVar_PyObject result = PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0,(PyObject *)obj1, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallFunctionObjArgs(method ,(PyObject *)obj0,(PyObject *)obj1, NULL); });
 #else
     swig::SwigVar_PyObject swig_method_name = SWIG_Python_str_FromChar("fromApp");
-    swig::SwigVar_PyObject result = PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0,(PyObject *)obj1, NULL);
+    swig::SwigVar_PyObject result = QuickfixExit::upcall([&]() { return PyObject_CallMethodObjArgs(swig_get_self(), (PyObject *) swig_method_name ,(PyObject *)obj0,(PyObject *)obj1, NULL); });
 #endif
     if (!result) {
       PyObject *error = PyErr_Occurred();

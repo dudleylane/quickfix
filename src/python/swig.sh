@@ -68,3 +68,32 @@ with open('QuickfixPython.cpp', 'w') as f:
     f.write('\n'.join(out))
 print(f"swig.sh: guarded {injected} SwigDirector upcalls with the #207 in-callback marker")
 EOF
+
+# #226: once the interpreter has begun finalizing, CPython (before 3.14) ends a thread that takes the GIL with
+# pthread_exit, and a callback's Python code takes it back in its eval loop: the forced unwind then left the upcall
+# into the director, whose PyObject holders take the GIL in their destructors -- a second thread exit inside a
+# destructor, std::terminate. So run each director upcall through QuickfixExit::upcall (quickfix.i), which stops that
+# unwind before it leaves the call and hangs the thread, as 3.14 does itself. SWIG emits each upcall as one
+# statement, `swig::SwigVar_PyObject result = PyObject_...(...);`, in both of its dispatch branches; fail unless
+# exactly the expected number are wrapped, so a SWIG that changes the upcall is read against #226. Known to need
+# it: SWIG 4.3.0 (15 upcalls, the #207 list, in its vtable and its name-lookup branch: 30 statements).
+python3 - "$(swig -version | sed -n 's/^SWIG Version //p')" <<'EOF' || exit 1
+import re, sys
+version = sys.argv[1]
+expected = 30
+upcall = re.compile(r'^(\s*swig::SwigVar_PyObject result = )(PyObject_\w+\(.*\));$')
+with open('QuickfixPython.cpp') as f:
+    lines = f.read().split('\n')
+wrapped = 0
+for i, line in enumerate(lines):
+    match = upcall.match(line)
+    if match:
+        lines[i] = f'{match.group(1)}QuickfixExit::upcall([&]() {{ return {match.group(2)}; }});'
+        wrapped += 1
+if wrapped != expected:
+    sys.exit(f"swig.sh: wrapped {wrapped} SwigDirector upcalls for #226, expected {expected} (SWIG {version}); the "
+             "director dispatch changed -- read it against #226 and update this script")
+with open('QuickfixPython.cpp', 'w') as f:
+    f.write('\n'.join(lines))
+print(f"swig.sh: ran {wrapped} SwigDirector upcall statements through the #226 exit guard")
+EOF
