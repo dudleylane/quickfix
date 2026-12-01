@@ -29,29 +29,77 @@ class ExitTestCase < Test::Unit::TestCase
 		assert_match(/^startFailed=Quickfix::RuntimeError$/, output)
 	end
 
-	def checkTransports(kind, script = 'ExitChild.rb')
-		port = TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
-		Dir.mktmpdir do |dir|
-			child = File.join(__dir__, script)
-			reader, writer = IO.pipe
-			pid = Process.spawn(ChildLoadPath.environment, RbConfig.ruby, child, dir, port.to_s, kind,
-				out: writer, err: writer)
-			writer.close
-			status = nil
-			600.times do
-				break if (status = Process.wait2(pid, Process::WNOHANG))
-				sleep 0.1
-			end
-			unless status
-				Process.kill('KILL', pid)
-				status = Process.wait2(pid)
-			end
-			output = reader.read
-			reader.close
+	# A callback still running when the script ends -- parked under start()'s
+	# block(), a script's block() or poll(), or an initiator's start() -- leaves the
+	# at_exit hook only waiting. The transport is deleted once Ruby has ended the
+	# callback's thread, with its factories and application still alive (#224). Each
+	# case waits out the hook, so all but poll shorten its wait; poll keeps the
+	# default, so the path a program takes runs as it ships.
+	def test_exit_with_a_callback_parked_under_poll
+		output = checkParked('poll')
+		# The destructor's onLogout reaches the live application after the hook has
+		# given up and Ruby has ended the callback.
+		assert(ordered?(output, 'unwound', 'onLogout'), "onLogout after the callback ended\n#{output}")
+	end
 
+	def test_exit_with_a_callback_parked_under_start
+		checkParked('start', 1)
+	end
+
+	def test_exit_with_a_callback_parked_under_block
+		checkParked('block', 1)
+	end
+
+	def test_exit_with_a_callback_parked_in_an_initiator
+		checkParked('initiator', 1)
+	end
+
+	def checkTransports(kind, script = 'ExitChild.rb')
+		Dir.mktmpdir do |dir|
+			status, output = runChild(script, dir, freePort.to_s, kind)
 			assert_match(/^loggedOn=true$/, output) if script == 'ExitChild.rb'
-			assert(status[1].success?, "exit status #{status[1].inspect}\n#{output}")
+			assert(status.success?, "exit status #{status.inspect}\n#{output}")
 			output
 		end
+	end
+
+	def checkParked(mode, exitTimeout = nil)
+		status, output = runChild('ParkedExitChild.rb', freePort.to_s, mode, *exitTimeout&.to_s, wait: 120)
+		assert_match(/^parked=true$/, output)
+		# The hook gave up, and then Ruby ended the parked callback.
+		assert(ordered?(output, 'hookDone', 'unwound'), "the callback ended after the hook\n#{output}")
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+		output
+	end
+
+	# Whether output has a line first, and a line second after it.
+	def ordered?(output, first, second)
+		lines = output.lines.map(&:chomp)
+		at = lines.index(first)
+		!at.nil? && lines.drop(at + 1).include?(second)
+	end
+
+	def freePort
+		TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
+	end
+
+	# Runs script in a Ruby of its own; its exit status and output. Killed after wait seconds.
+	def runChild(script, *args, wait: 60)
+		reader, writer = IO.pipe
+		pid = Process.spawn(ChildLoadPath.environment, RbConfig.ruby, File.join(__dir__, script), *args,
+			out: writer, err: writer)
+		writer.close
+		status = nil
+		(wait * 10).times do
+			break if (status = Process.wait2(pid, Process::WNOHANG))
+			sleep 0.1
+		end
+		unless status
+			Process.kill('KILL', pid)
+			status = Process.wait2(pid)
+		end
+		output = reader.read
+		reader.close
+		[status[1], output]
 	end
 end

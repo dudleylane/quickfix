@@ -365,17 +365,41 @@ module Quickfix
 	# that, while they are all alive: close each one not already closed, through the
 	# same _closeTransport #close uses -- but swallowing a failed start's error
 	# (#123), which #close reports and a script can override, and which must not stop
-	# the exit hook from closing the rest.
-	at_exit do
+	# the exit hook from closing the rest. One deleted is marked closed, as #close
+	# marks it, so a later pass leaves it alone.
+	#
+	# The hook cannot close a transport whose callback is still running -- one that
+	# will not return, under block() or poll(): it can only wait, and then leave it.
+	# After the at_exit hooks Ruby kills its other threads, which ends such a callback
+	# and the block() or poll() under it (#147), and then frees everything; but in
+	# between it runs every finalizer proc, while every object is still alive. The
+	# proc on EXIT_PASS runs the pass again there, and deletes in order what the hook
+	# left, and any transport made after the hook ran (#224). A threaded transport's
+	# parked callback still hangs the hook's stop() (#240).
+	@exitTimeout = 15
+
+	# How long each exit pass waits for a transport: _closeTransport's timeout, in
+	# seconds. A test seam; the tests shorten it.
+	def self._exitTimeout=(seconds)
+		@exitTimeout = seconds
+	end
+
+	def self._closeAtExit
 		[Initiator, Acceptor].each do |kind|
 			ObjectSpace.each_object(kind).to_a.each do |transport|
+				next if transport.instance_variable_get(:@quickfixClosed)
 				begin
-					Quickfix._closeTransport(transport) unless transport.instance_variable_get(:@quickfixClosed)
+					result = Quickfix._closeTransport(transport, @exitTimeout)
+					transport.instance_variable_set(:@quickfixClosed, true) unless result == :running
 				rescue StandardError
 				end
 			end
 		end
 	end
+
+	at_exit { _closeAtExit }
+	EXIT_PASS = Object.new
+	ObjectSpace.define_finalizer(EXIT_PASS, proc { _closeAtExit })
 
 	# The plain names Python has for these too (#139). Every transport keeps its
 	# arguments through KeepsArguments above, so they add nothing else.
