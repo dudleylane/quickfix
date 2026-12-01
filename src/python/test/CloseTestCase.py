@@ -140,6 +140,34 @@ class CloseTestCase(unittest.TestCase):
         self.assertEqual('closed', lines.get('close_unparked'), output)
         self.assertEqual('True', lines.get('poller_joined'), output)
 
+    def test_close_does_not_free_a_transport_inside_a_restarts_drain(self):
+        lines, output = self.child('start_drain_race')
+        # A start() after a poll()-path stop finishes the stop on its own thread, delivering callbacks for up to 5 s
+        # (#222). start() is registered while it runs, so close() from another thread reported the transport still
+        # running rather than free it under the parked toAdmin; its stop() cancelled the start, and a close() once
+        # start() had returned deleted it.
+        self.assertEqual('True', lines.get('logged_on'), output)
+        self.assertEqual('True', lines.get('parked'), output)
+        self.assertEqual('RuntimeError', lines.get('first_close'), output)
+        self.assertEqual('True', lines.get('starter_joined'), output)
+        self.assertEqual('None', lines.get('start_raise'), output)
+        self.assertEqual('closed', lines.get('second_close'), output)
+        self.assertEqual('0', lines.get('pins'), output)
+
+
+    def test_close_during_a_restarts_drain_cancels_the_start(self):
+        lines, output = self.child('start_drain_close')
+        # close()'s stop() during the drain start() runs first cancels the start (#222): start() returned with the
+        # transport stopped, and close() deleted it. This cannot tell that from the lost stop() it replaces, which
+        # close()'s loop stopped again on its next pass; only a gap forced between that stop() and the destroy showed
+        # the transport freed running.
+        self.assertEqual('True', lines.get('logged_on'), output)
+        self.assertEqual('True', lines.get('parked'), output)
+        self.assertEqual('True', lines.get('starter_joined'), output)
+        self.assertEqual('True', lines.get('closer_joined'), output)
+        self.assertEqual('returned', lines.get('start'), output)
+        self.assertEqual('closed', lines.get('close'), output)
+        self.assertEqual('0', lines.get('pins'), output)
 
 if __name__ == '__main__':
     unittest.main()

@@ -115,6 +115,9 @@ private:
     virtual bool pollDrainsStop() const { return false; }
 
     static THREAD_PROC startThread(void *p);
+    /// What start() and block() do before configuring: finish a poll()-path stop, then clear m_stop -- unless a
+    /// stop() came in meanwhile, which cancels the start. Returns whether to go on (#222).
+    bool beginStart();
 
     typedef std::set<SessionID> SessionIDs;
     typedef std::map<SessionID, Session *> Sessions;
@@ -148,6 +151,11 @@ private:
     // hands the logout drain to onPoll(); completePollStop() re-enables them when
     // the drain ends. Guarded by m_stopMutex.
     std::vector<Session *> m_pollStopSessions;
+    // #222: a start() or block() has not yet cleared m_stop -- finishing a poll()-path stop takes it up to 5 s --
+    // so a stop() now, which finds the transport stopped, would be lost; it sets m_startCancelled instead, and the
+    // start returns without starting. Both guarded by m_stopMutex.
+    bool m_starting = false;
+    bool m_startCancelled = false;
     int m_maxPendingConnections = 0;
 };
 /*! @} */

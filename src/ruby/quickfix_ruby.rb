@@ -61,8 +61,9 @@ module Quickfix
 	# transport is still marked stopped, so a stop() right after start() would miss
 	# it and leave block() running until exit (#206). Wait until block() has entered,
 	# or its thread has ended because block() raised -- a failed start still surfaces
-	# when the returned thread is joined (#123). m_stop is atomic, so isStopped reads
-	# it without a race.
+	# when the returned thread is joined (#123) -- or returned, because a stop() came
+	# in while it finished a poll()-path stop (#222). m_stop is atomic, so isStopped
+	# reads it without a race.
 	# block() runs through rb_thread_call_without_gvl2, which skips the call when an
 	# interrupt is already pending on the thread and so returns without running it. For
 	# a Thread#kill or raise that is intended -- let it end the thread -- but for any
@@ -81,7 +82,15 @@ module Quickfix
 	class Initiator
 		def start
 			@quickfixThread = Thread.new { block() }
-			sleep 0.0001 while isStopped && @quickfixThread.alive?
+			begin
+				sleep 0.0001 while @quickfixThread.alive? && isStopped
+			rescue RuntimeError => error
+				# A stop() made while block() finishes a poll()-path stop cancels the start (#222): block() returns with
+				# the transport stopped, and a close() on another thread may delete it before this loop sees the thread
+				# end. Then the wait is over; joining the thread reports how block() went. ObjectPreviouslyDeleted is
+				# matched by name: SWIG defines the class only when it first raises one.
+				raise unless error.class.name == 'ObjectPreviouslyDeleted' && @quickfixThread.join(1)
+			end
 			@quickfixThread
 		end
 
@@ -99,7 +108,15 @@ module Quickfix
 	class Acceptor
 		def start
 			@quickfixThread = Thread.new { block() }
-			sleep 0.0001 while isStopped && @quickfixThread.alive?
+			begin
+				sleep 0.0001 while @quickfixThread.alive? && isStopped
+			rescue RuntimeError => error
+				# A stop() made while block() finishes a poll()-path stop cancels the start (#222): block() returns with
+				# the transport stopped, and a close() on another thread may delete it before this loop sees the thread
+				# end. Then the wait is over; joining the thread reports how block() went. ObjectPreviouslyDeleted is
+				# matched by name: SWIG defines the class only when it first raises one.
+				raise unless error.class.name == 'ObjectPreviouslyDeleted' && @quickfixThread.join(1)
+			end
 			@quickfixThread
 		end
 

@@ -7554,7 +7554,7 @@ static int quickfixDestroyTransport(PyObject *self, swig_type_info *type)
     return 0;
   Transport *transport = static_cast<Transport *>(argp);
   if (QuickfixBlocking::isBlocking(transport))
-    return 1; // another thread is inside block() or poll() -- leave the proxy owning it, for the GC
+    return 1; // another thread is inside block(), poll() or start() -- leave the proxy owning it, for the GC
   proxy->ptr = 0;
   proxy->own = 0;
   QuickfixTransportViews::Teardown<Transport> teardown(*transport);
@@ -7577,7 +7577,8 @@ int _quickfixDestroyInitiator(PyObject *self)
 }
 // Whether another thread is inside this transport's block() now, by the same key the destroy helper uses. A Python
 // program may call block() on a thread of its own -- start() uses the engine's own threads instead, which stop()
-// joins -- and this reports while it runs, so close()'s wait loop and a test can see the destroy helper refuse.
+// joins, but is registered too while an acceptor's finishes a poll()-path stop (#222) -- and this reports while it
+// runs, so close()'s wait loop and a test can see the destroy helper refuse.
 // Tries the Acceptor base, then the Initiator base, so one helper serves both.
 bool _quickfixBlocking(PyObject *self)
 {
@@ -150917,9 +150918,10 @@ SWIGINTERN PyObject *_wrap_Acceptor_start(PyObject *self, PyObject *args) {
   }
   arg1 = reinterpret_cast< FIX::Acceptor * >(argp1);
   {
-    if(!tryPythonException([&]() mutable 
+    if(!tryPythonException([&]() mutable
         {
-      {
+      QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));
+          {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             (arg1)->start();
             SWIG_PYTHON_THREAD_END_ALLOW;
@@ -150927,7 +150929,7 @@ SWIGINTERN PyObject *_wrap_Acceptor_start(PyObject *self, PyObject *args) {
           return true;
         fail:
           return false;
-        })) 
+        }))
     {
       SWIG_fail;
     }

@@ -68,11 +68,14 @@ public class SSLSocketInitiator extends SSLSocketInitiatorBase implements AutoCl
         }
         try {
             Transports.started(this);
+            Object previous = Transports.enterStart(this);
             try {
                 super.start();
             } catch (RuntimeException e) {
                 Transports.stopped(this);
                 throw e;
+            } finally {
+                Transports.leaveStart(previous);
             }
         } finally {
             leave();
@@ -86,9 +89,11 @@ public class SSLSocketInitiator extends SSLSocketInitiatorBase implements AutoCl
         }
         try {
             Transports.started(this);
+            Object previous = Transports.enterStart(this);
             try {
                 super.block();
             } finally {
+                Transports.leaveStart(previous);
                 Transports.stopped(this);
             }
         } finally {
@@ -118,7 +123,9 @@ public class SSLSocketInitiator extends SSLSocketInitiatorBase implements AutoCl
         if (enter()) {
             try {
                 super.stop();
-                Transports.stopped(this);
+                if (!Transports.isStarting(this)) { // see Transports.enterStart
+                    Transports.stopped(this);
+                }
             } finally {
                 leave();
             }
@@ -130,7 +137,9 @@ public class SSLSocketInitiator extends SSLSocketInitiatorBase implements AutoCl
         if (enter()) {
             try {
                 super.stop(force);
-                Transports.stopped(this);
+                if (!Transports.isStarting(this)) {
+                    Transports.stopped(this);
+                }
             } finally {
                 leave();
             }

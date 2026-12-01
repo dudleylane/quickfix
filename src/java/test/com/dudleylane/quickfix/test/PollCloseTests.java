@@ -14,7 +14,11 @@ import java.util.Map;
  */
 public class PollCloseTests {
     static Map<String, String> run(String mode) throws Exception {
-        CallbackErrorTests.Result result = CallbackErrorTests.child(PollCloseChild.class, mode);
+        return run(PollCloseChild.class, mode, "a callback poll() delivered parked");
+    }
+
+    static Map<String, String> run(Class<?> child, String mode, String parkedMeans) throws Exception {
+        CallbackErrorTests.Result result = CallbackErrorTests.child(child, mode);
         Check.equal(0, result.status(), mode + ": status (a crash is non-zero); output:\n" + result.output());
         Map<String, String> lines = new HashMap<>();
         for (String line : result.output().split("\n")) {
@@ -24,7 +28,7 @@ public class PollCloseTests {
             }
         }
         Check.equal("true", lines.get("end"), mode + ": got to the end; output:\n" + result.output());
-        Check.equal("true", lines.get("parked"), mode + ": a callback poll() delivered parked; output:\n" + result.output());
+        Check.equal("true", lines.get("parked"), mode + ": " + parkedMeans + "; output:\n" + result.output());
         return lines;
     }
 
@@ -62,6 +66,48 @@ public class PollCloseTests {
 
     public void testCloseFromABlockDeliveredCallbackWaitsForTheBlock() throws Exception {
         closeFromTheCallbackWaits("self_block");
+    }
+
+    // close() on another thread while start() or block() finishes a poll()-path stop (#222), parked in the toAdmin of
+    // its Logout: close()'s stop() lands while the transport is still stopped and cancels the restart, which returns
+    // with the transport stopped, and close() frees it. That stop() used to be lost: close() freed the transport start()
+    // went on to run (the JVM's fatal error), or waited for ever for the block() running it.
+    static void closeCancelsTheRestart(String mode) throws Exception {
+        Map<String, String> lines = run(RestartCloseChild.class, mode, "the restart's drain parked");
+        Check.equal("true", lines.get("logged_on"), mode + ": the peer logged on through poll()");
+        Check.equal("true", lines.get("restart_returned"), mode + ": the cancelled restart returned");
+        Check.equal("none", lines.get("restart_threw"), mode + ": the cancelled restart did not throw");
+        Check.equal("true", lines.get("closed"), mode + ": close() returned");
+    }
+
+    public void testCloseDuringStartsRestartDrainCancelsTheStart() throws Exception {
+        closeCancelsTheRestart("start");
+    }
+
+    public void testCloseDuringBlocksRestartDrainCancelsTheBlock() throws Exception {
+        closeCancelsTheRestart("block");
+    }
+
+    // A stop() from a callback that the restart's drain delivers on the start() or block() thread (#222) belongs to
+    // the stop being finished: the engine ignores it, and the restart runs the transport. Transports must go on
+    // holding it, as it holds any running transport, and an ordinary stop() afterwards lets it go.
+    static Map<String, String> aStopFromTheDrainLeavesTheRestartHeld(String mode) throws Exception {
+        Map<String, String> lines = run(RestartCloseChild.class, mode, "the restart's drain delivered the callback");
+        Check.equal("true", lines.get("logged_on"), mode + ": the peer logged on through poll()");
+        Check.equal("true", lines.get("running_after_restart"), mode + ": the restart ran the transport");
+        Check.equal("true", lines.get("held_while_running"), mode + ": Transports held the running transport");
+        Check.equal("true", lines.get("stopped"), mode + ": stop() stopped it");
+        Check.equal("false", lines.get("held_after_stop"), mode + ": and Transports let it go");
+        return lines;
+    }
+
+    public void testAStopFromStartsRestartDrainLeavesTheTransportHeld() throws Exception {
+        aStopFromTheDrainLeavesTheRestartHeld("start_callback_stop");
+    }
+
+    public void testAStopFromBlocksRestartDrainLeavesTheTransportHeld() throws Exception {
+        Map<String, String> lines = aStopFromTheDrainLeavesTheRestartHeld("block_callback_stop");
+        Check.equal("true", lines.get("block_returned"), "block_callback_stop: block() returned after the stop()");
     }
 
     // Once close() has begun, poll() returns false without entering the engine, on all eight transports; before

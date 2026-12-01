@@ -420,5 +420,94 @@ elif mode == 'poll_unparked':
     say('poller_joined', not poller.is_alive())
     sock.close()
 
+elif mode == 'start_drain_race':
+    # close() from another thread while start() finishes a poll()-path stop (#222): the restart runs the stop's drain
+    # on the caller's thread -- the Logout goes out through toAdmin -- for up to 5 s before it starts the transport.
+    # start() is registered in QuickfixBlocking for that, as block() and poll() are, so close() reports the transport
+    # still running rather than free it under the parked toAdmin. Its stop() cancels the start, so start() returns with
+    # the transport stopped once the drain is done, and a close() after that deletes it.
+    port = free_port()
+    logged = threading.Event()
+    parked = threading.Event()
+    release = threading.Event()
+    app = App()
+    app.on_logon = lambda: logged.set()
+    acceptor = fix.SocketAcceptor(app, store(), settings('acceptor', port, 'ACC', 'INI'), quiet())
+    acceptor.poll()
+    sock = socket.create_connection(('127.0.0.1', port))
+    sock.sendall(logon_wire('INI', 'ACC', 1).encode('latin-1'))
+    deadline = time.time() + 10
+    while not logged.is_set() and time.time() < deadline:
+        acceptor.poll()
+        time.sleep(0.01)
+    say('logged_on', logged.is_set())
+    acceptor.stop()  # the drain is left to poll(), which is not called again
+    app.on_toadmin = lambda: (parked.set(), release.wait(60))
+    start_raise = [None]
+
+    def restart():
+        try:
+            acceptor.start()
+        except Exception as exc:
+            start_raise[0] = type(exc).__name__
+    starter = threading.Thread(target=restart)
+    starter.start()
+    say('parked', parked.wait(20))
+    say('first_close', name_of(lambda: (acceptor.close(2), 'closed(no-refusal)')[1]))
+    app.on_toadmin = None
+    release.set()
+    starter.join(15)
+    say('starter_joined', not starter.is_alive())
+    say('start_raise', start_raise[0])
+    say('second_close', name_of(lambda: (acceptor.close(15), 'closed')[1]))
+    sock.close()
+
+elif mode == 'start_drain_close':
+    # The same with close() still waiting when the drain's callback is released (#222). close()'s stop() lands while
+    # the transport is still stopped and cancels the start, so start() returns with the transport stopped and close()
+    # deletes it. The stop() used to be lost, and start() went on to start the transport; close()'s loop stopped it
+    # again on its next pass, so this passed then too -- but a preemption between that loop's stop() and its destroy
+    # freed the running transport (ASan: heap-use-after-free on the reactor thread), which only a gap forced there
+    # shows. This case checks that the cancelled start() returns cleanly and close() succeeds.
+    port = free_port()
+    logged = threading.Event()
+    parked = threading.Event()
+    release = threading.Event()
+    app = App()
+    app.on_logon = lambda: logged.set()
+    acceptor = fix.SocketAcceptor(app, store(), settings('acceptor', port, 'ACC', 'INI'), quiet())
+    acceptor.poll()
+    sock = socket.create_connection(('127.0.0.1', port))
+    sock.sendall(logon_wire('INI', 'ACC', 1).encode('latin-1'))
+    deadline = time.time() + 10
+    while not logged.is_set() and time.time() < deadline:
+        acceptor.poll()
+        time.sleep(0.01)
+    say('logged_on', logged.is_set())
+    acceptor.stop()  # the drain is left to poll(), which is not called again
+    app.on_toadmin = lambda: (parked.set(), release.wait(60))
+    result = {}
+
+    def restart():
+        result['start'] = name_of(lambda: (acceptor.start(), 'returned')[1])
+
+    def close():
+        result['close'] = name_of(lambda: (acceptor.close(15), 'closed')[1])
+    starter = threading.Thread(target=restart)
+    starter.start()
+    say('parked', parked.wait(20))
+    closer = threading.Thread(target=close)
+    closer.start()
+    time.sleep(0.5)  # close()'s stop() has landed on the still-stopped transport
+    app.on_toadmin = None
+    release.set()
+    starter.join(15)
+    closer.join(30)
+    say('starter_joined', not starter.is_alive())
+    say('closer_joined', not closer.is_alive())
+    say('start', result.get('start'))
+    say('close', result.get('close'))
+    sock.close()
+
 say('pins', fix._quickfixPinCount())
 print('end=true', flush=True)

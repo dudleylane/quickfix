@@ -513,6 +513,10 @@ QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::block, QuickfixBlocking::Guard _qfBlock
 // gates on isBlocking, do not free the transport while a poll() -- or a callback it is delivering -- runs.
 QUICKFIX_VIEWS_EXCEPTION(FIX::Acceptor::poll, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));)
 QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::poll, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1));)
+// An acceptor's start() after a poll()-path stop finishes that stop on the caller's thread before it starts (#222):
+// up to 5 s of reactor passes, delivering callbacks. Registered the same way, so close() on another thread waits for
+// it rather than free the transport under them.
+QUICKFIX_VIEWS_EXCEPTION(FIX::Acceptor::start, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));)
 
 // A script LogFactory's Log (#205): create keeps it on the factory (so the GC does not free one the engine still
 // uses), and destroy is handed the object create returned, not a fresh proxy, so a factory can match it to what it
@@ -858,7 +862,7 @@ static int quickfixDestroyTransport(PyObject *self, swig_type_info *type)
     return 0;
   Transport *transport = static_cast<Transport *>(argp);
   if (QuickfixBlocking::isBlocking(transport))
-    return 1; // another thread is inside block() or poll() -- leave the proxy owning it, for the GC
+    return 1; // another thread is inside block(), poll() or start() -- leave the proxy owning it, for the GC
   proxy->ptr = 0;
   proxy->own = 0;
   QuickfixTransportViews::Teardown<Transport> teardown(*transport);
@@ -884,7 +888,8 @@ int _quickfixDestroyInitiator(PyObject *self)
 }
 // Whether another thread is inside this transport's block() now, by the same key the destroy helper uses. A Python
 // program may call block() on a thread of its own -- start() uses the engine's own threads instead, which stop()
-// joins -- and this reports while it runs, so close()'s wait loop and a test can see the destroy helper refuse.
+// joins, but is registered too while an acceptor's finishes a poll()-path stop (#222) -- and this reports while it
+// runs, so close()'s wait loop and a test can see the destroy helper refuse.
 // Tries the Acceptor base, then the Initiator base, so one helper serves both.
 bool _quickfixBlocking(PyObject *self)
 {
@@ -1226,8 +1231,9 @@ del _cls
 # ReferenceError rather than reaching freed memory. It refuses from inside a callback, on any thread -- a callback
 # that closed its own transport would delete it under its own stack -- as stop() does; the refusal is before the
 # lock, so a callback's close() raises at once rather than deadlocking a teardown that holds the lock (#111). A
-# second close() is a no-op. A transport another thread is still inside block() or poll() on is not deleted: close()
-# stops it and waits, up to timeout seconds, for that call to return, and raises RuntimeError if it does not (#214).
+# second close() is a no-op. A transport another thread is still inside block(), poll() or start() on is not
+# deleted: close() stops it and waits, up to timeout seconds, for that call to return, and raises RuntimeError if it
+# does not (#214, #222).
 import threading as _threading
 import time as _time
 
@@ -1248,7 +1254,7 @@ def _quickfixClose(self, timeout=15.0):
         self._quickfixClosed = True
         return
       if _time.monotonic() >= deadline:
-        raise RuntimeError('transport still inside block() or poll() after %g s; not closed' % timeout)
+        raise RuntimeError('transport still inside block(), poll() or start() after %g s; not closed' % timeout)
       _time.sleep(0.02)
 
 Initiator.close = _quickfixClose

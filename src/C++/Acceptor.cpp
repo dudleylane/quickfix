@@ -186,12 +186,24 @@ void Acceptor::start() EXCEPT(ConfigError, RuntimeError)
     {
         throw RuntimeError("Acceptor::start called when already processing messages");
     }
+    // poll() has started the acceptor and nothing has stopped it, so poll() is running it, between its calls (#222).
+    // Initializing it again bound a second server on the port the first still held: the bind failed, the first
+    // server leaked, still listening, and poll() found no server and returned false from then on.
+    if (!m_firstPoll && !isStopped())
+    {
+        throw RuntimeError("Acceptor::start called on an acceptor poll() has started; stop() it first");
+    }
 
     m_processing = true;
-    m_stop = false;
 
     try
     {
+        if (!beginStart())
+        {
+            m_processing = false;
+            return;
+        }
+
         onConfigure(m_settings);
         onInitialize(m_settings);
 
@@ -216,13 +228,77 @@ void Acceptor::block() EXCEPT(ConfigError, RuntimeError)
     {
         throw RuntimeError("Acceptor::block called when already processing messages");
     }
+    if (!m_firstPoll && !isStopped())
+    {
+        throw RuntimeError("Acceptor::block called on an acceptor poll() has started; stop() it first");
+    }
 
     m_processing = true;
-    m_stop = false;
+    {
+        // Finish a poll()-path stop first, as start() does (#222). Only this is guarded: an onConfigure() or
+        // onInitialize() that throws below still leaves m_processing set (#231).
+        auto guard = sg::make_scope_guard([this]() { m_processing = false; });
+        if (!beginStart())
+        {
+            return;
+        }
+        guard.dismiss();
+    }
     onConfigure(m_settings);
     onInitialize(m_settings);
 
     startThread(this);
+}
+
+bool Acceptor::beginStart()
+{
+    // From here until m_stop clears, a stop() finds the transport stopped and does nothing, and this then starts it.
+    // Finishing a poll()-path stop below takes up to 5 s, so a stop() was lost that way in earnest -- and a binding's
+    // close(), which stops and then waits for the start() or block() in progress, freed the transport that call went
+    // on to start, or waited for ever on it (#222). So a stop() in that time records itself, and the start is
+    // cancelled once the drain is done: start() or block() returns, the transport still stopped.
+    {
+        std::lock_guard<std::mutex> lock(m_stopMutex);
+        m_starting = true;
+        m_startCancelled = false;
+    }
+    auto starting = sg::make_scope_guard(
+        [this]()
+        {
+            std::lock_guard<std::mutex> lock(m_stopMutex);
+            m_starting = false;
+        });
+
+    // A stop() of an acceptor poll() was running leaves its teardown to onPoll() (#203): the Logout, the wait for the
+    // answer, the disconnect, closing the server and logging the sessions on again all happen in the polls after it,
+    // until poll() returns false. Restarted before then, the acceptor bound a new server beside the old one, which
+    // still held the port, and its sessions stayed disabled (#222). Finish the stop as polling to false would -- up to
+    // 5 s while a peer stays logged on -- after which the acceptor is no longer poll()-driven: a later stop() tears
+    // down the start, and a later poll() initializes it again. The drain's callbacks run on this thread, marked as
+    // the transport's own: a stop() from one of them belongs to the stop being finished, not to this start, and does
+    // nothing, as it does while polling to false.
+    if (!m_firstPoll && isStopped())
+    {
+        TransportThread own(this);
+        while (onPoll())
+        {
+            process_sleep(0.01);
+        }
+        m_firstPoll = true;
+    }
+
+    // Under m_stopMutex, where stop() reads isStopped(): a stop() either came in before this, and cancels the start,
+    // or finds the transport started and stops it.
+    std::lock_guard<std::mutex> lock(m_stopMutex);
+    starting.dismiss();
+    m_starting = false;
+    if (m_startCancelled)
+    {
+        m_startCancelled = false;
+        return false;
+    }
+    m_stop = false;
+    return true;
 }
 
 bool Acceptor::poll() EXCEPT(ConfigError, RuntimeError)
@@ -232,17 +308,20 @@ bool Acceptor::poll() EXCEPT(ConfigError, RuntimeError)
         throw RuntimeError("Acceptor::poll called when already processing messages");
     }
 
-    {
-        auto guard = sg::make_scope_guard([this]() { m_processing = false; });
+    // Processing for the whole call, onPoll() included, as a start() thread and block() are for theirs (#222). The
+    // callbacks a reactor pass delivers run inside it, so a start(), block() or poll() that one of them makes -- or
+    // that another thread makes meanwhile -- is refused, as it is during those. Released before onPoll(), as it was,
+    // such a start() initialized the acceptor again under the pass delivering it: it overwrote the server that pass
+    // was using, and the bind failed on the port that server still held.
+    auto guard = sg::make_scope_guard([this]() { m_processing = false; });
 
-        m_processing = true;
-        if (m_firstPoll)
-        {
-            m_stop = false;
-            onConfigure(m_settings);
-            onInitialize(m_settings);
-            m_firstPoll = false;
-        }
+    m_processing = true;
+    if (m_firstPoll)
+    {
+        m_stop = false;
+        onConfigure(m_settings);
+        onInitialize(m_settings);
+        m_firstPoll = false;
     }
 
     return onPoll();
@@ -266,6 +345,13 @@ void Acceptor::stop(bool force)
         }
         if (isStopped())
         {
+            // A start() or block() that has not yet cleared m_stop would start the transport once this returned:
+            // cancel it instead (#222). Not from a callback the drain in beginStart() delivers, on its own thread:
+            // that stop() belongs to the stop being finished, and does nothing, as it does while polling to false.
+            if (m_starting && !TransportThread::isOwnedBy(this))
+            {
+                m_startCancelled = true;
+            }
             return;
         }
         m_stopping = true;
@@ -304,8 +390,9 @@ void Acceptor::stop(bool force)
     // to onPoll()'s stopped drain and return now; poll() drives it to completion.
     // Only the reactor acceptors drain in onPoll() (pollDrainsStop), and only when
     // poll() drives them: m_threadid == 0 rules out a start() thread (which this
-    // stop must still join), and m_firstPoll being clear -- only poll() clears it
-    // -- rules out block(), whose own onStart() tail drains. A forced stop, and
+    // stop must still join), and m_firstPoll being clear -- only poll() clears it,
+    // and start() and block() set it again (#222) -- rules out block(), whose own
+    // onStart() tail drains. A forced stop, and
     // every other transport, tear down at once below, as before.
     if (pollDrainsStop() && m_threadid == 0 && !m_firstPoll && !force)
     {

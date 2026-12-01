@@ -207,6 +207,19 @@ class CloseTestCase < Test::Unit::TestCase
 		assert(status.success?, "exit status #{status.inspect}\n#{output}")
 	end
 
+	def test_close_during_a_restarts_drain_cancels_the_start
+		lines, status, output = runChild('start_drain_close')
+		# close()'s stop() during the drain start's block() runs first cancels the start (#222), so block() returns and
+		# close() deletes a stopped transport. Before, that stop() was lost: close() raised and the transport ran on.
+		assert_equal('true', lines['logged_on'], output)
+		assert_equal('true', lines['parked'], output)
+		assert_equal('closed', lines['close'], output)
+		assert_equal('returned', lines['start'], output)
+		assert_equal('true', lines['closer_joined'], output)
+		assert_equal('true', lines['starter_joined'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
 	def runChild(mode)
 		Dir.mktmpdir do |dir|
 			child = File.join(__dir__, 'CloseChild.rb')

@@ -393,6 +393,45 @@ when 'poll_unparked'
 	puts "poller_joined=#{!joined.nil?}"
 	puts "poll_raised=#{poll_raise.inspect}"   # nil (loop ended on stop) or ObjectPreviouslyDeleted (deleted between passes)
 
+when 'start_drain_close'
+	# close() on another thread while start's block() finishes a poll()-path stop (#222). The restart runs that stop's
+	# drain first -- its Logout goes out through toAdmin, parked here -- and close()'s stop() lands while the transport
+	# is still stopped. It cancels the start: block() returns once the drain is done, start's wait ends, and close()
+	# deletes a stopped transport. Before, the stop() was lost: block() went on to run the transport, close() waited
+	# out its timeout and raised, and the transport ran on.
+	port = free_port
+	logged = Queue.new
+	parked = Queue.new
+	release = Queue.new
+	armed = false
+	app = App.new
+	app.on_logon = lambda { logged.push(true) }
+	app.on_toadmin = lambda { if armed then armed = false; parked.push(true); release.pop end }
+	acceptor = Quickfix::SocketAcceptor.new(app, store.call, settings(dir, 'a', acceptor_body(port)), quiet)
+	acceptor.poll                                # binds the listener
+	sock = TCPSocket.new('127.0.0.1', port)
+	sock.write(raw_logon('INI', 'ACC', 1)); sock.flush
+	deadline = Time.now + 10
+	acceptor.poll while logged.empty? && Time.now < deadline
+	puts "logged_on=#{!logged.empty?}"
+	acceptor.stop                                # the drain is left to poll(), which is not called again
+	armed = true
+	start_result = nil
+	starter = Thread.new do
+		start_result = (acceptor.start.join(10) ? 'returned' : 'still_running') rescue $!.class.name
+	end
+	puts "parked=#{!parked.pop(timeout: 20).nil?}"
+	close_result = nil
+	closer = Thread.new { close_result = (acceptor.close(2); 'closed') rescue $!.class.name }
+	sleep 0.5                                    # close()'s stop() has landed on the still-stopped transport
+	release.push(true)
+	puts "closer_joined=#{!closer.join(15).nil?}"
+	puts "starter_joined=#{!starter.join(15).nil?}"
+	puts "close=#{close_result}"
+	puts "start=#{start_result}"                 # start returned its thread, whose block() returned
+	(acceptor.close(15) rescue nil) unless close_result == 'closed'
+	sock.close rescue nil
+
 when 'stop_skip_acc', 'stop_skip_ini', 'close_skip_acc', 'close_skip_ini', 'stop_skip_reactor'
 	# #220: a stop()/close() whose rb_thread_call_without_gvl2 is skipped (an interrupt already pending)
 	# would, on master, run with the GVL HELD and deadlock a threaded transport -- onStop joins the
