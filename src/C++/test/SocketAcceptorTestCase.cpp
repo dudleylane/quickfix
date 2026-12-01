@@ -47,8 +47,7 @@ TEST_CASE("SocketAcceptorTests")
                         "SocketReuseAddress=Y\n"
                         "SendBufferSize=1024\n"
                         "ReceiveBufferSize=1024\n"
-                        "StartTime=00:00:00\n"
-                        "EndTime=00:00:00\n"
+                        "NonStopSession=Y\n"
                         "UseDataDictionary=N\n"
                         "CheckLatency=N\n"
                         "[SESSION]\n"
@@ -120,7 +119,7 @@ TEST_CASE("SocketAcceptorHeartbeatTests")
 
     std::stringstream input;
     input << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
-          << "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\nCheckLatency=N\n"
+          << "\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n"
           << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ISLD\nTargetCompID=TW\n";
     SessionSettings settings(input);
     TestApplication application;
@@ -169,8 +168,8 @@ TEST_CASE("SocketAcceptorHeartbeatTests")
 // SocketAcceptPort=0 lets the kernel choose; a Logon to that port must find its session (#171).
 TEST_CASE("SocketAcceptorAnyPortTests")
 {
-    std::stringstream input("[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=0\nStartTime=00:00:00\n"
-                            "EndTime=00:00:00\nUseDataDictionary=N\nCheckLatency=N\n"
+    std::stringstream input("[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=0\nNonStopSession=Y\n"
+                            "UseDataDictionary=N\nCheckLatency=N\n"
                             "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ISLD\nTargetCompID=TW\n");
     SessionSettings settings(input);
     TestApplication application;

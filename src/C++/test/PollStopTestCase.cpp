@@ -92,7 +92,7 @@ SessionSettings acceptorSettings(uint16_t port)
 {
     std::stringstream input;
     input << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
-          << "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\nCheckLatency=N\n"
+          << "\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n"
           << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ISLD\nTargetCompID=TW\n";
     return SessionSettings(input);
 }
@@ -409,7 +409,7 @@ SessionSettings sslAcceptorSettings(uint16_t port)
 {
     std::stringstream input;
     input << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
-          << "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\nCheckLatency=N\n"
+          << "\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n"
           << "ServerCertificateFile=" << sslCertPath("127_0_0_1_server.crt") << "\n"
           << "ServerCertificateKeyFile=" << sslCertPath("127_0_0_1_server.key") << "\n"
           << "SSLProtocol=all\n"

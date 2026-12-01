@@ -85,7 +85,7 @@ SessionSettings twoIntervals(int port)
 {
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-           << "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\nHeartBtInt=30\nReconnectInterval=30\n"
+           << "\nNonStopSession=Y\nUseDataDictionary=N\nHeartBtInt=30\nReconnectInterval=30\n"
            << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=RECONNECT\nTargetCompID=FAST\nReconnectInterval=1\n"
            << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=RECONNECT\nTargetCompID=SLOW\n";
     return SessionSettings(config);

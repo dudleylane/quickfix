@@ -68,7 +68,7 @@ SessionSettings acceptorSettings(int port)
 {
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
-           << "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\n"
+           << "\nNonStopSession=Y\nUseDataDictionary=N\n"
            << "ServerCertificateFile=" << certPath("127_0_0_1_server.crt") << "\n"
            << "ServerCertificateKeyFile=" << certPath("127_0_0_1_server.key") << "\n"
            << "SSLProtocol=all\n"

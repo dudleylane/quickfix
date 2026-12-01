@@ -64,7 +64,7 @@ SessionSettings acceptorSettings(int port, const std::string &name)
 {
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
-           << "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\n"
+           << "\nNonStopSession=Y\nUseDataDictionary=N\n"
            << "ServerCertificateFile=" << certPath("127_0_0_1_server.crt") << "\n"
            << "ServerCertificateKeyFile=" << certPath("127_0_0_1_server.key") << "\n"
            << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=" << name << "\nTargetCompID=CLIENT\n";
@@ -75,7 +75,7 @@ SessionSettings initiatorSettings(int port, const std::string &name, const std::
 {
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=" << host << "\nSocketConnectPort=" << port
-           << "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\nHeartBtInt=30\nReconnectInterval=30\n"
+           << "\nNonStopSession=Y\nUseDataDictionary=N\nHeartBtInt=30\nReconnectInterval=30\n"
            << "CertificationAuthoritiesFile=" << certPath("certs/cacert.pem") << "\n"
            << "ClientCertificateFile=" << certPath("127_0_0_1_client.crt") << "\n"
            << "ClientCertificateKeyFile=" << certPath("127_0_0_1_client.key") << "\n"

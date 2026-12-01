@@ -590,7 +590,7 @@ TEST_CASE("ThreadedTransportStopTests")
         {
             std::stringstream config;
             config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-                   << "\nReconnectInterval=1\nHeartBtInt=30\nStartTime=00:00:00\nEndTime=00:00:00\n"
+                   << "\nReconnectInterval=1\nHeartBtInt=30\nNonStopSession=Y\n"
                    << "UseDataDictionary=N\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=TW\nTargetCompID=ISTOP\n";
             SessionSettings settings(config);
             ThreadedSocketInitiator initiator(application, factory, settings);
@@ -678,8 +678,7 @@ SessionSettings deadlineSettings(int port, const std::string &sender)
 {
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
-           << "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=Y\nDataDictionary="
-           << TestSettings::pathForSpec("FIX42") << "\n"
+           << "\nNonStopSession=Y\nUseDataDictionary=Y\nDataDictionary=" << TestSettings::pathForSpec("FIX42") << "\n"
 #if (HAVE_SSL > 0)
            << "ServerCertificateFile=" << certPath("127_0_0_1_server.crt") << "\n"
            << "ServerCertificateKeyFile=" << certPath("127_0_0_1_server.key") << "\n"
@@ -854,8 +853,7 @@ SessionSettings limitSettings(int port, const std::string &sender, const std::st
 {
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
-           << "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\nMaxPendingConnections=" << maxPending
-           << "\n"
+           << "\nNonStopSession=Y\nUseDataDictionary=N\nMaxPendingConnections=" << maxPending << "\n"
 #if (HAVE_SSL > 0)
            << "ServerCertificateFile=" << certPath("127_0_0_1_server.crt") << "\n"
            << "ServerCertificateKeyFile=" << certPath("127_0_0_1_server.key") << "\n"
@@ -1265,7 +1263,7 @@ TEST_CASE("ReactorTeardownTests")
         // of two seconds the session gives up on the Logout and disconnects itself in time.
         std::stringstream config;
         config << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
-               << "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\nLogoutTimeout=10\n"
+               << "\nNonStopSession=Y\nUseDataDictionary=N\nLogoutTimeout=10\n"
                << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=TEARDOWN\nTargetCompID=TW\n";
         SessionSettings settings(config);
         SocketAcceptor acceptor(application, factory, settings);
@@ -1410,7 +1408,7 @@ SessionSettings twoSessionSettings(int port, const std::string &first, const std
 {
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
-           << "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\n"
+           << "\nNonStopSession=Y\nUseDataDictionary=N\n"
 #if (HAVE_SSL > 0)
            << "ServerCertificateFile=" << certPath("127_0_0_1_server.crt") << "\n"
            << "ServerCertificateKeyFile=" << certPath("127_0_0_1_server.key") << "\n"
@@ -1669,7 +1667,7 @@ SocketOptions connectedSocketOptions(const std::string &defaultSetting, const st
 
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-           << "\nReconnectInterval=1\nHeartBtInt=30\nStartTime=00:00:00\nEndTime=00:00:00\n"
+           << "\nReconnectInterval=1\nHeartBtInt=30\nNonStopSession=Y\n"
            << "UseDataDictionary=N\n"
            << defaultSetting << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=TW\nTargetCompID=NODELAY\n"
            << sessionSetting;
@@ -1824,7 +1822,7 @@ TEST_CASE("SocketInitiatorTimerTests")
 
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-           << "\nReconnectInterval=30\nHeartBtInt=1\nStartTime=00:00:00\nEndTime=00:00:00\n"
+           << "\nReconnectInterval=30\nHeartBtInt=1\nNonStopSession=Y\n"
            << "UseDataDictionary=N\nCheckLatency=N\n"
            << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=TW\nTargetCompID=ISLD\n";
     SessionSettings settings(config);
@@ -1892,7 +1890,7 @@ TEST_CASE("SocketInitiatorPollTests")
 
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-           << "\nReconnectInterval=30\nHeartBtInt=1\nStartTime=00:00:00\nEndTime=00:00:00\n"
+           << "\nReconnectInterval=30\nHeartBtInt=1\nNonStopSession=Y\n"
            << "UseDataDictionary=N\nCheckLatency=N\n"
            << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=TW\nTargetCompID=ISLD\n";
     SessionSettings settings(config);
@@ -2012,7 +2010,7 @@ TEST_CASE("SocketThreadAffinityTests")
             std::stringstream config;
             config << "[DEFAULT]\nConnectionType=" << type << "\nSocketAcceptPort=" << port
                    << "\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-                   << "\nReconnectInterval=1\nHeartBtInt=30\nStartTime=00:00:00\nEndTime=00:00:00\n"
+                   << "\nReconnectInterval=1\nHeartBtInt=30\nNonStopSession=Y\n"
                    << "UseDataDictionary=N\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=" << sender
                    << "\nTargetCompID=" << target << "\nSocketThreadAffinity=" << cpu << "\n";
             return SessionSettings(config);
@@ -2358,7 +2356,7 @@ TEST_CASE("SocketQueuedWritesTests")
         std::stringstream config;
         config << "[DEFAULT]\nConnectionType=" << type << "\nSocketAcceptPort=" << port
                << "\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-               << "\nReconnectInterval=1\nHeartBtInt=30\nStartTime=00:00:00\nEndTime=00:00:00\n"
+               << "\nReconnectInterval=1\nHeartBtInt=30\nNonStopSession=Y\n"
                << "UseDataDictionary=N\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=QWA\nTargetCompID=QWI\n"
                << "SocketQueuedWrites=" << first << "\n[SESSION]\nBeginString=FIX.4.4\nSenderCompID=QWA\n"
                << "TargetCompID=QWI\nSocketQueuedWrites=" << second << "\n";
@@ -2409,7 +2407,7 @@ TEST_CASE("SocketQueuedWritesTests")
         acceptor.start();
         std::stringstream config;
         config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-               << "\nReconnectInterval=1\nHeartBtInt=30\nStartTime=00:00:00\nEndTime=00:00:00\n"
+               << "\nReconnectInterval=1\nHeartBtInt=30\nNonStopSession=Y\n"
                << "UseDataDictionary=N\nSocketQueuedWrites=Y\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=QWI\n"
                << "TargetCompID=QWA\n";
         SessionSettings initiatorSettings(config);
@@ -2447,7 +2445,7 @@ SessionSettings stopSettings(const std::string &type, int port, const std::strin
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=" << type << "\nSocketAcceptPort=" << port
            << "\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-           << "\nReconnectInterval=1\nHeartBtInt=30\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\n";
+           << "\nReconnectInterval=1\nHeartBtInt=30\nNonStopSession=Y\nUseDataDictionary=N\n";
 #if (HAVE_SSL > 0)
     if (ssl)
     {
@@ -2783,7 +2781,7 @@ TEST_CASE("SocketBusyPollTests")
         std::stringstream config;
         config << "[DEFAULT]\nConnectionType=" << type << "\nSocketAcceptPort=" << port
                << "\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-               << "\nReconnectInterval=1\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\n"
+               << "\nReconnectInterval=1\nNonStopSession=Y\nUseDataDictionary=N\n"
                << extra << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=" << (type == "acceptor" ? "BPA" : "BPI")
                << "\nTargetCompID=" << (type == "acceptor" ? "BPI" : "BPA") << "\nHeartBtInt=30\n";
         return SessionSettings(config);
@@ -2844,7 +2842,7 @@ TEST_CASE("SocketBusyPollTests")
         // connection thread must still run.
         std::stringstream config;
         config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-               << "\nReconnectInterval=1\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\n"
+               << "\nReconnectInterval=1\nNonStopSession=Y\nUseDataDictionary=N\n"
                << options << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=BPI\nTargetCompID=BPA\nHeartBtInt=1\n";
         SessionSettings initiatorSettings(config);
         ThreadedSocketInitiator initiator(application, factory, initiatorSettings);

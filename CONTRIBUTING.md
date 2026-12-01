@@ -426,6 +426,11 @@ a staging prefix and loads them from there (#108).
   expected responses
 - Test edge cases and error conditions
 - Ensure tests are deterministic and don't depend on external state
+- The time of day is external state. A session that runs on the real clock and logs on or receives
+  messages should be non-stop: `NonStopSession=Y` in its settings, or `setIsNonStopSession(true)` on
+  a `Session` built directly. A daily session (`StartTime=00:00:00` / `EndTime=00:00:00`) resets at
+  00:00 UTC, so a run crossing midnight fails (#186, #218, #227). Test a schedule on a fixed clock
+  instead, as `SessionTimeResetTestCase` does.
 
 ### Sanitizers
 
