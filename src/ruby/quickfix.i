@@ -31,6 +31,10 @@
 // adapters below. Without it the thread Initiator#start and Acceptor#start create
 // held the GVL for as long as the transport ran, and no other Ruby thread ran
 // again (#102).
+// With nothing caught, withoutGvl skipped the call: it never ran (#228). The
+// wrapper frees what SWIG made for the arguments, delivers the interrupt that
+// was pending (deliverSkippedInterrupt) and calls itself again ($wrapname), which
+// converts the arguments afresh and tries again without the GVL.
 %define QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL
 %exception
 {
@@ -44,12 +48,14 @@
     });
   }, caught) == Qnil)
   {
+    $cleanup
     if(caught.caught)
     {
-      $cleanup
       raiseCaught(caught);
     }
-    SWIG_fail;
+    redeliverKill();
+    deliverSkippedInterrupt();
+    return $wrapname(argc, argv, self);
   }
   redeliverKill();
 }
@@ -121,7 +127,7 @@ QUICKFIX_RUBY_EXCEPTION
 // callbacks" dispatcher, which needs the GVL. rb_thread_call_without_gvl2 skips the call when an
 // interrupt is already pending (the #219 condition), and the generic wrapper would then run stop() with
 // the GVL HELD, so the join waits on the dispatcher that waits for the GVL the join holds -- a deadlock
-// (#220). So stop() reports the skip (withoutGvl's reportSkip) and returns false, for
+// (#220). So stop() returns false when withoutGvl skips it, for
 // Quickfix::Initiator#stop / Acceptor#stop to retry like block(): the Ruby VM delivers a pending kill or
 // raise, or clears a benign interrupt, at the loop edge, and the next attempt runs GVL-released, where
 // the dispatcher runs and the join completes. Not block()'s unblock path -- stop() needs no stopper
@@ -135,7 +141,7 @@ QUICKFIX_RUBY_EXCEPTION
     {
       $action
       return self;
-    }, {}, true);
+    });
   }, caught) == Qnil)
   {
     if(caught.caught)
@@ -158,7 +164,7 @@ QUICKFIX_RUBY_EXCEPTION
     {
       $action
       return self;
-    }, {}, true);
+    });
   }, caught) == Qnil)
   {
     if(caught.caught)
@@ -178,6 +184,8 @@ QUICKFIX_RUBY_EXCEPTION
 // poll() is delivering, on another thread (#214). It needs no unblock thread (poll() returns on its
 // own), so it registers around the generic without-GVL body rather than through blockWithoutGvl.
 // arg1 is the FIX::Initiator*/FIX::Acceptor* that destroyTransport and _*Blocking also test by.
+// A skipped poll() is tried again as the generic wrapper tries any call (#228); the registration ends with the
+// skipped attempt, and the next attempt registers again.
 %exception FIX::Initiator::poll
 {
   QuickfixCaught caught;
@@ -191,12 +199,14 @@ QUICKFIX_RUBY_EXCEPTION
     });
   }, caught) == Qnil)
   {
+    $cleanup
     if(caught.caught)
     {
-      $cleanup
       raiseCaught(caught);
     }
-    SWIG_fail;
+    redeliverKill();
+    deliverSkippedInterrupt();
+    return $wrapname(argc, argv, self);
   }
   redeliverKill();
 }
@@ -214,12 +224,14 @@ QUICKFIX_RUBY_EXCEPTION
     });
   }, caught) == Qnil)
   {
+    $cleanup
     if(caught.caught)
     {
-      $cleanup
       raiseCaught(caught);
     }
-    SWIG_fail;
+    redeliverKill();
+    deliverSkippedInterrupt();
+    return $wrapname(argc, argv, self);
   }
   redeliverKill();
 }
@@ -302,12 +314,16 @@ struct WithoutGvl
 // The call this thread made without the GVL, if any.
 thread_local WithoutGvl *t_withoutGvl = nullptr;
 
-// A one-shot, thread-local test seam (#220): makes the next withoutGvl on this thread leave its call
-// unrun, exactly as rb_thread_call_without_gvl2 does when an interrupt is already pending on the thread.
-// Quickfix._forceNextGvlSkip sets it; withoutGvl clears and acts on it. Test-only and inert unless
-// called, like the _endView and s_landed hooks: it lets the StopSkip tests drive the otherwise
+// A thread-local test seam (#220, #228): makes the next t_forcedGvlSkips withoutGvl calls on this thread
+// leave their call unrun, exactly as rb_thread_call_without_gvl2 does when an interrupt is already pending
+// on the thread. Quickfix._forceNextGvlSkip sets it; withoutGvl counts it down and acts on it. Test-only
+// and inert unless called, like the _endView and s_landed hooks: it lets the tests drive the otherwise
 // unforceable skip -- a deadlock on master, a return on the fixed tree -- through the real !w.ran branch.
-thread_local bool t_forceNextGvlSkip = false;
+thread_local unsigned t_forcedGvlSkips = 0;
+
+// The calls withoutGvl has skipped in a row on this thread (#228): since one last ran, or since a skip's interrupt
+// raised, which ends that call.
+thread_local unsigned t_gvlSkips = 0;
 
 void *runWithoutGvl(void *p)
 {
@@ -341,19 +357,20 @@ void unblockWithoutGvl(void *p)
 // Makes call with the GVL released. rb_thread_call_without_gvl2 rather than
 // rb_thread_call_without_gvl: it never raises, so no Ruby exception unwinds
 // through the C++ frames here. It skips the call if an interrupt is already
-// pending. On that skip, block() (which passes an unblock) and stop() (which
-// passes reportSkip, #220) return Qnil, so their wrapper returns false and the
-// Ruby method retries, where the pending interrupt is delivered or cleared; any
-// other method's call then runs with the GVL held, as before -- only stop() is
-// shown to deadlock that way, so only it is changed. t_forceNextGvlSkip
-// reproduces the skip for the tests (#220): leave the call unrun, as a pending
-// interrupt would.
-VALUE withoutGvl(std::function<VALUE()> call, std::function<void()> unblock = {}, bool reportSkip = false)
+// pending, and then this returns Qnil with the call not made. A skipped call
+// never runs with the GVL held: one that waits there for a lock a callback holds,
+// while the callback waits for the GVL, never returns (#220, #228). The wrapper
+// takes it from there: block() and stop() return false for their Ruby method to
+// try again, where the Ruby VM delivers the interrupt; every other wrapper
+// delivers it and calls itself again (deliverSkippedInterrupt). t_forcedGvlSkips
+// reproduces the skip for the tests: leave the call unrun, as a pending interrupt
+// would.
+VALUE withoutGvl(std::function<VALUE()> call, std::function<void()> unblock = {})
 {
   WithoutGvl w{&call, &unblock};
-  if (t_forceNextGvlSkip)
+  if (t_forcedGvlSkips > 0)
   {
-    t_forceNextGvlSkip = false;
+    --t_forcedGvlSkips;
   }
   else
   {
@@ -361,8 +378,10 @@ VALUE withoutGvl(std::function<VALUE()> call, std::function<void()> unblock = {}
   }
   if (!w.ran)
   {
-    return (reportSkip || unblock) ? Qnil : call();
+    ++t_gvlSkips;
+    return Qnil;
   }
+  t_gvlSkips = 0;
   if (w.error)
   {
     std::rethrow_exception(w.error);
@@ -406,9 +425,24 @@ struct InCallbackGuard
 };
 VALUE inCallback(VALUE) { return t_inCallback > 0 ? Qtrue : Qfalse; }
 
-// Sets the one-shot test seam (#220): the next withoutGvl on this thread leaves its call unrun, as a
-// pending interrupt makes rb_thread_call_without_gvl2 do. Test-only, like inCallback above.
-VALUE forceNextGvlSkip(VALUE) { t_forceNextGvlSkip = true; return Qnil; }
+// What Quickfix._forceNextGvlSkip's block left for deliverSkippedInterrupt to run, standing in for a trap
+// handler or another thread run while an interrupt is delivered (#228). A GC root (registered at init);
+// only the thread that set it runs it.
+static VALUE s_gvlSkipHook = Qnil;
+thread_local bool t_gvlSkipHookSet = false;
+
+// Sets the test seam (#220, #228): the next count withoutGvl calls on this thread (one by default) leave
+// their call unrun, as a pending interrupt makes rb_thread_call_without_gvl2 do; a block given runs at the
+// first skip a wrapper delivers. Test-only, like inCallback above.
+VALUE forceNextGvlSkip(int argc, VALUE *argv, VALUE)
+{
+  VALUE count = Qnil;
+  rb_scan_args(argc, argv, "01", &count);
+  t_forcedGvlSkips = NIL_P(count) ? 1 : NUM2UINT(count);
+  t_gvlSkipHookSet = rb_block_given_p();
+  s_gvlSkipHook = t_gvlSkipHookSet ? rb_block_proc() : Qnil;
+  return Qnil;
+}
 
 // A callback is handed its Message as a proxy that owns nothing and points at the engine's own
 // object, which the engine reuses on the next parse or frees when the thread exits; the views taken
@@ -507,6 +541,41 @@ void redeliverKill()
     rb_raise(rb_eThreadError, "quickfix: a Thread#kill that landed in a callback was lost before it could be delivered");
   }
   rb_jump_tag(killTag);
+}
+
+// The most skips in a row a wrapper tries again through (#228). Each attempt first delivers what was pending, which
+// clears it, so a few in a row is already rare; past this the wrapper raises rather than call itself without end.
+const unsigned maxGvlSkips = 100;
+
+// With the GVL, in a wrapper whose call withoutGvl skipped, once it has freed what SWIG made for the arguments (#228):
+// delivers the interrupt that was pending, and returns for the wrapper to call itself again. A Thread#raise or
+// Thread#kill goes on from here, with the call never made. A signal's trap handler, a switch to another thread or a
+// postponed job runs here and is done. Anything may run here, closing the transport or ending the view the call
+// was for, so the wrapper converts its arguments afresh rather than use the ones it had. The count of skips in a row
+// is put aside while it runs: a raise ends the call and leaves none counted, the calls a trap handler makes count
+// their own, and the count is put back for the call tried again only once delivery returns.
+void deliverSkippedInterrupt()
+{
+  if (t_gvlSkips > maxGvlSkips)
+  {
+    unsigned skips = t_gvlSkips;
+    t_gvlSkips = 0;
+    t_forcedGvlSkips = 0;
+    t_gvlSkipHookSet = false;
+    s_gvlSkipHook = Qnil;
+    rb_raise(rb_eThreadError, "quickfix: a call was skipped %u times in a row by a pending interrupt", skips);
+  }
+  const unsigned skips = t_gvlSkips;
+  t_gvlSkips = 0;
+  if (t_gvlSkipHookSet)
+  {
+    t_gvlSkipHookSet = false;
+    VALUE hook = s_gvlSkipHook;
+    s_gvlSkipHook = Qnil;
+    rb_funcall(hook, rb_intern("call"), 0);
+  }
+  rb_thread_check_ints();
+  t_gvlSkips = skips;
 }
 
 // block() without the GVL. When Ruby asks the thread to stop, a thread of its
@@ -1280,7 +1349,8 @@ VALUE quickfixTestEndView(VALUE, VALUE view) { return quickfixEndView(view) ? Qt
 // A call that destroys a group a view may point at (#196; ../quickfix.i): QUICKFIX_RUBY_EXCEPTION, with BEFORE ahead
 // of $action, which runs with the GVL. Session's send and sendToTarget release the GVL around $action alone, as
 // QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL does, so BEFORE, and the destructor of anything it declares, run with it, and
-// before tryRubyException translates a C++ exception.
+// before tryRubyException translates a C++ exception. A skipped send is tried again as that wrapper tries any call
+// (#228), after redelivering what BEFORE held; the next attempt runs BEFORE again.
 %define QUICKFIX_VIEWS_EXCEPTION(decl, BEFORE)
 %exception decl
 {
@@ -1319,12 +1389,15 @@ VALUE quickfixTestEndView(VALUE, VALUE view) { return quickfixEndView(view) ? Qt
     });
   }, caught) == Qnil)
   {
+    $cleanup
     if(caught.caught)
     {
-      $cleanup
       raiseCaught(caught);
     }
-    SWIG_fail;
+    redeliverKill();
+    QuickfixViews::redeliverError();
+    deliverSkippedInterrupt();
+    return $wrapname(argc, argv, self);
   }
   redeliverKill();
   QuickfixViews::redeliverError();
@@ -1902,7 +1975,8 @@ QUICKFIX_RUBY_EXIT_ON_ERROR(FIX::LogFactory::destroy)
   rb_define_module_function(mQuickfix, "_sessionAddresses", RUBY_METHOD_FUNC(quickfixSessionAddresses), 1);
   rb_define_module_function(mQuickfix, "_liveSessions", RUBY_METHOD_FUNC(quickfixLiveSessions), 0);
   rb_define_module_function(mQuickfix, "_viewAddress", RUBY_METHOD_FUNC(quickfixViewAddress), 1);
-  rb_define_module_function(mQuickfix, "_forceNextGvlSkip", RUBY_METHOD_FUNC(forceNextGvlSkip), 0);
+  rb_gc_register_address(&s_gvlSkipHook);
+  rb_define_module_function(mQuickfix, "_forceNextGvlSkip", RUBY_METHOD_FUNC(forceNextGvlSkip), -1);
   // The group views' map (QuickfixViews): a root before it exists, so no GC can take it in between.
   rb_gc_register_address(&QuickfixViews::s_map);
   QuickfixViews::s_map = rb_class_new_instance(0, nullptr, rb_path2class("ObjectSpace::WeakMap"));

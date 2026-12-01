@@ -2581,12 +2581,16 @@ struct WithoutGvl
 // The call this thread made without the GVL, if any.
 thread_local WithoutGvl *t_withoutGvl = nullptr;
 
-// A one-shot, thread-local test seam (#220): makes the next withoutGvl on this thread leave its call
-// unrun, exactly as rb_thread_call_without_gvl2 does when an interrupt is already pending on the thread.
-// Quickfix._forceNextGvlSkip sets it; withoutGvl clears and acts on it. Test-only and inert unless
-// called, like the _endView and s_landed hooks: it lets the StopSkip tests drive the otherwise
+// A thread-local test seam (#220, #228): makes the next t_forcedGvlSkips withoutGvl calls on this thread
+// leave their call unrun, exactly as rb_thread_call_without_gvl2 does when an interrupt is already pending
+// on the thread. Quickfix._forceNextGvlSkip sets it; withoutGvl counts it down and acts on it. Test-only
+// and inert unless called, like the _endView and s_landed hooks: it lets the tests drive the otherwise
 // unforceable skip -- a deadlock on master, a return on the fixed tree -- through the real !w.ran branch.
-thread_local bool t_forceNextGvlSkip = false;
+thread_local unsigned t_forcedGvlSkips = 0;
+
+// The calls withoutGvl has skipped in a row on this thread (#228): since one last ran, or since a skip's interrupt
+// raised, which ends that call.
+thread_local unsigned t_gvlSkips = 0;
 
 void *runWithoutGvl(void *p)
 {
@@ -2620,19 +2624,20 @@ void unblockWithoutGvl(void *p)
 // Makes call with the GVL released. rb_thread_call_without_gvl2 rather than
 // rb_thread_call_without_gvl: it never raises, so no Ruby exception unwinds
 // through the C++ frames here. It skips the call if an interrupt is already
-// pending. On that skip, block() (which passes an unblock) and stop() (which
-// passes reportSkip, #220) return Qnil, so their wrapper returns false and the
-// Ruby method retries, where the pending interrupt is delivered or cleared; any
-// other method's call then runs with the GVL held, as before -- only stop() is
-// shown to deadlock that way, so only it is changed. t_forceNextGvlSkip
-// reproduces the skip for the tests (#220): leave the call unrun, as a pending
-// interrupt would.
-VALUE withoutGvl(std::function<VALUE()> call, std::function<void()> unblock = {}, bool reportSkip = false)
+// pending, and then this returns Qnil with the call not made. A skipped call
+// never runs with the GVL held: one that waits there for a lock a callback holds,
+// while the callback waits for the GVL, never returns (#220, #228). The wrapper
+// takes it from there: block() and stop() return false for their Ruby method to
+// try again, where the Ruby VM delivers the interrupt; every other wrapper
+// delivers it and calls itself again (deliverSkippedInterrupt). t_forcedGvlSkips
+// reproduces the skip for the tests: leave the call unrun, as a pending interrupt
+// would.
+VALUE withoutGvl(std::function<VALUE()> call, std::function<void()> unblock = {})
 {
   WithoutGvl w{&call, &unblock};
-  if (t_forceNextGvlSkip)
+  if (t_forcedGvlSkips > 0)
   {
-    t_forceNextGvlSkip = false;
+    --t_forcedGvlSkips;
   }
   else
   {
@@ -2640,8 +2645,10 @@ VALUE withoutGvl(std::function<VALUE()> call, std::function<void()> unblock = {}
   }
   if (!w.ran)
   {
-    return (reportSkip || unblock) ? Qnil : call();
+    ++t_gvlSkips;
+    return Qnil;
   }
+  t_gvlSkips = 0;
   if (w.error)
   {
     std::rethrow_exception(w.error);
@@ -2685,9 +2692,24 @@ struct InCallbackGuard
 };
 VALUE inCallback(VALUE) { return t_inCallback > 0 ? Qtrue : Qfalse; }
 
-// Sets the one-shot test seam (#220): the next withoutGvl on this thread leaves its call unrun, as a
-// pending interrupt makes rb_thread_call_without_gvl2 do. Test-only, like inCallback above.
-VALUE forceNextGvlSkip(VALUE) { t_forceNextGvlSkip = true; return Qnil; }
+// What Quickfix._forceNextGvlSkip's block left for deliverSkippedInterrupt to run, standing in for a trap
+// handler or another thread run while an interrupt is delivered (#228). A GC root (registered at init);
+// only the thread that set it runs it.
+static VALUE s_gvlSkipHook = Qnil;
+thread_local bool t_gvlSkipHookSet = false;
+
+// Sets the test seam (#220, #228): the next count withoutGvl calls on this thread (one by default) leave
+// their call unrun, as a pending interrupt makes rb_thread_call_without_gvl2 do; a block given runs at the
+// first skip a wrapper delivers. Test-only, like inCallback above.
+VALUE forceNextGvlSkip(int argc, VALUE *argv, VALUE)
+{
+  VALUE count = Qnil;
+  rb_scan_args(argc, argv, "01", &count);
+  t_forcedGvlSkips = NIL_P(count) ? 1 : NUM2UINT(count);
+  t_gvlSkipHookSet = rb_block_given_p();
+  s_gvlSkipHook = t_gvlSkipHookSet ? rb_block_proc() : Qnil;
+  return Qnil;
+}
 
 // A callback is handed its Message as a proxy that owns nothing and points at the engine's own
 // object, which the engine reuses on the next parse or frees when the thread exits; the views taken
@@ -2786,6 +2808,41 @@ void redeliverKill()
     rb_raise(rb_eThreadError, "quickfix: a Thread#kill that landed in a callback was lost before it could be delivered");
   }
   rb_jump_tag(killTag);
+}
+
+// The most skips in a row a wrapper tries again through (#228). Each attempt first delivers what was pending, which
+// clears it, so a few in a row is already rare; past this the wrapper raises rather than call itself without end.
+const unsigned maxGvlSkips = 100;
+
+// With the GVL, in a wrapper whose call withoutGvl skipped, once it has freed what SWIG made for the arguments (#228):
+// delivers the interrupt that was pending, and returns for the wrapper to call itself again. A Thread#raise or
+// Thread#kill goes on from here, with the call never made. A signal's trap handler, a switch to another thread or a
+// postponed job runs here and is done. Anything may run here, closing the transport or ending the view the call
+// was for, so the wrapper converts its arguments afresh rather than use the ones it had. The count of skips in a row
+// is put aside while it runs: a raise ends the call and leaves none counted, the calls a trap handler makes count
+// their own, and the count is put back for the call tried again only once delivery returns.
+void deliverSkippedInterrupt()
+{
+  if (t_gvlSkips > maxGvlSkips)
+  {
+    unsigned skips = t_gvlSkips;
+    t_gvlSkips = 0;
+    t_forcedGvlSkips = 0;
+    t_gvlSkipHookSet = false;
+    s_gvlSkipHook = Qnil;
+    rb_raise(rb_eThreadError, "quickfix: a call was skipped %u times in a row by a pending interrupt", skips);
+  }
+  const unsigned skips = t_gvlSkips;
+  t_gvlSkips = 0;
+  if (t_gvlSkipHookSet)
+  {
+    t_gvlSkipHookSet = false;
+    VALUE hook = s_gvlSkipHook;
+    s_gvlSkipHook = Qnil;
+    rb_funcall(hook, rb_intern("call"), 0);
+  }
+  rb_thread_check_ints();
+  t_gvlSkips = skips;
 }
 
 // block() without the GVL. When Ruby asks the thread to stop, a thread of its
@@ -104934,7 +104991,9 @@ _wrap_Session_logon(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_logon(argc, argv, self);
     }
     redeliverKill();
   }
@@ -104983,13 +105042,15 @@ _wrap_Session_logout__SWIG_0(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res2)) delete arg2;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res2)) delete arg2;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_logout__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105037,7 +105098,9 @@ _wrap_Session_logout__SWIG_1(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_logout__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105121,7 +105184,9 @@ _wrap_Session_isEnabled(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_isEnabled(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105163,7 +105228,9 @@ _wrap_Session_sentLogon(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_sentLogon(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105205,7 +105272,9 @@ _wrap_Session_sentLogout(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_sentLogout(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105247,7 +105316,9 @@ _wrap_Session_receivedLogon(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_receivedLogon(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105289,7 +105360,9 @@ _wrap_Session_isLoggedOn(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_isLoggedOn(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105329,7 +105402,9 @@ _wrap_Session_reset(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_reset(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105368,7 +105443,9 @@ _wrap_Session_refresh(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_refresh(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105415,7 +105492,9 @@ _wrap_Session_setNextSenderMsgSeqNum(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setNextSenderMsgSeqNum(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105462,7 +105541,9 @@ _wrap_Session_setNextTargetMsgSeqNum(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setNextTargetMsgSeqNum(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105503,7 +105584,9 @@ _wrap_Session_getSessionID(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getSessionID(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105554,7 +105637,9 @@ _wrap_Session_setDataDictionaryProvider(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setDataDictionaryProvider(argc, argv, self);
     }
     redeliverKill();
   }
@@ -105608,13 +105693,16 @@ _wrap_Session_sendToTarget__SWIG_0(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res2)) delete arg2;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res2)) delete arg2;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      QuickfixViews::redeliverError();
+      deliverSkippedInterrupt();
+      return _wrap_Session_sendToTarget__SWIG_0(argc, argv, self);
     }
     redeliverKill();
     QuickfixViews::redeliverError();
@@ -105670,7 +105758,10 @@ _wrap_Session_sendToTarget__SWIG_1(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      QuickfixViews::redeliverError();
+      deliverSkippedInterrupt();
+      return _wrap_Session_sendToTarget__SWIG_1(argc, argv, self);
     }
     redeliverKill();
     QuickfixViews::redeliverError();
@@ -105728,7 +105819,10 @@ _wrap_Session_sendToTarget__SWIG_2(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      QuickfixViews::redeliverError();
+      deliverSkippedInterrupt();
+      return _wrap_Session_sendToTarget__SWIG_2(argc, argv, self);
     }
     redeliverKill();
     QuickfixViews::redeliverError();
@@ -105806,13 +105900,16 @@ _wrap_Session_sendToTarget__SWIG_3(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res4)) delete arg4;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res4)) delete arg4;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      QuickfixViews::redeliverError();
+      deliverSkippedInterrupt();
+      return _wrap_Session_sendToTarget__SWIG_3(argc, argv, self);
     }
     redeliverKill();
     QuickfixViews::redeliverError();
@@ -105890,7 +105987,10 @@ _wrap_Session_sendToTarget__SWIG_4(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      QuickfixViews::redeliverError();
+      deliverSkippedInterrupt();
+      return _wrap_Session_sendToTarget__SWIG_4(argc, argv, self);
     }
     redeliverKill();
     QuickfixViews::redeliverError();
@@ -105972,15 +106072,18 @@ _wrap_Session_sendToTarget__SWIG_5(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res2)) delete arg2;
+      if (SWIG_IsNewObj(res3)) delete arg3;
+      if (SWIG_IsNewObj(res4)) delete arg4;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res2)) delete arg2;
-        if (SWIG_IsNewObj(res3)) delete arg3;
-        if (SWIG_IsNewObj(res4)) delete arg4;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      QuickfixViews::redeliverError();
+      deliverSkippedInterrupt();
+      return _wrap_Session_sendToTarget__SWIG_5(argc, argv, self);
     }
     redeliverKill();
     QuickfixViews::redeliverError();
@@ -106076,14 +106179,17 @@ _wrap_Session_sendToTarget__SWIG_6(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res2)) delete arg2;
+      if (SWIG_IsNewObj(res3)) delete arg3;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res2)) delete arg2;
-        if (SWIG_IsNewObj(res3)) delete arg3;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      QuickfixViews::redeliverError();
+      deliverSkippedInterrupt();
+      return _wrap_Session_sendToTarget__SWIG_6(argc, argv, self);
     }
     redeliverKill();
     QuickfixViews::redeliverError();
@@ -106277,7 +106383,9 @@ _wrap_Session_getSessions(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getSessions(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106322,7 +106430,9 @@ _wrap_Session_doesSessionExist(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_doesSessionExist(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106367,7 +106477,9 @@ _wrap_Session_lookupSession__SWIG_0(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_lookupSession__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106418,13 +106530,15 @@ _wrap_Session_lookupSession__SWIG_1(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res1)) delete arg1;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res1)) delete arg1;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_lookupSession__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106476,13 +106590,15 @@ _wrap_Session_lookupSession__SWIG_2(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res1)) delete arg1;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res1)) delete arg1;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_lookupSession__SWIG_2(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106588,7 +106704,9 @@ _wrap_Session_isSessionRegistered(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_isSessionRegistered(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106633,7 +106751,9 @@ _wrap_Session_registerSession(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_registerSession(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106676,7 +106796,9 @@ _wrap_Session_unregisterSession(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_unregisterSession(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106709,7 +106831,9 @@ _wrap_Session_numSessions(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_numSessions(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106762,7 +106886,9 @@ _wrap_Session_isSessionTime(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_isSessionTime(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106815,7 +106941,9 @@ _wrap_Session_isLogonTime(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_isLogonTime(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106857,7 +106985,9 @@ _wrap_Session_isInitiator(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_isInitiator(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106899,7 +107029,9 @@ _wrap_Session_isAcceptor(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_isAcceptor(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106950,7 +107082,9 @@ _wrap_Session_setLogonTime(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setLogonTime(argc, argv, self);
     }
     redeliverKill();
   }
@@ -106991,7 +107125,9 @@ _wrap_Session_getSenderDefaultApplVerID(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getSenderDefaultApplVerID(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107041,13 +107177,15 @@ _wrap_Session_setSenderDefaultApplVerID(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res2)) delete arg2;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res2)) delete arg2;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setSenderDefaultApplVerID(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107097,7 +107235,9 @@ _wrap_Session_getTargetDefaultApplVerID(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getTargetDefaultApplVerID(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107147,13 +107287,15 @@ _wrap_Session_setTargetDefaultApplVerID(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res2)) delete arg2;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res2)) delete arg2;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setTargetDefaultApplVerID(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107203,7 +107345,9 @@ _wrap_Session_getSendRedundantResendRequests(int argc, VALUE *argv, VALUE self) 
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getSendRedundantResendRequests(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107251,7 +107395,9 @@ _wrap_Session_setSendRedundantResendRequests(int argc, VALUE *argv, VALUE self) 
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setSendRedundantResendRequests(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107292,7 +107438,9 @@ _wrap_Session_getCheckCompId(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getCheckCompId(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107340,7 +107488,9 @@ _wrap_Session_setCheckCompId(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setCheckCompId(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107381,7 +107531,9 @@ _wrap_Session_getCheckLatency(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getCheckLatency(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107429,7 +107581,9 @@ _wrap_Session_setCheckLatency(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setCheckLatency(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107470,7 +107624,9 @@ _wrap_Session_getMaxLatency(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getMaxLatency(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107518,7 +107674,9 @@ _wrap_Session_setMaxLatency(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setMaxLatency(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107559,7 +107717,9 @@ _wrap_Session_getLogonTimeout(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getLogonTimeout(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107607,7 +107767,9 @@ _wrap_Session_setLogonTimeout(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setLogonTimeout(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107648,7 +107810,9 @@ _wrap_Session_getLogoutTimeout(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getLogoutTimeout(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107696,7 +107860,9 @@ _wrap_Session_setLogoutTimeout(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setLogoutTimeout(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107737,7 +107903,9 @@ _wrap_Session_getResetOnLogon(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getResetOnLogon(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107785,7 +107953,9 @@ _wrap_Session_setResetOnLogon(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setResetOnLogon(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107826,7 +107996,9 @@ _wrap_Session_getResetOnLogout(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getResetOnLogout(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107874,7 +108046,9 @@ _wrap_Session_setResetOnLogout(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setResetOnLogout(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107915,7 +108089,9 @@ _wrap_Session_getResetOnDisconnect(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getResetOnDisconnect(argc, argv, self);
     }
     redeliverKill();
   }
@@ -107963,7 +108139,9 @@ _wrap_Session_setResetOnDisconnect(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setResetOnDisconnect(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108004,7 +108182,9 @@ _wrap_Session_getRefreshOnLogon(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getRefreshOnLogon(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108052,7 +108232,9 @@ _wrap_Session_setRefreshOnLogon(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setRefreshOnLogon(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108093,7 +108275,9 @@ _wrap_Session_getMillisecondsInTimeStamp(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getMillisecondsInTimeStamp(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108141,7 +108325,9 @@ _wrap_Session_setMillisecondsInTimeStamp(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setMillisecondsInTimeStamp(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108182,7 +108368,9 @@ _wrap_Session_getTimestampPrecision(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getTimestampPrecision(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108230,7 +108418,9 @@ _wrap_Session_setTimestampPrecision(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setTimestampPrecision(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108271,7 +108461,9 @@ _wrap_Session_getSupportedTimestampPrecision(int argc, VALUE *argv, VALUE self) 
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getSupportedTimestampPrecision(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108314,13 +108506,15 @@ _wrap_Session_supportsSubSecondTimestamps(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res1)) delete arg1;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res1)) delete arg1;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_supportsSubSecondTimestamps(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108371,7 +108565,9 @@ _wrap_Session_getPersistMessages(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getPersistMessages(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108419,7 +108615,9 @@ _wrap_Session_setPersistMessages(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setPersistMessages(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108460,7 +108658,9 @@ _wrap_Session_getValidateLengthAndChecksum(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getValidateLengthAndChecksum(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108508,7 +108708,9 @@ _wrap_Session_setValidateLengthAndChecksum(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setValidateLengthAndChecksum(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108549,7 +108751,9 @@ _wrap_Session_getSendNextExpectedMsgSeqNum(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getSendNextExpectedMsgSeqNum(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108597,7 +108801,9 @@ _wrap_Session_setSendNextExpectedMsgSeqNum(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setSendNextExpectedMsgSeqNum(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108638,7 +108844,9 @@ _wrap_Session_getIsNonStopSession(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getIsNonStopSession(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108686,7 +108894,9 @@ _wrap_Session_setIsNonStopSession(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setIsNonStopSession(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108736,7 +108946,9 @@ _wrap_Session_setAllowedRemoteAddresses(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setAllowedRemoteAddresses(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108786,13 +108998,15 @@ _wrap_Session_inAllowedRemoteAddresses(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res2)) delete arg2;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res2)) delete arg2;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_inAllowedRemoteAddresses(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108849,7 +109063,9 @@ _wrap_Session_setResponder(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_setResponder(argc, argv, self);
     }
     redeliverKill();
   }
@@ -108902,7 +109118,10 @@ _wrap_Session_send(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      QuickfixViews::redeliverError();
+      deliverSkippedInterrupt();
+      return _wrap_Session_send(argc, argv, self);
     }
     redeliverKill();
     QuickfixViews::redeliverError();
@@ -108954,7 +109173,9 @@ _wrap_Session_next__SWIG_0(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_next__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -109022,13 +109243,15 @@ _wrap_Session_next__SWIG_1(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res2)) delete arg2;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res2)) delete arg2;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_next__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }
@@ -109097,13 +109320,15 @@ _wrap_Session_next__SWIG_2(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res2)) delete arg2;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res2)) delete arg2;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_next__SWIG_2(argc, argv, self);
     }
     redeliverKill();
   }
@@ -109181,7 +109406,9 @@ _wrap_Session_next__SWIG_3(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_next__SWIG_3(argc, argv, self);
     }
     redeliverKill();
   }
@@ -109242,7 +109469,9 @@ _wrap_Session_next__SWIG_4(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_next__SWIG_4(argc, argv, self);
     }
     redeliverKill();
   }
@@ -109405,7 +109634,9 @@ _wrap_Session_disconnect(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_disconnect(argc, argv, self);
     }
     redeliverKill();
   }
@@ -109446,7 +109677,9 @@ _wrap_Session_getExpectedSenderNum(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getExpectedSenderNum(argc, argv, self);
     }
     redeliverKill();
   }
@@ -109488,7 +109721,9 @@ _wrap_Session_getExpectedTargetNum(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Session_getExpectedTargetNum(argc, argv, self);
     }
     redeliverKill();
   }
@@ -117654,7 +117889,9 @@ _wrap_Initiator_start(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Initiator_start(argc, argv, self);
     }
     redeliverKill();
   }
@@ -117742,7 +117979,9 @@ _wrap_Initiator_poll(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Initiator_poll(argc, argv, self);
     }
     redeliverKill();
   }
@@ -117783,9 +118022,7 @@ _wrap_Initiator_stop__SWIG_0(int argc, VALUE *argv, VALUE self) {
             {
         (arg1)->stop(arg2);
               return self;
-            }, {
-        
-      }, true);
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
@@ -117825,9 +118062,7 @@ _wrap_Initiator_stop__SWIG_1(int argc, VALUE *argv, VALUE self) {
             {
         (arg1)->stop();
               return self;
-            }, {
-        
-      }, true);
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
@@ -117921,7 +118156,9 @@ _wrap_Initiator_isLoggedOn(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Initiator_isLoggedOn(argc, argv, self);
     }
     redeliverKill();
   }
@@ -117985,7 +118222,9 @@ _wrap_Initiator_getSession__SWIG_0(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Initiator_getSession__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118027,7 +118266,9 @@ _wrap_Initiator_getSessions(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Initiator_getSessions(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118080,7 +118321,9 @@ _wrap_Initiator_getSession__SWIG_1(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Initiator_getSession__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118187,7 +118430,9 @@ _wrap_Initiator_getSessionSettings(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Initiator_getSessionSettings(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118240,7 +118485,9 @@ _wrap_Initiator_has(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Initiator_has(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118282,7 +118529,9 @@ _wrap_Initiator_isStopped(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Initiator_isStopped(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118325,7 +118574,9 @@ _wrap_Initiator_getApplication(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Initiator_getApplication(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118377,7 +118628,9 @@ _wrap_Initiator_getMessageStoreFactory(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Initiator_getMessageStoreFactory(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118420,7 +118673,9 @@ _wrap_Initiator_getLog(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Initiator_getLog(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118711,7 +118966,9 @@ _wrap_Acceptor_getLog(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_getLog(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118756,7 +119013,9 @@ _wrap_Acceptor_start(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_start(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118844,7 +119103,9 @@ _wrap_Acceptor_poll(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_poll(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118885,9 +119146,7 @@ _wrap_Acceptor_stop__SWIG_0(int argc, VALUE *argv, VALUE self) {
             {
         (arg1)->stop(arg2);
               return self;
-            }, {
-        
-      }, true);
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
@@ -118927,9 +119186,7 @@ _wrap_Acceptor_stop__SWIG_1(int argc, VALUE *argv, VALUE self) {
             {
         (arg1)->stop();
               return self;
-            }, {
-        
-      }, true);
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
@@ -119023,7 +119280,9 @@ _wrap_Acceptor_isLoggedOn(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_isLoggedOn(argc, argv, self);
     }
     redeliverKill();
   }
@@ -119085,13 +119344,15 @@ _wrap_Acceptor_getSession__SWIG_0(int argc, VALUE *argv, VALUE self) {
             });
         }, caught) == Qnil)
     {
+      if (SWIG_IsNewObj(res2)) delete arg2;
+      
       if(caught.caught)
       {
-        if (SWIG_IsNewObj(res2)) delete arg2;
-        
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_getSession__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -119142,7 +119403,9 @@ _wrap_Acceptor_getSessions(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_getSessions(argc, argv, self);
     }
     redeliverKill();
   }
@@ -119195,7 +119458,9 @@ _wrap_Acceptor_getSession__SWIG_1(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_getSession__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }
@@ -119301,7 +119566,9 @@ _wrap_Acceptor_getSessionSettings(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_getSessionSettings(argc, argv, self);
     }
     redeliverKill();
   }
@@ -119354,7 +119621,9 @@ _wrap_Acceptor_has(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_has(argc, argv, self);
     }
     redeliverKill();
   }
@@ -119396,7 +119665,9 @@ _wrap_Acceptor_isStopped(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_isStopped(argc, argv, self);
     }
     redeliverKill();
   }
@@ -119438,7 +119709,9 @@ _wrap_Acceptor_getMaxPendingConnections(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_getMaxPendingConnections(argc, argv, self);
     }
     redeliverKill();
   }
@@ -119481,7 +119754,9 @@ _wrap_Acceptor_getApplication(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_getApplication(argc, argv, self);
     }
     redeliverKill();
   }
@@ -119533,7 +119808,9 @@ _wrap_Acceptor_getMessageStoreFactory(int argc, VALUE *argv, VALUE self) {
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_Acceptor_getMessageStoreFactory(argc, argv, self);
     }
     redeliverKill();
   }
@@ -143183,7 +143460,8 @@ SWIGEXPORT void Init_quickfix(void) {
   rb_define_module_function(mQuickfix, "_sessionAddresses", RUBY_METHOD_FUNC(quickfixSessionAddresses), 1);
   rb_define_module_function(mQuickfix, "_liveSessions", RUBY_METHOD_FUNC(quickfixLiveSessions), 0);
   rb_define_module_function(mQuickfix, "_viewAddress", RUBY_METHOD_FUNC(quickfixViewAddress), 1);
-  rb_define_module_function(mQuickfix, "_forceNextGvlSkip", RUBY_METHOD_FUNC(forceNextGvlSkip), 0);
+  rb_gc_register_address(&s_gvlSkipHook);
+  rb_define_module_function(mQuickfix, "_forceNextGvlSkip", RUBY_METHOD_FUNC(forceNextGvlSkip), -1);
   // The group views' map (QuickfixViews): a root before it exists, so no GC can take it in between.
   rb_gc_register_address(&QuickfixViews::s_map);
   QuickfixViews::s_map = rb_class_new_instance(0, nullptr, rb_path2class("ObjectSpace::WeakMap"));
