@@ -178,6 +178,8 @@ private:
     void onStart();
     bool onPoll();
     void onStop();
+    bool pollDrainsStop() const { return true; }
+    void disconnectRemaining();
 
     void doConnect(const SessionID &, const Dictionary &d);
     void onConnect(SocketConnector &, socket_handle);
@@ -208,6 +210,8 @@ private:
     std::string m_password;
     X509 *m_cert;
     RSA *m_key;
+    // When a poll()-path stop's drain began, so that its 5 s cutoff elapses (#221); 0 while none runs.
+    time_t m_stopStart = 0;
 };
 /*! @} */
 } // namespace FIX

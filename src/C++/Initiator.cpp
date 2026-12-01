@@ -237,10 +237,15 @@ void Initiator::start() EXCEPT(ConfigError, RuntimeError)
     }
 
     m_processing = true;
-    m_stop = false;
 
     try
     {
+        if (!beginStart())
+        {
+            m_processing = false;
+            return;
+        }
+
         onConfigure(m_settings);
         onInitialize(m_settings);
 
@@ -269,7 +274,10 @@ void Initiator::block() EXCEPT(ConfigError, RuntimeError)
     auto guard = sg::make_scope_guard([this]() { m_processing = false; });
 
     m_processing = true;
-    m_stop = false;
+    if (!beginStart())
+    {
+        return;
+    }
 
     onConfigure(m_settings);
     onInitialize(m_settings);
@@ -317,6 +325,14 @@ void Initiator::stop(bool force)
         }
         if (isStopped())
         {
+            // A start() or block() that has not yet cleared m_stop would start the transport once this returned:
+            // cancel it instead (#222, #221). Not from a callback the drain in beginStart() delivers, on its own
+            // thread: that stop() belongs to the stop being finished, and does nothing, as it does while polling to
+            // false.
+            if (m_starting && !TransportThread::isOwnedBy(this))
+            {
+                m_startCancelled = true;
+            }
             return;
         }
         m_stopping = true;
@@ -353,6 +369,47 @@ void Initiator::stop(bool force)
         }
     }
 
+    // #221: on the poll() path no thread drives the queued logout during the wait below -- it was idle for 10 s --
+    // and setDisconnected() then emptied m_connected and the sessions were enabled again, discarding the Logout: the
+    // session stayed logged on, its socket open, and the peer was never logged out. Hand the logout, the disconnect
+    // and the re-enable to onPoll()'s stopped drain and return now; poll() drives it to completion, as #203 does for
+    // the reactor acceptors. Only the reactor initiators drain in onPoll() (pollDrainsStop), and only when poll()
+    // drives them: m_firstPoll being clear -- only poll() clears it, and start() and block() set it again -- rules out
+    // block(), whose own onStart() tail drains, and m_threadid == 0 rules out a start() thread, which this stop must
+    // still join. A forced stop, and every other transport, tear down at once below, as before.
+    if (pollDrainsStop() && !force && !m_firstPoll)
+    {
+        // The sessions not connected are disabled too, so that a connection still being made cannot log on while the
+        // drain runs; the drain's end enables them again with the rest.
+        for (const Sessions::value_type &entry : m_sessions)
+        {
+            Session *pSession = entry.second;
+            if (pSession->isEnabled())
+            {
+                enabledSessions.push_back(pSession);
+                pSession->logout();
+            }
+        }
+
+        // Decided under m_stopMutex, where a start() or block() taking the initiator over from poll() marks it no
+        // longer poll()-driven: either that start() finds this drain pending, finishes it and is cancelled, or this
+        // finds it marked and stops it below as any running start(), enabling the sessions above again with the rest.
+        std::lock_guard<std::mutex> lock(m_stopMutex);
+        if (!m_firstPoll && m_threadid == 0)
+        {
+            m_pollStopSessions = enabledSessions;
+            m_pollStopPending = true;
+            // A start() or block() under way here is taking the initiator over from poll(): this stop() cancels it,
+            // as one made during its drain does (#222).
+            if (m_starting)
+            {
+                m_startCancelled = true;
+            }
+            m_stop = true;
+            return;
+        }
+    }
+
     if (!force)
     {
         for (int second = 1; second <= 10 && isLoggedOn(); ++second)
@@ -381,6 +438,80 @@ void Initiator::stop(bool force)
     {
         session->logon();
     }
+}
+
+bool Initiator::beginStart()
+{
+    // From here until m_stop clears, a stop() finds the transport stopped and does nothing, and this then starts it.
+    // Finishing a poll()-path stop below takes up to 5 s, so a stop() was lost that way in earnest -- and a binding's
+    // close(), which stops and then waits for the start() or block() in progress, freed the transport that call went
+    // on to start, or waited for ever on it. So a stop() in that time records itself, and the start is cancelled once
+    // the drain is done: start() or block() returns, the transport still stopped (#222, #221).
+    {
+        std::lock_guard<std::mutex> lock(m_stopMutex);
+        m_starting = true;
+        m_startCancelled = false;
+    }
+    auto starting = sg::make_scope_guard(
+        [this]()
+        {
+            std::lock_guard<std::mutex> lock(m_stopMutex);
+            m_starting = false;
+        });
+
+    // A stop() of an initiator poll() was running leaves its logout to onPoll() (#221): the Logout, the wait for the
+    // answer, the disconnect and enabling the sessions again all happen in the polls after it, until poll() returns
+    // false. Restarted before then, the initiator would connect sessions still disabled, beside connections still
+    // logging out. Finish the stop as polling to false would -- up to 5 s while a peer stays logged on. The drain's
+    // callbacks run on this thread, marked as the transport's own: a stop() from one of them belongs to the stop being
+    // finished, not to this start, and does nothing, as it does while polling to false.
+    for (;;)
+    {
+        if (!m_firstPoll && isStopped())
+        {
+            TransportThread own(this);
+            while (onPoll())
+            {
+                process_sleep(0.01);
+            }
+            m_firstPoll = true;
+        }
+
+        // Under m_stopMutex, where stop() reads isStopped(): a stop() either came in before this, and cancels the
+        // start, or finds the transport started and stops it.
+        std::lock_guard<std::mutex> lock(m_stopMutex);
+        if (m_pollStopPending)
+        {
+            // A stop() of the initiator this start() is taking over from poll() came in after the check above, and
+            // left a drain: finish it too. That stop() cancelled this start.
+            continue;
+        }
+        starting.dismiss();
+        m_starting = false;
+        if (m_startCancelled)
+        {
+            m_startCancelled = false;
+            return false;
+        }
+        // No longer poll()-driven: a later stop() tears down this start() or block(), and a later poll() initializes
+        // the initiator again. Set here, with m_stop, so that a stop() deciding under this lock whether poll() drives
+        // the initiator sees both or neither -- including for one poll() started, which start() or block() takes over
+        // without a stop and goes on running.
+        m_firstPoll = true;
+        m_stop = false;
+        return true;
+    }
+}
+
+void Initiator::completePollStop()
+{
+    std::lock_guard<std::mutex> lock(m_stopMutex);
+    for (Session *session : m_pollStopSessions)
+    {
+        session->logon();
+    }
+    m_pollStopSessions.clear();
+    m_pollStopPending = false;
 }
 
 bool Initiator::isLoggedOn() const

@@ -274,25 +274,28 @@ void SSLSocketInitiator::onStart()
 
 bool SSLSocketInitiator::onPoll()
 {
-    time_t start = 0;
-    time_t now = 0;
-
-    if (isStopped())
+    // #221: once stopped, drain the logout a poll()-path stop() queued, as the reactor acceptors do (#203). stop()
+    // left the sessions disabled, so the session timers below send each Logout and log a silent peer out after its
+    // LogoutTimeout, and block() reads the answers. The 5 s cutoff is a member armed once, so it elapses: the local
+    // re-armed every call that it replaces never fired. When no session is left logged on, or the cutoff passes,
+    // disconnect whatever remains -- so a silent peer's onLogout arrives here -- and enable the sessions stop()
+    // disabled. Stopped with no drain pending -- any other stop, or a drain already finished -- returns false at once.
+    const bool draining = isStopped();
+    if (draining)
     {
-        if (start == 0)
-        {
-            ::time(&start);
-        }
-        if (!isLoggedOn())
+        if (!pollStopPending())
         {
             return false;
         }
-        if (::time(&now) - 5 >= start)
+        if (m_stopStart == 0)
         {
-            return false;
+            ::time(&m_stopStart);
         }
     }
 
+    // A pass even when nothing is left to drain: it makes this the thread that owns the connector's monitor -- start()
+    // and block() finish a drain on whatever thread calls them -- so that disconnectRemaining()'s drops are queued for
+    // its pass to report, not merely shut down, which leaves a socket in the poll set for good.
     m_connector.block(*this, true);
     // Sweep once a wall-clock second here too, as onStart() does.
     const time_t second = ::time(0);
@@ -301,10 +304,40 @@ bool SSLSocketInitiator::onPoll()
         m_lastConnect = second;
         onTimeout(m_connector);
     }
-    return true;
+
+    if (!draining || (isLoggedOn() && second - 5 < m_stopStart))
+    {
+        return true;
+    }
+    disconnectRemaining();
+    completePollStop();
+    m_stopStart = 0;
+    return false;
 }
 
 void SSLSocketInitiator::onStop() {}
+
+void SSLSocketInitiator::disconnectRemaining()
+{
+    // What a poll()-path stop's drain leaves (#221): a session still logged on at the cutoff -- its onLogout arrives
+    // here -- one connected but not logged on, and one still connecting or in its handshake, which stop() left
+    // disabled. A session's disconnect() drops its socket through the connection; the drop here covers a connection
+    // its session no longer answers through. The pass after reports each drop, and onDisconnect() then marks the
+    // session disconnected and deletes the connection, as for any other, so a restart connects every session afresh.
+    SocketMonitor &monitor = m_connector.getMonitor();
+    SocketConnections remaining = m_connections;
+    remaining.insert(m_pendingConnections.begin(), m_pendingConnections.end());
+    remaining.insert(m_pendingSSLHandshakes.begin(), m_pendingSSLHandshakes.end());
+    for (const SocketConnections::value_type &entry : remaining)
+    {
+        if (Session *pSession = entry.second->getSession())
+        {
+            pSession->disconnect();
+        }
+        monitor.drop(entry.first);
+    }
+    m_connector.block(*this, true);
+}
 
 void SSLSocketInitiator::doConnect(const SessionID &sessionID, const Dictionary &dictionary)
 {
@@ -578,8 +611,13 @@ void SSLSocketInitiator::onTimeout(SocketConnector &)
 
     disconnectPendingSSLHandshakesThatTakeTooLong(now);
 
-    // connect() starts only the sessions whose own ReconnectInterval has passed (#125).
-    connect();
+    // connect() starts only the sessions whose own ReconnectInterval has passed (#125). Not once stopped: a
+    // poll()-path stop's drain (#221) and onStart()'s tail are logging the sessions out, and nothing would drive a
+    // connection started then.
+    if (!isStopped())
+    {
+        connect();
+    }
 
     SocketConnections::iterator i;
     for (i = m_connections.begin(); i != m_connections.end(); ++i)

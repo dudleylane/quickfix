@@ -149752,9 +149752,10 @@ SWIGINTERN PyObject *_wrap_Initiator_start(PyObject *self, PyObject *args) {
   }
   arg1 = reinterpret_cast< FIX::Initiator * >(argp1);
   {
-    if(!tryPythonException([&]() mutable 
+    if(!tryPythonException([&]() mutable
         {
-      {
+      QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1));
+          {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             (arg1)->start();
             SWIG_PYTHON_THREAD_END_ALLOW;
@@ -149762,7 +149763,7 @@ SWIGINTERN PyObject *_wrap_Initiator_start(PyObject *self, PyObject *args) {
           return true;
         fail:
           return false;
-        })) 
+        }))
     {
       SWIG_fail;
     }

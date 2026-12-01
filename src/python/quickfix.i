@@ -513,10 +513,11 @@ QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::block, QuickfixBlocking::Guard _qfBlock
 // gates on isBlocking, do not free the transport while a poll() -- or a callback it is delivering -- runs.
 QUICKFIX_VIEWS_EXCEPTION(FIX::Acceptor::poll, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));)
 QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::poll, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1));)
-// An acceptor's start() after a poll()-path stop finishes that stop on the caller's thread before it starts (#222):
-// up to 5 s of reactor passes, delivering callbacks. Registered the same way, so close() on another thread waits for
-// it rather than free the transport under them.
+// A start() after a poll()-path stop finishes that stop on the caller's thread before it starts (#222 for an
+// acceptor, #221 for an initiator): up to 5 s of reactor passes, delivering callbacks. Registered the same way, so
+// close() on another thread waits for it rather than free the transport under them.
 QUICKFIX_VIEWS_EXCEPTION(FIX::Acceptor::start, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));)
+QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::start, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1));)
 
 // A script LogFactory's Log (#205): create keeps it on the factory (so the GC does not free one the engine still
 // uses), and destroy is handed the object create returned, not a fresh proxy, so a factory can match it to what it

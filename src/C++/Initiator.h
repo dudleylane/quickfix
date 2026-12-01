@@ -41,6 +41,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace FIX
 {
@@ -125,8 +126,14 @@ private:
     virtual void onStop() = 0;
     /// Implemented to connect a session to its target.
     virtual void doConnect(const SessionID &, const Dictionary &) = 0;
+    /// True on a transport whose onPoll() runs the #221 stopped-logout drain (the reactor initiators); false
+    /// otherwise, so stop() tears those down itself.
+    virtual bool pollDrainsStop() const { return false; }
 
     static THREAD_PROC startThread(void *p);
+    /// What start() and block() do before configuring: finish a poll()-path stop, then clear m_stop -- unless a
+    /// stop() came in meanwhile, which cancels the start. Returns whether to go on (#222, #221).
+    bool beginStart();
 
     typedef std::set<SessionID> SessionIDs;
     typedef std::map<SessionID, int> ConnectAttempts;
@@ -149,6 +156,12 @@ private:
 protected:
     SessionSettings m_settings;
 
+    /// Whether a poll()-path stop() has left its logout to onPoll()'s drain, which has not finished (#221).
+    bool pollStopPending() const { return m_pollStopPending; }
+    /// Re-enables the sessions a poll()-path stop() disabled for the drain, and ends the drain; onPoll() calls it once
+    /// the drain has finished (#221).
+    void completePollStop();
+
 private:
     LogFactory *m_pLogFactory;
     Log *m_pLog;
@@ -161,6 +174,16 @@ private:
     std::mutex m_stopMutex;
     std::condition_variable m_stopDone;
     bool m_stopping = false;
+    // #221: on the poll() path stop() leaves these sessions disabled and hands the logout drain to onPoll();
+    // completePollStop() re-enables them, and clears m_pollStopPending, when the drain ends. The sessions are guarded
+    // by m_stopMutex; the flag is written under it too, and read by onPoll() without it.
+    std::vector<Session *> m_pollStopSessions;
+    std::atomic<bool> m_pollStopPending{false};
+    // #222, #221: a start() or block() has not yet cleared m_stop -- finishing a poll()-path stop takes it up to 5 s --
+    // so a stop() now, which finds the transport stopped, would be lost; it sets m_startCancelled instead, and the
+    // start returns without starting. Both guarded by m_stopMutex.
+    bool m_starting = false;
+    bool m_startCancelled = false;
     mutable Mutex m_mutex;
 };
 /*! @} */

@@ -432,6 +432,58 @@ when 'start_drain_close'
 	(acceptor.close(15) rescue nil) unless close_result == 'closed'
 	sock.close rescue nil
 
+when 'initiator_start_drain_close'
+	# The same for an initiator (#221): start's block() finishes the poll()-path stop's drain first -- its Logout goes
+	# out through toAdmin, parked here -- and close()'s stop() lands while the transport is still stopped. It cancels
+	# the start: block() returns once the drain is done, start's wait ends, and close() deletes a stopped transport.
+	# The peer is a raw listening socket; closing it ends the drain at once.
+	server = TCPServer.new('127.0.0.1', 0)
+	port = server.addr[1]
+	logged = Queue.new
+	parked = Queue.new
+	release = Queue.new
+	armed = false
+	app = App.new
+	app.on_logon = lambda { logged.push(true) }
+	app.on_toadmin = lambda { if armed then armed = false; parked.push(true); release.pop end }
+	initiator = Quickfix::SocketInitiator.new(app, store.call, settings(dir, 'i', initiator_body(port)), quiet)
+	peer = nil
+	received = String.new(encoding: Encoding::BINARY)
+	deadline = Time.now + 10
+	while logged.empty? && Time.now < deadline
+		initiator.poll
+		if peer.nil?
+			accepted = server.accept_nonblock(exception: false)
+			peer = accepted unless accepted == :wait_readable
+		elsif !received.include?("\x0135=A\x01".b)
+			chunk = peer.read_nonblock(4096, exception: false)
+			received << chunk if chunk.is_a?(String)
+			if received.include?("\x0135=A\x01".b)
+				peer.write(raw_logon('ACC', 'INI', 1)); peer.flush
+			end
+		end
+		sleep 0.01
+	end
+	puts "logged_on=#{!logged.empty?}"
+	initiator.stop                               # the drain is left to poll(), which is not called again
+	armed = true
+	start_result = nil
+	starter = Thread.new do
+		start_result = (initiator.start.join(10) ? 'returned' : 'still_running') rescue $!.class.name
+	end
+	puts "parked=#{!parked.pop(timeout: 20).nil?}"
+	close_result = nil
+	closer = Thread.new { close_result = (initiator.close(2); 'closed') rescue $!.class.name }
+	sleep 0.5                                    # close()'s stop() has landed on the still-stopped transport
+	release.push(true)
+	peer&.close
+	puts "closer_joined=#{!closer.join(15).nil?}"
+	puts "starter_joined=#{!starter.join(15).nil?}"
+	puts "close=#{close_result}"
+	puts "start=#{start_result}"                 # start returned its thread, whose block() returned
+	(initiator.close(15) rescue nil) unless close_result == 'closed'
+	server.close rescue nil
+
 when 'stop_skip_acc', 'stop_skip_ini', 'close_skip_acc', 'close_skip_ini', 'stop_skip_reactor'
 	# #220: a stop()/close() whose rb_thread_call_without_gvl2 is skipped (an interrupt already pending)
 	# would, on master, run with the GVL HELD and deadlock a threaded transport -- onStop joins the

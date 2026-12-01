@@ -110,6 +110,25 @@ public class PollCloseTests {
         Check.equal("true", lines.get("block_returned"), "block_callback_stop: block() returned after the stop()");
     }
 
+    // The same four for an initiator (#221), whose poll()-path stop() leaves the same drain: its Logout goes out from
+    // the restart's start() or block().
+    public void testCloseDuringAnInitiatorsStartRestartDrainCancelsTheStart() throws Exception {
+        closeCancelsTheRestart("ini_start");
+    }
+
+    public void testCloseDuringAnInitiatorsBlockRestartDrainCancelsTheBlock() throws Exception {
+        closeCancelsTheRestart("ini_block");
+    }
+
+    public void testAStopFromAnInitiatorsStartRestartDrainLeavesItHeld() throws Exception {
+        aStopFromTheDrainLeavesTheRestartHeld("ini_start_callback_stop");
+    }
+
+    public void testAStopFromAnInitiatorsBlockRestartDrainLeavesItHeld() throws Exception {
+        Map<String, String> lines = aStopFromTheDrainLeavesTheRestartHeld("ini_block_callback_stop");
+        Check.equal("true", lines.get("block_returned"), "ini_block_callback_stop: block() returned after the stop()");
+    }
+
     // Once close() has begun, poll() returns false without entering the engine, on all eight transports; before
     // #225 it reached the freed transport (a NullPointerException once delete() had cleared the pointer).
     public void testPollAfterCloseReturnsFalseOnEveryTransport() throws Exception {

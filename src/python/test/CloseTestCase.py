@@ -169,5 +169,19 @@ class CloseTestCase(unittest.TestCase):
         self.assertEqual('closed', lines.get('close'), output)
         self.assertEqual('0', lines.get('pins'), output)
 
+    def test_close_does_not_free_an_initiator_inside_a_restarts_drain(self):
+        lines, output = self.child('initiator_start_drain_race')
+        # An initiator's start() after a poll()-path stop finishes the stop on its own thread, delivering callbacks for
+        # up to 5 s (#221), as an acceptor's does (#222). start() is registered while it runs, so close() from another
+        # thread reported the transport still running rather than free it under the parked toAdmin; its stop()
+        # cancelled the start, and a close() once start() had returned deleted it.
+        self.assertEqual('True', lines.get('logged_on'), output)
+        self.assertEqual('True', lines.get('parked'), output)
+        self.assertEqual('RuntimeError', lines.get('first_close'), output)
+        self.assertEqual('True', lines.get('starter_joined'), output)
+        self.assertEqual('None', lines.get('start_raise'), output)
+        self.assertEqual('closed', lines.get('second_close'), output)
+        self.assertEqual('0', lines.get('pins'), output)
+
 if __name__ == '__main__':
     unittest.main()

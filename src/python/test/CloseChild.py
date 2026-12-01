@@ -509,5 +509,63 @@ elif mode == 'start_drain_close':
     say('close', result.get('close'))
     sock.close()
 
+elif mode == 'initiator_start_drain_race':
+    # The same for an initiator (#221): its start() after a poll()-path stop finishes the stop's drain on the caller's
+    # thread first -- the Logout goes out through toAdmin -- for up to 5 s before it starts the transport. start() is
+    # registered in QuickfixBlocking for that, so close() from another thread reports the transport still running
+    # rather than free it under the parked toAdmin. Its stop() cancels the start, so start() returns with the transport
+    # stopped once the drain is done, and a close() after that deletes it. The peer is a raw listening socket.
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    listener.listen(4)
+    listener.setblocking(False)
+    logged = threading.Event()
+    parked = threading.Event()
+    release = threading.Event()
+    app = App()
+    app.on_logon = lambda: logged.set()
+    initiator = fix.SocketInitiator(app, store(), settings('initiator', listener.getsockname()[1], 'INI', 'ACC'),
+                                    quiet())
+    peer = None
+    received = b''
+    deadline = time.time() + 10
+    while not logged.is_set() and time.time() < deadline:
+        initiator.poll()
+        if peer is None:
+            try:
+                peer, _ = listener.accept()
+            except BlockingIOError:
+                pass
+        elif b'\x0135=A\x01' not in received:
+            try:
+                received += peer.recv(4096, socket.MSG_DONTWAIT)
+            except BlockingIOError:
+                pass
+            if b'\x0135=A\x01' in received:
+                peer.sendall(logon_wire('ACC', 'INI', 1).encode('latin-1'))
+        time.sleep(0.01)
+    say('logged_on', logged.is_set())
+    initiator.stop()  # the drain is left to poll(), which is not called again
+    app.on_toadmin = lambda: (parked.set(), release.wait(60))
+    start_raise = [None]
+
+    def restart():
+        try:
+            initiator.start()
+        except Exception as exc:
+            start_raise[0] = type(exc).__name__
+    starter = threading.Thread(target=restart)
+    starter.start()
+    say('parked', parked.wait(20))
+    say('first_close', name_of(lambda: (initiator.close(2), 'closed(no-refusal)')[1]))
+    app.on_toadmin = None
+    release.set()
+    peer.close()  # ends the drain at once: no answer to the Logout is coming
+    starter.join(15)
+    say('starter_joined', not starter.is_alive())
+    say('start_raise', start_raise[0])
+    say('second_close', name_of(lambda: (initiator.close(15), 'closed')[1]))
+    listener.close()
+
 say('pins', fix._quickfixPinCount())
 print('end=true', flush=True)

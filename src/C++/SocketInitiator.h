@@ -51,6 +51,8 @@ private:
     void onStart();
     bool onPoll();
     void onStop();
+    bool pollDrainsStop() const { return true; }
+    void disconnectRemaining();
 
     void doConnect(const SessionID &, const Dictionary &d);
     void onConnect(SocketConnector &, socket_handle);
@@ -71,6 +73,8 @@ private:
     bool m_noDelay;    // unused since #150, which reads SocketNodelay per session; kept for the class layout
     int m_sendBufSize; // unused since #170, which reads it per session; kept for the class layout
     int m_rcvBufSize;  // unused since #170, which reads it per session; kept for the class layout
+    // When a poll()-path stop's drain began, so that its 5 s cutoff elapses (#221); 0 while none runs.
+    time_t m_stopStart = 0;
 };
 /*! @} */
 } // namespace FIX
