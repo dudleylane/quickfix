@@ -97,6 +97,112 @@ class AppGcTestCase < Test::Unit::TestCase
     assert_equal('false', lines['app_alive'], 'the released pin should let the application be collected')
   end
 
+  # #223: a SynchronizedApplication or a NullApplication is handed to the engine as itself, so the acceptor holds that
+  # C++ object. Dropped with a session logged on, it and the acceptor went in one collection, and one deleted first
+  # left the destructor's onLogout using freed memory: master segfaults in each drop below. Its delete now waits for
+  # every transport and wrapper using it; uses counts those, and must be back at none once everything is collected.
+  def test_a_dropped_synchronized_application_outlives_its_acceptor
+    lines = child('sync_drop')
+    assert_equal('1', lines['logged_on'], 'the peer should have logged on')
+    assert_equal('0', lines['uses_before'], 'nothing is used before the acceptor is made')
+    assert_equal('2', lines['uses_held'], 'the acceptor uses the wrapper')
+    assert_equal('1', lines['logout'], "the destructor's onLogout should reach the application through the wrapper")
+    assert_equal('0', lines['uses'], 'every use should be let go once the acceptor has been deleted')
+    assert_equal('false', lines['registered'], 'the acceptor should be collected and its session unregistered')
+    assert_equal('false', lines['engine_alive'], 'the wrapper should be collected')
+    assert_equal('false', lines['app_alive'], 'the application should be collected')
+  end
+
+  def test_a_dropped_null_application_outlives_its_acceptor
+    lines = child('null_drop')
+    assert_equal('1', lines['logged_on'], 'the peer should have logged on')
+    assert_equal('2', lines['uses_held'], 'the acceptor uses the NullApplication')
+    assert_equal('0', lines['uses'], 'every use should be let go once the acceptor has been deleted')
+    assert_equal('false', lines['registered'], 'the acceptor should be collected and its session unregistered')
+    assert_equal('false', lines['engine_alive'], 'the NullApplication should be collected')
+  end
+
+  # The wrapper reaches its own application from the acceptor's destructor, so a NullApplication it wraps is used
+  # by the wrapper until the wrapper's delete.
+  def test_a_null_application_inside_a_dropped_wrapper_outlives_the_acceptor
+    lines = child('sync_null_drop')
+    assert_equal('1', lines['logged_on'], 'the peer should have logged on')
+    assert_equal('3', lines['uses_held'], 'the acceptor uses the wrapper, and the wrapper the NullApplication')
+    assert_equal('0', lines['uses'], 'every use should be let go once the acceptor has been deleted')
+    assert_equal('false', lines['registered'], 'the acceptor should be collected and its session unregistered')
+    assert_equal('false', lines['engine_alive'], 'the wrapper should be collected')
+    assert_equal('false', lines['inner_alive'], 'the NullApplication should be collected')
+  end
+
+  def test_a_wrapper_inside_a_dropped_wrapper_outlives_the_acceptor
+    lines = child('nested_drop')
+    assert_equal('1', lines['logged_on'], 'the peer should have logged on')
+    assert_equal('3', lines['uses_held'], 'the acceptor uses the outer wrapper, and that the inner one')
+    assert_equal('1', lines['logout'], "the destructor's onLogout should reach the application through both wrappers")
+    assert_equal('0', lines['uses'], 'every use should be let go once the acceptor has been deleted')
+    assert_equal('false', lines['registered'], 'the acceptor should be collected and its session unregistered')
+    assert_equal('false', lines['engine_alive'], 'the outer wrapper should be collected')
+    assert_equal('false', lines['inner_alive'], 'the inner wrapper should be collected')
+    assert_equal('false', lines['app_alive'], 'the application should be collected')
+  end
+
+  # A wrapper no transport was made with is deleted by its own free, which lets its application go.
+  def test_an_unused_wrapper_lets_its_application_go
+    lines = child('sync_unused')
+    assert_equal('2', lines['uses_held'], 'the wrapper uses the NullApplication')
+    assert_equal('0', lines['uses'], 'the wrapper deleted should let the NullApplication go')
+    assert_equal('false', lines['engine_alive'], 'the wrapper should be collected')
+    assert_equal('false', lines['inner_alive'], 'the NullApplication should be collected')
+  end
+
+  # A transport pinned again counts one use still: the use the first pin counted is let go.
+  def test_a_transport_pinned_again_counts_one_use
+    lines = child('pin_twice')
+    assert_equal('2', lines['uses_pinned'], 'the acceptor uses the wrapper')
+    assert_equal('2', lines['uses_repinned'], 'pinned again, the acceptor still uses the wrapper once')
+    assert_equal('1', lines['logout'], "the destructor's onLogout should reach the application through the wrapper")
+    assert_equal('0', lines['uses'], 'every use should be let go once the acceptor has been deleted')
+    assert_equal('false', lines['registered'], 'the acceptor should be collected and its session unregistered')
+  end
+
+  # Two acceptors use one wrapper: closing the first lets its use go and leaves the wrapper to the second.
+  def test_a_wrapper_two_acceptors_use_outlives_both
+    lines = child('sync_shared')
+    assert_equal('2', lines['logged_on'], 'both peers should have logged on')
+    assert_equal('3', lines['uses_held'], 'each acceptor uses the wrapper')
+    assert_equal('2', lines['uses_after_close'], 'the closed acceptor should have let its use go')
+    assert_equal('true', lines['second_logged_on'], 'the second acceptor should be unaffected')
+    assert_equal('1', lines['logout_before_gc'], 'close() should log its session out')
+    assert_equal('2', lines['logout'], "the second's destructor should log its session out through the wrapper")
+    assert_equal('0', lines['uses'], 'every use should be let go once both acceptors have been deleted')
+    assert_equal('false', lines['registered'], 'both sessions should be unregistered')
+    assert_equal('false', lines['engine_alive'], 'the wrapper should be collected')
+  end
+
+  # Nothing is rooted for the wrapper: an application that refers to its acceptor, behind a wrapper, is collected
+  # with it once close() has logged it out.
+  def test_a_cycle_behind_a_wrapper_is_collected_once_closed
+    lines = child('sync_appcycle_close')
+    assert_equal('1', lines['logged_on'], 'the peer should have logged on')
+    assert_equal('1', lines['logout_before_gc'], 'close() should log the session out')
+    assert_equal('0', lines['uses'], 'close() should have let the use go')
+    assert_equal('false', lines['registered'], 'close() should unregister the session')
+    assert_equal('false', lines['engine_alive'], 'the wrapper should be collected')
+    assert_equal('false', lines['app_alive'], 'the application should be collected')
+  end
+
+  # An initiator's destructor calls no onLogout, but it uses the wrapper the same way until it has been deleted.
+  def test_a_wrapper_a_dropped_initiator_uses_is_let_go
+    lines = child('sync_initiator_drop')
+    assert_equal('1', lines['logged_on'], 'the initiator should have logged on')
+    assert_equal('2', lines['uses_held'], 'the initiator uses the wrapper')
+    assert_equal('0', lines['logout'], 'an initiator destructor calls no onLogout')
+    assert_equal('0', lines['uses'], 'every use should be let go once the initiator has been deleted')
+    assert_equal('false', lines['registered'], 'the dropped initiator should be collected and unregistered')
+    assert_equal('false', lines['engine_alive'], 'the wrapper should be collected')
+    assert_equal('false', lines['app_alive'], 'the application should be collected')
+  end
+
   def child(mode)
     reader, writer = IO.pipe
     pid = Process.spawn(ChildLoadPath.environment, RbConfig.ruby, File.join(__dir__, 'AppGcChild.rb'), mode,

@@ -2921,10 +2921,11 @@ VALUE blockWithoutGvl(std::function<VALUE()> call, Transport &transport)
 // gives up the pointer, so its finalizer does nothing, and any later call on it
 // raises ObjectPreviouslyDeleted. One whose block() or poll() is still running
 // is not touched. The delete goes through QuickfixPins, as the finalizer's does, so
-// the factories it was made with are let go once it has run (#201).
+// the factories and the application it was made with are let go once it has run
+// (#201, #223).
 namespace QuickfixPins
 {
-template <class Transport> void destroy(Transport *transport); // ../quickfix.i
+template <class Transport> void destroyThenRelease(Transport *transport); // ../quickfix.i
 }
 
 template <typename Transport>
@@ -2939,7 +2940,7 @@ VALUE destroyTransport(VALUE object, swig_type_info *type)
   {
     return Qfalse;
   }
-  QuickfixPins::destroy(static_cast<Transport *>(pointer));
+  QuickfixPins::destroyThenRelease(static_cast<Transport *>(pointer));
   return Qtrue;
 }
 
@@ -7369,6 +7370,218 @@ size_t count()
 }
 } // namespace QuickfixPins
 
+
+namespace QuickfixPins
+{
+// An application in use: by how many transports and wrappers, whether its free function has run, and, for a wrapper,
+// the application it uses itself. An entry exists while the application is used or uses another.
+struct Use
+{
+  unsigned users = 0;
+  bool freed = false;
+  FIX::Application *wrapped = nullptr;
+};
+
+std::map<const FIX::Application *, Use> &uses()
+{
+  static auto *applications = new std::map<const FIX::Application *, Use>;
+  return *applications;
+}
+
+// The application each transport uses, keyed as registry() is.
+std::map<const void *, FIX::Application *> &transportUses()
+{
+  static auto *transports = new std::map<const void *, FIX::Application *>;
+  return *transports;
+}
+
+// The applications the binding hands the engine as themselves.
+FIX::Application *usable(FIX::Application &application)
+{
+  if (dynamic_cast<FIX::SynchronizedApplication *>(&application) || dynamic_cast<FIX::NullApplication *>(&application))
+  {
+    return &application;
+  }
+  return nullptr;
+}
+
+void deleteApplication(FIX::Application *application);
+
+// Lets one use go. The last deletes an application whose free function has run.
+void releaseApplication(FIX::Application *application)
+{
+  bool last = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex());
+    auto entry = uses().find(application);
+    if (entry == uses().end() || entry->second.users == 0)
+    {
+      return;
+    }
+    if (--entry->second.users == 0)
+    {
+      if (entry->second.freed)
+      {
+        last = true;
+      }
+      else if (!entry->second.wrapped)
+      {
+        uses().erase(entry);
+      }
+    }
+  }
+  if (last)
+  {
+    deleteApplication(application);
+  }
+}
+
+// Deletes an application, then lets go the one it wrapped and used.
+void deleteApplication(FIX::Application *application)
+{
+  FIX::Application *wrapped = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex());
+    auto entry = uses().find(application);
+    if (entry != uses().end())
+    {
+      wrapped = entry->second.wrapped;
+      uses().erase(entry);
+    }
+  }
+  delete application;
+  if (wrapped)
+  {
+    releaseApplication(wrapped);
+  }
+}
+
+// The free function of a SynchronizedApplication or a NullApplication: deletes it, or while it is used leaves that to
+// the last release.
+void freeApplication(FIX::Application *application)
+{
+  {
+    std::lock_guard<std::mutex> lock(mutex());
+    auto entry = uses().find(application);
+    if (entry != uses().end() && entry->second.users > 0)
+    {
+      entry->second.freed = true;
+      return;
+    }
+  }
+  deleteApplication(application);
+}
+
+// Counts a use of an application, once whatever records it is in place: a fresh entry is taken out again if that
+// throws, so that nothing is counted which nothing would release.
+template <class Record> void countUse(FIX::Application *application, Record record)
+{
+  Use &use = uses()[application];
+  try
+  {
+    record();
+  }
+  catch (...)
+  {
+    if (use.users == 0 && !use.wrapped)
+    {
+      uses().erase(application);
+    }
+    throw;
+  }
+  ++use.users;
+}
+
+// A SynchronizedApplication just made uses the application it wraps, until it is deleted itself. SWIG runs this in
+// the constructor's wrapper once the wrapper object is Ruby's, outside the try that turns a C++ exception into a Ruby
+// one: memory running out raises NoMemoryError from here instead, with nothing counted.
+bool countWrapped(FIX::SynchronizedApplication *wrapper, FIX::Application *wrapped) noexcept
+{
+  try
+  {
+    std::lock_guard<std::mutex> lock(mutex());
+    countUse(wrapped, [&]() { uses()[wrapper].wrapped = wrapped; });
+    return true;
+  }
+  catch (...)
+  {
+    return false;
+  }
+}
+
+void wrapperMade(FIX::SynchronizedApplication *wrapper)
+{
+  FIX::Application *wrapped = usable(wrapper->app());
+  if (wrapped && !countWrapped(wrapper, wrapped))
+  {
+    rb_memerror();
+  }
+}
+
+// What a transport's pin counts: a use of the application it was made with, until destroyThenRelease. A second pin of
+// one transport replaces the first, whose use is let go.
+void useApplication(const void *transport, FIX::Application &application)
+{
+  FIX::Application *used = usable(application);
+  FIX::Application *replaced = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex());
+    if (used)
+    {
+      countUse(used, [&]() {
+        FIX::Application *&slot = transportUses()[transport];
+        replaced = slot;
+        slot = used;
+      });
+    }
+    else
+    {
+      auto entry = transportUses().find(transport);
+      if (entry != transportUses().end())
+      {
+        replaced = entry->second;
+        transportUses().erase(entry);
+      }
+    }
+  }
+  if (replaced)
+  {
+    releaseApplication(replaced);
+  }
+}
+
+// Deletes a transport, as destroy() does, then lets go the application it used.
+template <class Transport> void destroyThenRelease(Transport *transport)
+{
+  if (!transport)
+  {
+    return;
+  }
+  FIX::Application *used = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex());
+    auto entry = transportUses().find(static_cast<const void *>(transport));
+    if (entry != transportUses().end())
+    {
+      used = entry->second;
+      transportUses().erase(entry);
+    }
+  }
+  destroy(transport);
+  if (used)
+  {
+    releaseApplication(used);
+  }
+}
+
+// For the tests: what is left here once everything made has been deleted is nothing.
+size_t applicationCount()
+{
+  std::lock_guard<std::mutex> lock(mutex());
+  return uses().size() + transportUses().size();
+}
+} // namespace QuickfixPins
+
 SWIGINTERN std::string FIX_Exception___str__(FIX::Exception *self){
     return self->what();
   }
@@ -7546,14 +7759,20 @@ SWIG_From_unsigned_SS_short  (unsigned short value)
 void _quickfixPinAcceptor(FIX::Acceptor *transport, VALUE store, VALUE logs)
 {
   QuickfixPins::pin(transport, store, logs);
+  QuickfixPins::useApplication(transport, transport->getApplication());
 }
 void _quickfixPinInitiator(FIX::Initiator *transport, VALUE store, VALUE logs)
 {
   QuickfixPins::pin(transport, store, logs);
+  QuickfixPins::useApplication(transport, transport->getApplication());
 }
 size_t _quickfixPinCount()
 {
   return QuickfixPins::count();
+}
+size_t _quickfixApplicationCount()
+{
+  return QuickfixPins::applicationCount();
 }
 
 
@@ -117345,6 +117564,7 @@ _wrap_new_SynchronizedApplication(int argc, VALUE *argv, VALUE self) {
     }
     redeliverKill();
   }
+  QuickfixPins::wrapperMade(result);
   return self;
 fail:
   return Qnil;
@@ -117793,7 +118013,7 @@ fail:
 SWIGINTERN void
 free_FIX_SynchronizedApplication(void *self) {
     FIX::SynchronizedApplication *arg1 = (FIX::SynchronizedApplication *)self;
-    delete arg1;
+    QuickfixPins::freeApplication(arg1);
 }
 
 static swig_class SwigClassNullApplication;
@@ -117849,7 +118069,7 @@ fail:
 SWIGINTERN void
 free_FIX_NullApplication(void *self) {
     FIX::NullApplication *arg1 = (FIX::NullApplication *)self;
-    delete arg1;
+    QuickfixPins::freeApplication(arg1);
 }
 
 static swig_class SwigClassInitiator;
@@ -117857,7 +118077,7 @@ static swig_class SwigClassInitiator;
 SWIGINTERN void
 free_FIX_Initiator(void *self) {
     FIX::Initiator *arg1 = (FIX::Initiator *)self;
-    QuickfixPins::destroy(static_cast<FIX::Initiator *>(arg1));
+    QuickfixPins::destroyThenRelease(static_cast<FIX::Initiator *>(arg1));
 }
 
 SWIGINTERN VALUE
@@ -118923,7 +119143,7 @@ fail:
 SWIGINTERN void
 free_FIX_SocketInitiator(void *self) {
     FIX::SocketInitiator *arg1 = (FIX::SocketInitiator *)self;
-    QuickfixPins::destroy(static_cast<FIX::Initiator *>(arg1));
+    QuickfixPins::destroyThenRelease(static_cast<FIX::Initiator *>(arg1));
 }
 
 static swig_class SwigClassAcceptor;
@@ -118931,7 +119151,7 @@ static swig_class SwigClassAcceptor;
 SWIGINTERN void
 free_FIX_Acceptor(void *self) {
     FIX::Acceptor *arg1 = (FIX::Acceptor *)self;
-    QuickfixPins::destroy(static_cast<FIX::Acceptor *>(arg1));
+    QuickfixPins::destroyThenRelease(static_cast<FIX::Acceptor *>(arg1));
 }
 
 SWIGINTERN VALUE
@@ -120053,7 +120273,7 @@ fail:
 SWIGINTERN void
 free_FIX_SocketAcceptor(void *self) {
     FIX::SocketAcceptor *arg1 = (FIX::SocketAcceptor *)self;
-    QuickfixPins::destroy(static_cast<FIX::Acceptor *>(arg1));
+    QuickfixPins::destroyThenRelease(static_cast<FIX::Acceptor *>(arg1));
 }
 
 static swig_class SwigClassDataDictionary;
@@ -123334,7 +123554,7 @@ fail:
 SWIGINTERN void
 free_FIX_SSLSocketAcceptor(void *self) {
     FIX::SSLSocketAcceptor *arg1 = (FIX::SSLSocketAcceptor *)self;
-    QuickfixPins::destroy(static_cast<FIX::Acceptor *>(arg1));
+    QuickfixPins::destroyThenRelease(static_cast<FIX::Acceptor *>(arg1));
 }
 
 SWIGINTERN VALUE
@@ -123770,7 +123990,7 @@ fail:
 SWIGINTERN void
 free_FIX_SSLSocketInitiator(void *self) {
     FIX::SSLSocketInitiator *arg1 = (FIX::SSLSocketInitiator *)self;
-    QuickfixPins::destroy(static_cast<FIX::Initiator *>(arg1));
+    QuickfixPins::destroyThenRelease(static_cast<FIX::Initiator *>(arg1));
 }
 
 SWIGINTERN VALUE
@@ -132302,7 +132522,7 @@ fail:
 SWIGINTERN void
 free_FIX_ThreadedSocketAcceptor(void *self) {
     FIX::ThreadedSocketAcceptor *arg1 = (FIX::ThreadedSocketAcceptor *)self;
-    QuickfixPins::destroy(static_cast<FIX::Acceptor *>(arg1));
+    QuickfixPins::destroyThenRelease(static_cast<FIX::Acceptor *>(arg1));
 }
 
 static swig_class SwigClassThreadedSocketInitiatorBase;
@@ -132537,7 +132757,7 @@ fail:
 SWIGINTERN void
 free_FIX_ThreadedSocketInitiator(void *self) {
     FIX::ThreadedSocketInitiator *arg1 = (FIX::ThreadedSocketInitiator *)self;
-    QuickfixPins::destroy(static_cast<FIX::Initiator *>(arg1));
+    QuickfixPins::destroyThenRelease(static_cast<FIX::Initiator *>(arg1));
 }
 
 static swig_class SwigClassThreadedSSLSocketAcceptorBase;
@@ -132772,7 +132992,7 @@ fail:
 SWIGINTERN void
 free_FIX_ThreadedSSLSocketAcceptor(void *self) {
     FIX::ThreadedSSLSocketAcceptor *arg1 = (FIX::ThreadedSSLSocketAcceptor *)self;
-    QuickfixPins::destroy(static_cast<FIX::Acceptor *>(arg1));
+    QuickfixPins::destroyThenRelease(static_cast<FIX::Acceptor *>(arg1));
 }
 
 SWIGINTERN VALUE
@@ -133208,7 +133428,7 @@ fail:
 SWIGINTERN void
 free_FIX_ThreadedSSLSocketInitiator(void *self) {
     FIX::ThreadedSSLSocketInitiator *arg1 = (FIX::ThreadedSSLSocketInitiator *)self;
-    QuickfixPins::destroy(static_cast<FIX::Initiator *>(arg1));
+    QuickfixPins::destroyThenRelease(static_cast<FIX::Initiator *>(arg1));
 }
 
 SWIGINTERN VALUE
@@ -134360,6 +134580,39 @@ _wrap__quickfixPinCount(int argc, VALUE *argv, VALUE self) {
     if(tryRubyException([&]() mutable
         {
       result = _quickfixPinCount();
+          return self;
+        fail:
+          return Qnil;
+        }, caught) == Qnil)
+    {
+      if(caught.caught)
+      {
+        raiseCaught(caught);
+      }
+      SWIG_fail;
+    }
+    redeliverKill();
+  }
+  vresult = SWIG_From_size_t(static_cast< size_t >(result));
+  return vresult;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap__quickfixApplicationCount(int argc, VALUE *argv, VALUE self) {
+  size_t result;
+  VALUE vresult = Qnil;
+  
+  if ((argc < 0) || (argc > 0)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
+  }
+  {
+    QuickfixCaught caught;
+    if(tryRubyException([&]() mutable
+        {
+      result = _quickfixApplicationCount();
           return self;
         fail:
           return Qnil;
@@ -143430,6 +143683,7 @@ SWIGEXPORT void Init_quickfix(void) {
   rb_define_module_function(mQuickfix, "_quickfixPinAcceptor", VALUEFUNC(_wrap__quickfixPinAcceptor), -1);
   rb_define_module_function(mQuickfix, "_quickfixPinInitiator", VALUEFUNC(_wrap__quickfixPinInitiator), -1);
   rb_define_module_function(mQuickfix, "_quickfixPinCount", VALUEFUNC(_wrap__quickfixPinCount), -1);
+  rb_define_module_function(mQuickfix, "_quickfixApplicationCount", VALUEFUNC(_wrap__quickfixApplicationCount), -1);
   rb_define_module_function(mQuickfix, "_throw", VALUEFUNC(_wrap__throw), -1);
   rb_define_module_function(mQuickfix, "_currentException", VALUEFUNC(_wrap__currentException), -1);
   

@@ -1091,8 +1091,235 @@ size_t count()
 }
 } // namespace QuickfixPins
 %}
+#ifdef SWIGRUBY
+// A SynchronizedApplication or a NullApplication is handed to the engine as itself, so a transport made with one holds
+// that C++ object, and the transport's destructor calls onLogout on it for each session still logged on. Ruby's
+// collector frees the application and the transport in one pass, in any order, and an application deleted first left
+// the destructor using freed memory (#223). So its delete waits for its uses: each transport made with it, from the
+// transport's pin until its C++ object has been deleted, and each SynchronizedApplication wrapping it, until that
+// wrapper's own delete. Nothing is rooted, so a cycle through either is still collected. A Ruby application is a
+// director, which the engine reaches through a RubyApplication that is never deleted; #204 pins its Ruby object.
+%{
+namespace QuickfixPins
+{
+// An application in use: by how many transports and wrappers, whether its free function has run, and, for a wrapper,
+// the application it uses itself. An entry exists while the application is used or uses another.
+struct Use
+{
+  unsigned users = 0;
+  bool freed = false;
+  FIX::Application *wrapped = nullptr;
+};
+
+std::map<const FIX::Application *, Use> &uses()
+{
+  static auto *applications = new std::map<const FIX::Application *, Use>;
+  return *applications;
+}
+
+// The application each transport uses, keyed as registry() is.
+std::map<const void *, FIX::Application *> &transportUses()
+{
+  static auto *transports = new std::map<const void *, FIX::Application *>;
+  return *transports;
+}
+
+// The applications the binding hands the engine as themselves.
+FIX::Application *usable(FIX::Application &application)
+{
+  if (dynamic_cast<FIX::SynchronizedApplication *>(&application) || dynamic_cast<FIX::NullApplication *>(&application))
+  {
+    return &application;
+  }
+  return nullptr;
+}
+
+void deleteApplication(FIX::Application *application);
+
+// Lets one use go. The last deletes an application whose free function has run.
+void releaseApplication(FIX::Application *application)
+{
+  bool last = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex());
+    auto entry = uses().find(application);
+    if (entry == uses().end() || entry->second.users == 0)
+    {
+      return;
+    }
+    if (--entry->second.users == 0)
+    {
+      if (entry->second.freed)
+      {
+        last = true;
+      }
+      else if (!entry->second.wrapped)
+      {
+        uses().erase(entry);
+      }
+    }
+  }
+  if (last)
+  {
+    deleteApplication(application);
+  }
+}
+
+// Deletes an application, then lets go the one it wrapped and used.
+void deleteApplication(FIX::Application *application)
+{
+  FIX::Application *wrapped = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex());
+    auto entry = uses().find(application);
+    if (entry != uses().end())
+    {
+      wrapped = entry->second.wrapped;
+      uses().erase(entry);
+    }
+  }
+  delete application;
+  if (wrapped)
+  {
+    releaseApplication(wrapped);
+  }
+}
+
+// The free function of a SynchronizedApplication or a NullApplication: deletes it, or while it is used leaves that to
+// the last release.
+void freeApplication(FIX::Application *application)
+{
+  {
+    std::lock_guard<std::mutex> lock(mutex());
+    auto entry = uses().find(application);
+    if (entry != uses().end() && entry->second.users > 0)
+    {
+      entry->second.freed = true;
+      return;
+    }
+  }
+  deleteApplication(application);
+}
+
+// Counts a use of an application, once whatever records it is in place: a fresh entry is taken out again if that
+// throws, so that nothing is counted which nothing would release.
+template <class Record> void countUse(FIX::Application *application, Record record)
+{
+  Use &use = uses()[application];
+  try
+  {
+    record();
+  }
+  catch (...)
+  {
+    if (use.users == 0 && !use.wrapped)
+    {
+      uses().erase(application);
+    }
+    throw;
+  }
+  ++use.users;
+}
+
+// A SynchronizedApplication just made uses the application it wraps, until it is deleted itself. SWIG runs this in
+// the constructor's wrapper once the wrapper object is Ruby's, outside the try that turns a C++ exception into a Ruby
+// one: memory running out raises NoMemoryError from here instead, with nothing counted.
+bool countWrapped(FIX::SynchronizedApplication *wrapper, FIX::Application *wrapped) noexcept
+{
+  try
+  {
+    std::lock_guard<std::mutex> lock(mutex());
+    countUse(wrapped, [&]() { uses()[wrapper].wrapped = wrapped; });
+    return true;
+  }
+  catch (...)
+  {
+    return false;
+  }
+}
+
+void wrapperMade(FIX::SynchronizedApplication *wrapper)
+{
+  FIX::Application *wrapped = usable(wrapper->app());
+  if (wrapped && !countWrapped(wrapper, wrapped))
+  {
+    rb_memerror();
+  }
+}
+
+// What a transport's pin counts: a use of the application it was made with, until destroyThenRelease. A second pin of
+// one transport replaces the first, whose use is let go.
+void useApplication(const void *transport, FIX::Application &application)
+{
+  FIX::Application *used = usable(application);
+  FIX::Application *replaced = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex());
+    if (used)
+    {
+      countUse(used, [&]() {
+        FIX::Application *&slot = transportUses()[transport];
+        replaced = slot;
+        slot = used;
+      });
+    }
+    else
+    {
+      auto entry = transportUses().find(transport);
+      if (entry != transportUses().end())
+      {
+        replaced = entry->second;
+        transportUses().erase(entry);
+      }
+    }
+  }
+  if (replaced)
+  {
+    releaseApplication(replaced);
+  }
+}
+
+// Deletes a transport, as destroy() does, then lets go the application it used.
+template <class Transport> void destroyThenRelease(Transport *transport)
+{
+  if (!transport)
+  {
+    return;
+  }
+  FIX::Application *used = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex());
+    auto entry = transportUses().find(static_cast<const void *>(transport));
+    if (entry != transportUses().end())
+    {
+      used = entry->second;
+      transportUses().erase(entry);
+    }
+  }
+  destroy(transport);
+  if (used)
+  {
+    releaseApplication(used);
+  }
+}
+
+// For the tests: what is left here once everything made has been deleted is nothing.
+size_t applicationCount()
+{
+  std::lock_guard<std::mutex> lock(mutex());
+  return uses().size() + transportUses().size();
+}
+} // namespace QuickfixPins
+%}
+%feature("unref") FIX::Acceptor "QuickfixPins::destroyThenRelease(static_cast<FIX::Acceptor *>($this));"
+%feature("unref") FIX::Initiator "QuickfixPins::destroyThenRelease(static_cast<FIX::Initiator *>($this));"
+%feature("ref") FIX::SynchronizedApplication "QuickfixPins::wrapperMade($this);"
+%feature("unref") FIX::SynchronizedApplication "QuickfixPins::freeApplication($this);"
+%feature("unref") FIX::NullApplication "QuickfixPins::freeApplication($this);"
+#else
 %feature("unref") FIX::Acceptor "QuickfixPins::destroy(static_cast<FIX::Acceptor *>($this));"
 %feature("unref") FIX::Initiator "QuickfixPins::destroy(static_cast<FIX::Initiator *>($this));"
+#endif
 #endif
 
 %include "../C++/Except.h"
@@ -1184,19 +1411,25 @@ size_t _quickfixPinCount()
 %}
 #endif
 #ifdef SWIGRUBY
-// What KeepsArguments calls once a transport is made, and a count for the tests (QuickfixPins, above).
+// What KeepsArguments calls once a transport is made, and counts for the tests (QuickfixPins, above).
 %inline %{
 void _quickfixPinAcceptor(FIX::Acceptor *transport, VALUE store, VALUE logs)
 {
   QuickfixPins::pin(transport, store, logs);
+  QuickfixPins::useApplication(transport, transport->getApplication());
 }
 void _quickfixPinInitiator(FIX::Initiator *transport, VALUE store, VALUE logs)
 {
   QuickfixPins::pin(transport, store, logs);
+  QuickfixPins::useApplication(transport, transport->getApplication());
 }
 size_t _quickfixPinCount()
 {
   return QuickfixPins::count();
+}
+size_t _quickfixApplicationCount()
+{
+  return QuickfixPins::applicationCount();
 }
 %}
 #endif

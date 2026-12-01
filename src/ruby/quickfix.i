@@ -654,10 +654,11 @@ VALUE blockWithoutGvl(std::function<VALUE()> call, Transport &transport)
 // gives up the pointer, so its finalizer does nothing, and any later call on it
 // raises ObjectPreviouslyDeleted. One whose block() or poll() is still running
 // is not touched. The delete goes through QuickfixPins, as the finalizer's does, so
-// the factories it was made with are let go once it has run (#201).
+// the factories and the application it was made with are let go once it has run
+// (#201, #223).
 namespace QuickfixPins
 {
-template <class Transport> void destroy(Transport *transport); // ../quickfix.i
+template <class Transport> void destroyThenRelease(Transport *transport); // ../quickfix.i
 }
 
 template <typename Transport>
@@ -672,7 +673,7 @@ VALUE destroyTransport(VALUE object, swig_type_info *type)
   {
     return Qfalse;
   }
-  QuickfixPins::destroy(static_cast<Transport *>(pointer));
+  QuickfixPins::destroyThenRelease(static_cast<Transport *>(pointer));
   return Qtrue;
 }
 
