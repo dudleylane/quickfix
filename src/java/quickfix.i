@@ -535,10 +535,20 @@ public class%}
       delete();
     }
   }
-%}
-%typemap(javadestruct, methodname="delete", methodmodifiers="public synchronized", parameters="") FIX::Application {
+
+  // Whether delete() must wait for the users still counted, the last of whose releases runs it again. Every delete()
+  // of an application asks this first: Application's own, and SynchronizedApplication's and NullApplication's, which
+  // SWIG would otherwise have free their native object before super.delete() reached the count (#223).
+  synchronized boolean swigDeferDelete() {
     if (swigTransportUsers > 0) {
       swigDeleteWaiting = true;
+      return true;
+    }
+    return false;
+  }
+%}
+%typemap(javadestruct, methodname="delete", methodmodifiers="public synchronized", parameters="") FIX::Application {
+    if (swigDeferDelete()) {
       return;
     }
     if (swigCPtr != 0) {
@@ -894,12 +904,49 @@ QUICKFIX_JAVA_TRANSPORT(FIX::ThreadedSSLSocketAcceptor)
 // through the wrapper used freed memory (#208). Keep it on the wrapper's own object, as a transport keeps its
 // arguments above.
 %typemap(javacode) FIX::SynchronizedApplication %{
-  // The application this wraps, kept reachable while this is (#208).
+  // The application this wraps, kept reachable while this is (#208), and used until this is deleted (#223).
   private Application quickfixApplication;
 %}
+// The wrapper's native object calls the application it wraps, from a transport's destructor too, so it counts as a
+// user of it, as a transport does of the wrapper (#223): the wrapped application's native delete waits for the
+// wrapper's. The count is let go once, after the wrapper's own native delete. A transport's delete holds the
+// transport and then takes the wrapper, and the wrapper's the application it wraps; an application's delete takes
+// neither, so the monitors are always taken in that order.
 %typemap(javaconstruct) FIX::SynchronizedApplication {
     this($imcall, true);
     quickfixApplication = app;
+    app.swigRetainForTransport();
+  }
+%typemap(javadestruct_derived, methodname="delete", methodmodifiers="public synchronized", parameters="") FIX::SynchronizedApplication {
+    if (swigDeferDelete()) {
+      return;
+    }
+    if (swigCPtr != 0) {
+      if (swigCMemOwn) {
+        swigCMemOwn = false;
+        $jnicall;
+      }
+      swigCPtr = 0;
+    }
+    super.delete();
+    Application wrapped = quickfixApplication;
+    quickfixApplication = null;
+    if (wrapped != null) {
+      wrapped.swigReleaseForTransport();
+    }
+  }
+%typemap(javadestruct_derived, methodname="delete", methodmodifiers="public synchronized", parameters="") FIX::NullApplication {
+    if (swigDeferDelete()) {
+      return;
+    }
+    if (swigCPtr != 0) {
+      if (swigCMemOwn) {
+        swigCMemOwn = false;
+        $jnicall;
+      }
+      swigCPtr = 0;
+    }
+    super.delete();
   }
 
 %include ../quickfix.i

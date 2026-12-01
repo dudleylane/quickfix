@@ -71,6 +71,68 @@ public class AppGcTests {
         Check.equal("0", lines.get("registered"), "drop_initiator: the session deregistered");
     }
 
+    // #223: a SynchronizedApplication's delete() waits for the acceptor using it, and its native delete then lets
+    // the application it wraps go; the application, never asked to delete, is deleted only when it is.
+    public void testAWrapperDeletedBeforeItsAcceptorWaitsForIt() throws Exception {
+        Map<String, String> lines = run("sync_wrapper_first");
+        Check.equal("true", lines.get("after_sync_delete_ptr_set"), "sync_wrapper_first: the wrapper's delete waits");
+        Check.equal("1", lines.get("after_close_logout"), "sync_wrapper_first: close() logs out through the wrapper");
+        Check.equal("false", lines.get("after_close_sync_ptr_set"), "sync_wrapper_first: then the wrapper is deleted");
+        Check.equal("true", lines.get("after_close_app_ptr_set"), "sync_wrapper_first: the application is not");
+        Check.equal("false", lines.get("after_app_delete_ptr_set"), "sync_wrapper_first: until its delete");
+    }
+
+    // #223: the wrapper counts as a user of the application it wraps, so that application's delete() waits for the
+    // wrapper's native delete.
+    public void testAnApplicationDeletedBeforeItsWrapperWaitsForIt() throws Exception {
+        Map<String, String> lines = run("inner_first");
+        Check.equal("true", lines.get("after_app_delete_ptr_set"), "inner_first: the application's delete waits");
+        Check.equal("1", lines.get("after_close_logout"), "inner_first: close() logs out through the wrapper");
+        Check.equal("true", lines.get("after_close_app_ptr_set"), "inner_first: the wrapper still uses it");
+        Check.equal("false", lines.get("after_sync_delete_app_ptr_set"), "inner_first: the wrapper's delete lets it go");
+    }
+
+    // #223: a NullApplication's delete() waits for the acceptor using it, as Application's does.
+    public void testANullApplicationDeletedBeforeItsAcceptorWaitsForIt() throws Exception {
+        Map<String, String> lines = run("null_first");
+        Check.equal("true", lines.get("after_null_delete_ptr_set"), "null_first: the delete waits");
+        Check.equal("false", lines.get("after_close_null_ptr_set"), "null_first: close() runs it");
+    }
+
+    // #223: a wrapper around a wrapper, every delete() asked before the acceptor's: all wait, and the acceptor's
+    // close() runs them in turn.
+    public void testNestedWrappersDeletedBeforeTheirAcceptorWaitForIt() throws Exception {
+        Map<String, String> lines = run("nested_first");
+        Check.equal("true,true,true", lines.get("after_deletes_ptrs_set"), "nested_first: every delete waits");
+        Check.equal("1", lines.get("after_close_logout"), "nested_first: close() logs out through both wrappers");
+        Check.equal("false,false,false", lines.get("after_close_ptrs_set"), "nested_first: then all are deleted");
+    }
+
+    // #223: one wrapper for two acceptors waits for both.
+    public void testAWrapperTwoAcceptorsUseWaitsForBoth() throws Exception {
+        Map<String, String> lines = run("sync_shared");
+        Check.equal("2", lines.get("logon"), "sync_shared: both logged on");
+        Check.equal("1", lines.get("after_close1_logout"), "sync_shared: one logout on the first close");
+        Check.equal("true", lines.get("after_close1_sync_ptr_set"), "sync_shared: still used by the second");
+        Check.equal("2", lines.get("after_close2_logout"), "sync_shared: both logged out");
+        Check.equal("false", lines.get("after_close2_sync_ptr_set"), "sync_shared: the last close runs the delete");
+    }
+
+    // #223: logged-on acceptors dropped with their SynchronizedApplication or NullApplication collect cleanly.
+    public void testAcceptorsDroppedWithAWrapperAreCollectedCleanly() throws Exception {
+        Map<String, String> lines = run("drop_sync");
+        String n = lines.get("acceptors");
+        Check.equal(n, lines.get("logged_on"), "drop_sync: all logged on");
+        Check.equal(n, lines.get("logout"), "drop_sync: all logged out from the destructor, through the wrappers");
+        Check.equal("0", lines.get("registered"), "drop_sync: all sessions deregistered");
+    }
+
+    public void testAcceptorsDroppedWithANullApplicationAreCollectedCleanly() throws Exception {
+        Map<String, String> lines = run("drop_null");
+        Check.equal(lines.get("acceptors"), lines.get("logged_on"), "drop_null: all logged on");
+        Check.equal("0", lines.get("registered"), "drop_null: all sessions deregistered");
+    }
+
     // A transport whose construction fails retains nothing (the retain is after super()); its application frees
     // normally when dropped, with no crash.
     public void testAHalfConstructedTransportLeavesTheApplicationFreeable() throws Exception {

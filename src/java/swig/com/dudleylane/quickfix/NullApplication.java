@@ -38,6 +38,9 @@ public class NullApplication extends Application {
   }
 
   public synchronized void delete() {
+    if (swigDeferDelete()) {
+      return;
+    }
     if (swigCPtr != 0) {
       if (swigCMemOwn) {
         swigCMemOwn = false;

@@ -38,6 +38,9 @@ public class SynchronizedApplication extends Application {
   }
 
   public synchronized void delete() {
+    if (swigDeferDelete()) {
+      return;
+    }
     if (swigCPtr != 0) {
       if (swigCMemOwn) {
         swigCMemOwn = false;
@@ -46,14 +49,20 @@ public class SynchronizedApplication extends Application {
       swigCPtr = 0;
     }
     super.delete();
+    Application wrapped = quickfixApplication;
+    quickfixApplication = null;
+    if (wrapped != null) {
+      wrapped.swigReleaseForTransport();
+    }
   }
 
-  // The application this wraps, kept reachable while this is (#208).
+  // The application this wraps, kept reachable while this is (#208), and used until this is deleted (#223).
   private Application quickfixApplication;
 
   public SynchronizedApplication(Application app) {
     this(quickfixJNI.new_SynchronizedApplication(Application.getCPtr(app), app), true);
     quickfixApplication = app;
+    app.swigRetainForTransport();
   }
 
   public void onCreate(SessionID sessionID) {

@@ -62,8 +62,7 @@ public class Application {
   }
 
   public synchronized void delete() {
-    if (swigTransportUsers > 0) {
-      swigDeleteWaiting = true;
+    if (swigDeferDelete()) {
       return;
     }
     if (swigCPtr != 0) {
@@ -102,6 +101,17 @@ public class Application {
       swigDeleteWaiting = false;
       delete();
     }
+  }
+
+  // Whether delete() must wait for the users still counted, the last of whose releases runs it again. Every delete()
+  // of an application asks this first: Application's own, and SynchronizedApplication's and NullApplication's, which
+  // SWIG would otherwise have free their native object before super.delete() reached the count (#223).
+  synchronized boolean swigDeferDelete() {
+    if (swigTransportUsers > 0) {
+      swigDeleteWaiting = true;
+      return true;
+    }
+    return false;
   }
 
   public void onCreate(SessionID arg0) {

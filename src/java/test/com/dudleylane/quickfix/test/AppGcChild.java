@@ -43,6 +43,16 @@ public final class AppGcChild {
         @Override public void fromApp(Message message, SessionID id) {}
     }
 
+    // #223: the derived proxies, with their native pointer readable (0 once deleted).
+    static final class Sync extends SynchronizedApplication {
+        Sync(Application app) { super(app); }
+        long ptr() { return getCPtr(this); }
+    }
+
+    static final class Null extends NullApplication {
+        long ptr() { return getCPtr(this); }
+    }
+
     static final class QuietLog extends Log {
         @Override public void clear() {}
         @Override public void backup() {}
@@ -111,6 +121,27 @@ public final class AppGcChild {
         while (logons.get() == before && System.currentTimeMillis() < deadline) { acc.poll(); Thread.sleep(5); }
         if (logons.get() == before) throw new RuntimeException("session " + i + " never logged on");
         return s;
+    }
+
+    // logonPeer for an application that counts nothing: waits for the acceptor to report the session logged on.
+    static Socket logonPeerQuiet(SocketAcceptor acc, int port, int i) throws Exception {
+        acc.poll();
+        Socket s = null;
+        for (int t = 0; t < 40 && s == null; t++) {
+            try { s = new Socket("127.0.0.1", port); }
+            catch (ConnectException e) { acc.poll(); Thread.sleep(50); }
+        }
+        if (s == null) throw new RuntimeException("no listener on " + port);
+        OutputStream os = s.getOutputStream();
+        os.write(logonWire(i, 1)); os.flush();
+        long deadline = System.currentTimeMillis() + 10000;
+        while (!acc.isLoggedOn() && System.currentTimeMillis() < deadline) { acc.poll(); Thread.sleep(5); }
+        if (!acc.isLoggedOn()) throw new RuntimeException("session " + i + " never logged on");
+        return s;
+    }
+
+    static SocketAcceptor acceptor(Application app, int port, int i) {
+        return new SocketAcceptor(app, new MemoryStoreFactory(), acceptorSettings(port, i), new QuietLogFactory());
     }
 
     // Builds acceptor i and logs a peer onto it. acc and app are locals, so they are unreferenced once this
@@ -225,6 +256,117 @@ public final class AppGcChild {
                 System.out.println("construction_failed=" + threw);
                 app = null;
                 collect();
+            }
+            // #223. SWIG's delete() for a derived proxy freed the native object before super.delete() reached #204's
+            // count, so a transport's use deferred nothing for a SynchronizedApplication or a NullApplication; and a
+            // wrapper used the application it wraps without counting. Each case deletes in an order a finalizer might,
+            // with no GC, and reads the native pointers: set while a delete waits, 0 once it has run.
+            case "sync_wrapper_first" -> {
+                // The wrapper's delete() before its logged-on acceptor's: it waits for the acceptor, whose close()
+                // logs out through it. The application it wraps is let go, not deleted, until asked.
+                App app = new App();
+                Sync sync = new Sync(app);
+                int port = freePort();
+                SocketAcceptor acc = acceptor(sync, port, 0);
+                Socket s = logonPeer(acc, port, 0);
+                sync.delete();
+                System.out.println("after_sync_delete_ptr_set=" + (sync.ptr() != 0));
+                acc.close();
+                System.out.println("after_close_logout=" + logouts.get());
+                System.out.println("after_close_sync_ptr_set=" + (sync.ptr() != 0));
+                System.out.println("after_close_app_ptr_set=" + (app.ptr() != 0));
+                app.delete();
+                System.out.println("after_app_delete_ptr_set=" + (app.ptr() != 0));
+                s.close();
+            }
+            case "inner_first" -> {
+                // The wrapped application's delete() first: it waits for the wrapper, which waits for nothing here
+                // but is used by the acceptor; the acceptor's close() logs out through both, and the wrapper's
+                // delete then runs the application's.
+                App app = new App();
+                Sync sync = new Sync(app);
+                int port = freePort();
+                SocketAcceptor acc = acceptor(sync, port, 0);
+                Socket s = logonPeer(acc, port, 0);
+                app.delete();
+                System.out.println("after_app_delete_ptr_set=" + (app.ptr() != 0));
+                acc.close();
+                System.out.println("after_close_logout=" + logouts.get());
+                System.out.println("after_close_app_ptr_set=" + (app.ptr() != 0));
+                sync.delete();
+                System.out.println("after_sync_delete_app_ptr_set=" + (app.ptr() != 0));
+                s.close();
+            }
+            case "null_first" -> {
+                Null nullApp = new Null();
+                int port = freePort();
+                SocketAcceptor acc = acceptor(nullApp, port, 0);
+                Socket s = logonPeerQuiet(acc, port, 0);
+                nullApp.delete();
+                System.out.println("after_null_delete_ptr_set=" + (nullApp.ptr() != 0));
+                acc.close();
+                System.out.println("after_close_null_ptr_set=" + (nullApp.ptr() != 0));
+                s.close();
+            }
+            case "nested_first" -> {
+                // Every delete() before the acceptor's, outermost first: each waits, and the acceptor's close() runs
+                // them in turn, innermost last.
+                App app = new App();
+                Sync inner = new Sync(app);
+                Sync outer = new Sync(inner);
+                int port = freePort();
+                SocketAcceptor acc = acceptor(outer, port, 0);
+                Socket s = logonPeer(acc, port, 0);
+                outer.delete();
+                inner.delete();
+                app.delete();
+                System.out.println("after_deletes_ptrs_set="
+                    + (outer.ptr() != 0) + "," + (inner.ptr() != 0) + "," + (app.ptr() != 0));
+                acc.close();
+                System.out.println("after_close_logout=" + logouts.get());
+                System.out.println("after_close_ptrs_set="
+                    + (outer.ptr() != 0) + "," + (inner.ptr() != 0) + "," + (app.ptr() != 0));
+                s.close();
+            }
+            case "sync_shared" -> {
+                // One wrapper for two acceptors, its delete() asked first: it waits for both.
+                App app = new App();
+                Sync sync = new Sync(app);
+                int p0 = freePort();
+                int p1 = freePort();
+                SocketAcceptor acc1 = acceptor(sync, p0, 0);
+                SocketAcceptor acc2 = acceptor(sync, p1, 1);
+                Socket s0 = logonPeer(acc1, p0, 0);
+                Socket s1 = logonPeer(acc2, p1, 1);
+                System.out.println("logon=" + logons.get());
+                sync.delete();
+                acc1.close();
+                System.out.println("after_close1_logout=" + logouts.get());
+                System.out.println("after_close1_sync_ptr_set=" + (sync.ptr() != 0));
+                acc2.close();
+                System.out.println("after_close2_logout=" + logouts.get());
+                System.out.println("after_close2_sync_ptr_set=" + (sync.ptr() != 0));
+                s0.close();
+                s1.close();
+            }
+            case "drop_sync", "drop_null" -> {
+                // The collection: logged-on acceptors made with a SynchronizedApplication around an App, or with a
+                // NullApplication, dropped together with them, the finalizers left to run in any order.
+                boolean sync = mode.equals("drop_sync");
+                List<Socket> socks = new ArrayList<>();
+                int loggedOn = 0;
+                for (int i = 0; i < DROP; i++) {
+                    int port = freePort();
+                    SocketAcceptor acc = acceptor(sync ? new SynchronizedApplication(new App()) : new NullApplication(), port, i);
+                    socks.add(sync ? logonPeer(acc, port, i) : logonPeerQuiet(acc, port, i));
+                    loggedOn += acc.isLoggedOn() ? 1 : 0;
+                }
+                System.out.println("acceptors=" + DROP);
+                System.out.println("logged_on=" + loggedOn);
+                collect();
+                System.out.println("logout=" + logouts.get());
+                System.out.println("registered=" + registeredAcceptors(DROP));
+                for (Socket s : socks) { try { s.close(); } catch (Exception e) {} }
             }
             default -> throw new IllegalArgumentException("unknown mode " + mode);
         }
