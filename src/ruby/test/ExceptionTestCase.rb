@@ -52,9 +52,25 @@ class ExceptionTestCase < Test::Unit::TestCase
 		end
 	end
 
-	def test_a_raise_that_lands_while_a_failing_call_ends_views_goes_on_in_its_place
-		landed, raises = Quickfix._viewsLanded, 30
-		received = 0
+	# Where a raise or a kill takes effect is wherever the worker next takes interrupts, which the test does not
+	# control, so each lands in the registry's own calls into Ruby only by chance (#237). A round is what each test
+	# always did, and it repeats until one has landed, up to ROUNDS rounds: a number only a registry nothing can land
+	# in should reach. Under ASan, in the full suite, an attempt landed about one time in five, so one round of kills
+	# misses about one run in 130; even at one in ten, ten rounds all miss less than once in 10^9.
+	ROUNDS = 10
+
+	def until_landed(what)
+		landed, rounds = false, 0
+		until landed || rounds == ROUNDS
+			rounds += 1
+			landed = yield
+		end
+		assert(landed, "no #{what} landed in the registry in #{rounds} rounds: the test proves nothing")
+	end
+
+	# Raises 10 ms apart into one worker: none is lost. True if one landed in the registry.
+	def raise_round(raises)
+		landed, received = Quickfix._viewsLanded, 0
 		current = []
 		worker = Thread.new do
 			message = Quickfix::Message.new
@@ -76,13 +92,18 @@ class ExceptionTestCase < Test::Unit::TestCase
 		assert_not_nil(worker.join(120), 'every raise arrived')
 		assert_equal(raises, received)
 		assert_equal([false] * raises, current, 'std::current_exception() after each raise')
-		assert_operator(Quickfix._viewsLanded, :>, landed, 'no raise landed in the registry: the test proves nothing')
+		Quickfix._viewsLanded > landed
 	ensure
 		worker&.kill
 	end
 
-	def test_a_kill_that_lands_while_a_failing_call_ends_views_ends_the_thread
-		landed, kills = Quickfix._viewsLanded, 20
+	def test_a_raise_that_lands_while_a_failing_call_ends_views_goes_on_in_its_place
+		until_landed('raise') { raise_round(30) }
+	end
+
+	# Kills fresh workers, each 10 ms after it starts. True if one landed in the registry.
+	def kill_round(kills)
+		landed = Quickfix._viewsLanded
 		current = []
 		kills.times do
 			worker = Thread.new do
@@ -97,6 +118,10 @@ class ExceptionTestCase < Test::Unit::TestCase
 			assert_equal(false, worker.status)
 		end
 		assert_equal([false] * kills, current, 'std::current_exception() as each killed thread ended')
-		assert_operator(Quickfix._viewsLanded, :>, landed, 'no kill landed in the registry: the test proves nothing')
+		Quickfix._viewsLanded > landed
+	end
+
+	def test_a_kill_that_lands_while_a_failing_call_ends_views_ends_the_thread
+		until_landed('kill') { kill_round(20) }
 	end
 end
