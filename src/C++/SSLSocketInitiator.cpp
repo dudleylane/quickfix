@@ -357,13 +357,7 @@ void SSLSocketInitiator::doConnect(const SessionID &sessionID, const Dictionary 
         log->onEvent("Connecting to " + host.address + " on port " + IntConvertor::convert(host.port) + " (Source " +
                      host.sourceAddress + ":" + IntConvertor::convert(host.sourcePort) +
                      ") ReconnectInterval=" + IntConvertor::convert(reconnectInterval(dictionary)));
-        socket_handle result = m_connector.connect(host.address, host.port, getSocketNoDelay(dictionary),
-                                                   getSocketBufferSize(dictionary, SOCKET_SEND_BUFFER_SIZE),
-                                                   getSocketBufferSize(dictionary, SOCKET_RECEIVE_BUFFER_SIZE),
-                                                   host.sourceAddress, host.sourcePort);
-
-        log->onEvent("Socket created with handle:" + std::to_string(result));
-
+        // The TLS objects before the socket, so that failing to make them leaves nothing to undo.
         SSL *ssl = SSL_new(m_ctx);
         if (ssl == 0)
         {
@@ -371,22 +365,39 @@ void SSLSocketInitiator::doConnect(const SessionID &sessionID, const Dictionary 
             return;
         }
         SSL_clear(ssl);
-        BIO *sbio = BIO_new_socket(result, BIO_NOCLOSE); // unfortunately OpenSSL assumes socket is int
-
+        BIO *sbio = BIO_new(BIO_s_socket());
         if (sbio == 0)
         {
-            log->onEvent("BIO_new_socket failed");
+            SSL_free(ssl);
+            log->onEvent("BIO_new failed");
             return;
         }
+
+        socket_handle result = m_connector.connect(host.address, host.port, getSocketNoDelay(dictionary),
+                                                   getSocketBufferSize(dictionary, SOCKET_SEND_BUFFER_SIZE),
+                                                   getSocketBufferSize(dictionary, SOCKET_RECEIVE_BUFFER_SIZE),
+                                                   host.sourceAddress, host.sourcePort);
+        if (result == INVALID_SOCKET_HANDLE)
+        {
+            BIO_free(sbio);
+            SSL_free(ssl);
+            log->onEvent("Connection failed");
+            return;
+        }
+
+        log->onEvent("Socket created with handle:" + std::to_string(result));
+
+        BIO_set_fd(sbio, result, BIO_NOCLOSE); // unfortunately OpenSSL assumes socket is int
         SSL_set_bio(ssl, sbio, sbio);
 
         // Set SNI hostname for TLS connections
         ssl_set_sni_hostname(ssl, host.address, log);
         ssl_set_peer_host(ssl, host.address, log);
 
-        setPending(sessionID);
+        // Pending only once the connection that reports the attempt's outcome is recorded.
         m_pendingConnections[result] =
             new SSLSocketConnection(*this, sessionID, result, ssl, &m_connector.getMonitor());
+        setPending(sessionID);
     }
     catch (std::exception &ex)
     {

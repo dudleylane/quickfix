@@ -303,7 +303,33 @@ void ThreadedSSLSocketInitiator::doConnect(const SessionID &s, const Dictionary 
 
         HostDetails host = m_hostDetailsProvider.getHost(s, d);
 
+        log->onEvent("Connecting to " + host.address + " on port " + IntConvertor::convert(host.port) +
+                     " ReconnectInterval=" + IntConvertor::convert(reconnectInterval(d)));
+
+        // The TLS objects before the socket, so that failing to make them leaves nothing to undo.
+        SSL *ssl = SSL_new(m_ctx);
+        if (ssl == 0)
+        {
+            log->onEvent("Failed to create ssl object");
+            return;
+        }
+        SSL_clear(ssl);
+        BIO *sbio = BIO_new(BIO_s_socket());
+        if (sbio == 0)
+        {
+            SSL_free(ssl);
+            log->onEvent("BIO_new failed");
+            return;
+        }
+
         socket_handle socket = socket_createConnector();
+        if (socket == INVALID_SOCKET_HANDLE)
+        {
+            BIO_free(sbio);
+            SSL_free(ssl);
+            log->onEvent("Connection failed");
+            return;
+        }
         if (getSocketNoDelay(d))
         {
             socket_setsockopt(socket, TCP_NODELAY);
@@ -317,18 +343,7 @@ void ThreadedSSLSocketInitiator::doConnect(const SessionID &s, const Dictionary 
             socket_setsockopt(socket, SO_RCVBUF, size);
         }
 
-        setPending(s);
-        log->onEvent("Connecting to " + host.address + " on port " + IntConvertor::convert(host.port) +
-                     " ReconnectInterval=" + IntConvertor::convert(reconnectInterval(d)));
-
-        SSL *ssl = SSL_new(m_ctx);
-        if (ssl == 0)
-        {
-            log->onEvent("Failed to create ssl object");
-            return;
-        }
-        SSL_clear(ssl);
-        BIO *sbio = BIO_new_socket(socket, BIO_CLOSE); // unfortunately OpenSSL uses int for socket handles
+        BIO_set_fd(sbio, socket, BIO_CLOSE); // unfortunately OpenSSL uses int for socket handles
         SSL_set_bio(ssl, sbio, sbio);
 
         // Set SNI hostname for TLS connections
@@ -341,11 +356,13 @@ void ThreadedSSLSocketInitiator::doConnect(const SessionID &s, const Dictionary 
         ThreadPair *pair = new ThreadPair(this, pConnection);
 
         {
+            // The thread waits for this lock before it reports anything, so the session is pending before then.
             Locker l(m_mutex);
             thread_id thread;
             if (thread_spawn(&socketThread, pair, thread))
             {
                 addThread(SocketKey(socket, ssl), thread);
+                setPending(s);
             }
             else
             {

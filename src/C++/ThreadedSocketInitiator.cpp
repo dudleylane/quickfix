@@ -141,7 +141,16 @@ void ThreadedSocketInitiator::doConnect(const SessionID &s, const Dictionary &d)
 
         HostDetails host = m_hostDetailsProvider.getHost(s, d);
 
+        log->onEvent("Connecting to " + host.address + " on port " + IntConvertor::convert(host.port) + " (Source " +
+                     host.sourceAddress + ":" + IntConvertor::convert(host.sourcePort) +
+                     ") ReconnectInterval=" + IntConvertor::convert(reconnectInterval(d)));
+
         socket_handle socket = socket_createConnector();
+        if (socket == INVALID_SOCKET_HANDLE)
+        {
+            log->onEvent("Connection failed");
+            return;
+        }
         if (getSocketNoDelay(d))
         {
             socket_setsockopt(socket, TCP_NODELAY);
@@ -155,11 +164,6 @@ void ThreadedSocketInitiator::doConnect(const SessionID &s, const Dictionary &d)
             socket_setsockopt(socket, SO_RCVBUF, size);
         }
 
-        setPending(s);
-        log->onEvent("Connecting to " + host.address + " on port " + IntConvertor::convert(host.port) + " (Source " +
-                     host.sourceAddress + ":" + IntConvertor::convert(host.sourcePort) +
-                     ") ReconnectInterval=" + IntConvertor::convert(reconnectInterval(d)));
-
         ThreadedSocketConnection *pConnection =
             new ThreadedSocketConnection(s, socket, host.address, host.port, getLog(), host.sourceAddress,
                                          host.sourcePort, getSocketQueuedWrites(d), getSocketBusyPoll(d));
@@ -167,11 +171,13 @@ void ThreadedSocketInitiator::doConnect(const SessionID &s, const Dictionary &d)
         ThreadPair *pair = new ThreadPair(this, pConnection);
 
         {
+            // The thread waits for this lock before it reports anything, so the session is pending before then.
             Locker l(m_mutex);
             thread_id thread;
             if (thread_spawn(&socketThread, pair, thread))
             {
                 addThread(socket, thread);
+                setPending(s);
             }
             else
             {

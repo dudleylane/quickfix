@@ -190,9 +190,15 @@ void SocketInitiator::doConnect(const SessionID &s, const Dictionary &d)
         socket_handle result = m_connector.connect(
             host.address, host.port, getSocketNoDelay(d), getSocketBufferSize(d, SOCKET_SEND_BUFFER_SIZE),
             getSocketBufferSize(d, SOCKET_RECEIVE_BUFFER_SIZE), host.sourceAddress, host.sourcePort);
-        setPending(s);
+        if (result == INVALID_SOCKET_HANDLE)
+        {
+            log->onEvent("Connection failed");
+            return;
+        }
 
+        // Pending only once the connection that reports the attempt's outcome is recorded.
         m_pendingConnections[result] = new SocketConnection(*this, s, result, &m_connector.getMonitor());
+        setPending(s);
     }
     catch (std::exception &)
     {

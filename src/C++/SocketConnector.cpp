@@ -87,32 +87,46 @@ private:
 
 SocketConnector::SocketConnector(int timeout) : m_monitor(timeout) {}
 
+// INVALID_SOCKET_HANDLE if the connect could not be started; the socket enters the monitor only once it has.
 socket_handle SocketConnector::connect(const std::string &address, int port, bool noDelay, int sendBufSize,
                                        int rcvBufSize, const std::string &sourceAddress, int sourcePort)
 {
-    socket_handle socket = socket_createConnector();
-
-    if (socket != INVALID_SOCKET_HANDLE)
+    const char *resolved = socket_hostname(address.c_str());
+    if (resolved == 0)
     {
-        if (noDelay)
-        {
-            socket_setsockopt(socket, TCP_NODELAY);
-        }
-        if (sendBufSize)
-        {
-            socket_setsockopt(socket, SO_SNDBUF, sendBufSize);
-        }
-        if (rcvBufSize)
-        {
-            socket_setsockopt(socket, SO_RCVBUF, rcvBufSize);
-        }
-        if (!sourceAddress.empty() || sourcePort)
-        {
-            socket_bind(socket, sourceAddress.c_str(), sourcePort);
-        }
-        m_monitor.addConnect(socket);
-        socket_connect(socket, address.c_str(), port);
+        return INVALID_SOCKET_HANDLE;
     }
+    const std::string hostname = resolved;
+
+    socket_handle socket = socket_createConnector();
+    if (socket == INVALID_SOCKET_HANDLE)
+    {
+        return INVALID_SOCKET_HANDLE;
+    }
+
+    if (noDelay)
+    {
+        socket_setsockopt(socket, TCP_NODELAY);
+    }
+    if (sendBufSize)
+    {
+        socket_setsockopt(socket, SO_SNDBUF, sendBufSize);
+    }
+    if (rcvBufSize)
+    {
+        socket_setsockopt(socket, SO_RCVBUF, rcvBufSize);
+    }
+    if (!sourceAddress.empty() || sourcePort)
+    {
+        socket_bind(socket, sourceAddress.c_str(), sourcePort);
+    }
+    socket_setnonblock(socket);
+    if (socket_connect(socket, hostname.c_str(), port) != 0 && errno != EINPROGRESS)
+    {
+        socket_close(socket);
+        return INVALID_SOCKET_HANDLE;
+    }
+    m_monitor.addConnect(socket);
     return socket;
 }
 
