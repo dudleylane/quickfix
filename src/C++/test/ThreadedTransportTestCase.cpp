@@ -2908,3 +2908,185 @@ TEST_CASE("SocketBusyPollTests")
         acceptor.stop(true);
     }
 }
+
+namespace
+{
+// Notes the kernel id of the thread a session's Logon arrives on, which on a threaded transport is the connection's
+// own thread.
+struct LogonThreadApplication : NullApplication
+{
+    void onLogon(const SessionID &) override { tid = ::gettid(); }
+    std::atomic<pid_t> tid{0};
+};
+
+// SIGUSR1 goes to a handler that does nothing, installed without SA_RESTART, for the object's life. Declared before
+// the transport, so that the transport's threads are gone before the old disposition is back: a SIGUSR1 still pending
+// for one of them would otherwise meet the default action, which ends the process.
+class IgnoredSignal
+{
+public:
+    IgnoredSignal()
+    {
+        struct sigaction action{};
+        action.sa_handler = ignoreSignal; // no SA_RESTART
+        ::sigemptyset(&action.sa_mask);
+        m_installed = ::sigaction(SIGUSR1, &action, &m_previous) == 0;
+    }
+    ~IgnoredSignal()
+    {
+        if (m_installed)
+        {
+            ::sigaction(SIGUSR1, &m_previous, nullptr);
+        }
+    }
+    IgnoredSignal(const IgnoredSignal &) = delete;
+    IgnoredSignal &operator=(const IgnoredSignal &) = delete;
+    bool installed() const { return m_installed; }
+
+private:
+    struct sigaction m_previous{};
+    bool m_installed = false;
+};
+
+// A signal handled on a threaded connection's thread interrupts its wait for input, and poll() is not restarted after
+// a handler, SA_RESTART or not (signal(7)). It must neither end the connection, as the first signal did in the default
+// read loop and the TLS one, nor keep the session's timer from running (#238). The peer logs on with one-second
+// heartbeats and then sends nothing, so only the acceptor's timer sends it anything -- a Heartbeat after a second, a
+// TestRequest after 1.2 -- and SIGUSR1 reaches the connection's thread every 100 ms, so no wait lasts its second.
+template <typename AcceptorType> void checkSignalsSpareTheConnectionAndItsTimer(bool tls, const std::string &settings)
+{
+    IgnoredSignal usr1;
+    REQUIRE(usr1.installed());
+    const int port = freePort();
+    std::stringstream config;
+    config << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
+           << "\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n"
+           << settings
+#if (HAVE_SSL > 0)
+           << "ServerCertificateFile=" << certPath("127_0_0_1_server.crt") << "\n"
+           << "ServerCertificateKeyFile=" << certPath("127_0_0_1_server.key") << "\n"
+#endif
+           << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=SIGNALLED\nTargetCompID=TW\n";
+    SessionSettings sessionSettings(config);
+    LogonThreadApplication application;
+    MemoryStoreFactory factory;
+    AcceptorType acceptor(application, factory, sessionSettings);
+    acceptor.start();
+
+    FIX42::Logon message;
+    message.getHeader().set(SenderCompID("TW"));
+    message.getHeader().set(TargetCompID("SIGNALLED"));
+    message.getHeader().set(MsgSeqNum(1));
+    message.getHeader().set(SendingTime::now());
+    message.set(EncryptMethod(0));
+    message.set(HeartBtInt(1));
+    const std::string logon = message.toString();
+
+    const int peer = connectTo(port);
+    REQUIRE(peer >= 0);
+#if (HAVE_SSL > 0)
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, nullptr);
+    SSL *ssl = nullptr;
+#endif
+    if (tls)
+    {
+#if (HAVE_SSL > 0)
+        ssl = tlsClientSending(peer, ctx, logon);
+        REQUIRE(ssl != nullptr);
+#endif
+    }
+    else
+    {
+        REQUIRE(sendAll(peer, logon));
+    }
+    ::fcntl(peer, F_SETFL, ::fcntl(peer, F_GETFL) | O_NONBLOCK);
+
+    std::string received;
+    const auto arrived = [&](const char *type) { return received.find(type) != std::string::npos; };
+    // Appends what has arrived, up to the TestRequest; false once the acceptor has closed the connection. It stops at
+    // the TestRequest because the acceptor closes the connection about a second later, the peer having stayed silent,
+    // and a slow reader could otherwise meet both in one call.
+    auto receive = [&]()
+    {
+        char buffer[4096];
+        while (!arrived("\00135=1\001"))
+        {
+#if (HAVE_SSL > 0)
+            if (tls)
+            {
+                const int n = SSL_read(ssl, buffer, sizeof(buffer));
+                if (n <= 0)
+                {
+                    const int error = SSL_get_error(ssl, n);
+                    return error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE;
+                }
+                received.append(buffer, n);
+                continue;
+            }
+#endif
+            const ssize_t n = ::recv(peer, buffer, sizeof(buffer), 0);
+            if (n <= 0)
+            {
+                return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+            }
+            received.append(buffer, n);
+        }
+        return true;
+    };
+
+    bool open = true;
+    for (int i = 0; i < 500 && open && !(application.tid != 0 && arrived("\00135=A\001")); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        open = receive();
+    }
+    REQUIRE(application.tid != 0);
+    REQUIRE(arrived("\00135=A\001"));
+
+    // Until the TestRequest arrives, or for five seconds.
+    int signals = 0;
+    const auto start = std::chrono::steady_clock::now();
+    while (open && !arrived("\00135=1\001") && std::chrono::steady_clock::now() - start < std::chrono::seconds(5))
+    {
+        if (::tgkill(::getpid(), application.tid, SIGUSR1) == 0)
+        {
+            ++signals;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        open = receive();
+    }
+    INFO("signals sent: " << signals << "; received: " << received);
+    CHECK(open);
+    CHECK(arrived("\00135=1\001"));
+
+#if (HAVE_SSL > 0)
+    if (ssl)
+    {
+        SSL_free(ssl);
+    }
+    SSL_CTX_free(ctx);
+#endif
+    ::close(peer);
+    acceptor.stop(true);
+}
+} // namespace
+
+TEST_CASE("ThreadedSignalTests")
+{
+    SECTION("aSignalOnTheConnectionThreadNeitherDropsItNorStopsTheTimer")
+    {
+        checkSignalsSpareTheConnectionAndItsTimer<ThreadedSocketAcceptor>(false, "");
+    }
+    // Queued writes have a read loop of their own, which already let an interrupted wait pass.
+    SECTION("aSignalOnAQueuedConnectionThreadNeitherDropsItNorStopsTheTimer")
+    {
+        checkSignalsSpareTheConnectionAndItsTimer<ThreadedSocketAcceptor>(false, "SocketQueuedWrites=Y\n");
+    }
+#if (HAVE_SSL > 0)
+    SECTION("aSignalOnATlsConnectionThreadNeitherDropsItNorStopsTheTimer")
+    {
+        checkSignalsSpareTheConnectionAndItsTimer<ThreadedSSLSocketAcceptor>(true, "");
+    }
+#endif
+}

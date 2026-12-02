@@ -443,15 +443,27 @@ void ThreadedSocketConnection::pollDirect()
         ssize_t size = socket_recv(m_socket, m_buffer, sizeof(m_buffer));
         if (size <= 0)
         {
+            // A signal handled while the read waited read nothing; it is not a socket error.
+            if (size < 0 && errno == EINTR)
+            {
+                return;
+            }
             throw SocketRecvFailed(size);
         }
         m_parser.addToStream(m_buffer, size);
     }
-    else if (result == 0 && m_pSession) // Timeout
+    else if (result == 0 || errno == EINTR) // Timeout, or a signal handled on this thread
     {
-        m_pSession->next(UtcTimeStamp::now());
+        // poll() is not restarted after a signal handler, SA_RESTART or not, and an interrupted wait is no socket
+        // error: taken for one, every signal landing on this thread ended the connection (#238). The session's timer
+        // runs as when the wait times out. Before logon, or while the peer sends nothing, nothing else runs it, and
+        // signals arriving once a second or more often would keep the wait from ever timing out.
+        if (m_pSession)
+        {
+            m_pSession->next(UtcTimeStamp::now());
+        }
     }
-    else if (result < 0) // Error
+    else // Error
     {
         throw SocketRecvFailed(result);
     }

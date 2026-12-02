@@ -344,11 +344,17 @@ bool ThreadedSSLSocketConnection::read()
                 m_parser.addToStream(m_buffer, size);
             } while (pending);
         }
-        else if (result == 0 && m_pSession) // Timeout
+        else if (result == 0 || errno == EINTR) // Timeout, or a signal handled on this thread
         {
-            m_pSession->next(UtcTimeStamp::now());
+            // An interrupted wait is no error, and the timer runs as on a timeout: see
+            // ThreadedSocketConnection::pollDirect() (#238). An interrupted SSL_read() reports SSL_ERROR_WANT_READ,
+            // taken above for "read again", and the next read resumes the record.
+            if (m_pSession)
+            {
+                m_pSession->next(UtcTimeStamp::now());
+            }
         }
-        else if (result < 0) // Error
+        else // Error
         {
             throw SocketRecvFailed(result);
         }
