@@ -465,6 +465,36 @@ double cpuSeconds()
     return usage.ru_utime.tv_sec + usage.ru_stime.tv_sec + (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6;
 }
 
+// True once no socket of this process is connected to the port, checking for up to wait.
+bool noOwnSocketsToWithin(uint16_t remotePort, milliseconds wait)
+{
+    const auto start = Clock::now();
+    while (ownSocketsTo(remotePort) != 0)
+    {
+        if (Clock::now() - start >= wait)
+        {
+            return false;
+        }
+        std::this_thread::sleep_for(milliseconds(10));
+    }
+    return true;
+}
+
+// Logs a start()ed initiator on: reads its Logon, answers it, and waits for onLogon.
+bool logOnStarted(Listener &listener, Peer &peer, CountingApplication &app)
+{
+    if (!acceptLogon(listener, peer, milliseconds(10000)) || !peer.send(logonReply(1)))
+    {
+        return false;
+    }
+    const auto start = Clock::now();
+    while (Clock::now() - start < seconds(10) && app.logons.load() == 0)
+    {
+        std::this_thread::sleep_for(milliseconds(5));
+    }
+    return app.logons.load() == 1;
+}
+
 #if (HAVE_SSL > 0)
 std::string certsPath() { return TestSettings::specPath + "/../bin/cfg/certs/"; }
 
@@ -628,6 +658,26 @@ bool tlsLogOnThroughPoll(Initiator &initiator, Listener &listener, TlsPeer &peer
     }
     return app.logons.load() == 1;
 }
+
+// logOnStarted over TLS: steps the server's side of the handshake while the initiator's own thread steps its side.
+bool tlsLogOnStarted(Listener &listener, TlsPeer &peer, CountingApplication &app)
+{
+    const auto start = Clock::now();
+    while (Clock::now() - start < seconds(10) && !peer.has("A"))
+    {
+        peer.step(listener);
+        std::this_thread::sleep_for(milliseconds(5));
+    }
+    if (!peer.has("A") || !peer.send(logonReply(1)))
+    {
+        return false;
+    }
+    while (Clock::now() - start < seconds(20) && app.logons.load() == 0)
+    {
+        std::this_thread::sleep_for(milliseconds(5));
+    }
+    return app.logons.load() == 1;
+}
 #endif
 } // namespace
 
@@ -781,9 +831,9 @@ TEST_CASE("InitiatorPollStopConnectingSessionSendsNoLogon")
 
 // start() on another thread than the one that polled finishes the drain there. The drain's first pass makes that
 // thread the connector's owner before anything is disconnected, so the connection's socket is dropped and closed. A
-// thread that does not own the monitor only shuts a socket down, leaving the drop to the owner's next pass, which
-// reported the hang-up without dropping it (#236): the socket stayed open, in the poll set, and the restarted reactor
-// spun a core reporting it. Here the peer never answers the Logon, so the drain has only the disconnect to do.
+// thread that does not own the monitor only shuts a socket down, leaving the drop to the owner's later passes; before
+// #236 they never made it, so the socket stayed open, in the poll set, and the restarted reactor spun a core reporting
+// it. Here the peer never answers the Logon, so the drain has only the disconnect to do.
 TEST_CASE("InitiatorPollStopFinishedOnAnotherThreadClosesTheConnection")
 {
     Listener listener;
@@ -808,6 +858,34 @@ TEST_CASE("InitiatorPollStopFinishedOnAnotherThreadClosesTheConnection")
     CHECK(cpuSeconds() - before < 0.15);
 
     object.stop();
+}
+
+// poll() on another thread than the one that polled finishes the drain there, and once it has returned false nothing
+// need poll again. The drain's first pass makes that thread the connector's owner before anything is disconnected, so
+// the drain's own pass reports and closes the socket. Otherwise the drain's drops could only shut it down, and it would
+// wait for later passes to find it: a restarted reactor makes them, but nothing does here.
+TEST_CASE("InitiatorPollStopFinishedByAnotherPollerClosesTheConnection")
+{
+    Listener listener;
+    CountingApplication application;
+    MemoryStoreFactory factory;
+    SocketInitiator object(application, factory, initiatorSettings(listener.port()));
+    Peer peer;
+    REQUIRE(pollToLogon(object, listener, peer));
+
+    object.stop();
+    Caller poller(object,
+                  [](Initiator &initiator)
+                  {
+                      while (initiator.poll())
+                      {
+                          std::this_thread::sleep_for(milliseconds(5));
+                      }
+                  });
+    REQUIRE(poller.returnedWithin(milliseconds(10000)));
+
+    CHECK(peer.closedWithin(milliseconds(2000)));
+    CHECK(ownSocketsTo(listener.port()) == 0);
 }
 
 // start() after a poll()-path stop that nothing polled finishes the drain first -- the Logout, the answer, the close --
@@ -1137,6 +1215,35 @@ TEST_CASE("InitiatorPollStopDuringAHandOverLeavesNoDrain")
     CHECK(leftDisabled == 0);
 }
 
+// Not a stop, but a check this file's peers make easy. Session::disconnect() from a thread other than the reactor's --
+// the application's own, or the HTTP admin server's session reset -- can only shut the socket down, and the reactor
+// then reads it at end of file, with the session's responder gone. The reactor drops it there, so it is closed and
+// leaves the poll set; before #236 it stayed in it, reported on every poll() -- the reactor spun a core -- and open.
+TEST_CASE("InitiatorDisconnectFromAnotherThreadClosesTheConnection")
+{
+    Listener listener;
+    CountingApplication application;
+    MemoryStoreFactory factory;
+    SocketInitiator object(application, factory, initiatorSettings(listener.port()));
+    object.start();
+    Peer peer;
+    REQUIRE(logOnStarted(listener, peer, application));
+
+    Session *session = Session::lookupSession(initiatorSession);
+    REQUIRE(session);
+    session->disconnect();
+
+    CHECK(peer.closedWithin(milliseconds(2000)));
+    // Closed, not merely shut down. ReconnectInterval (30 s) keeps the reactor from connecting again meanwhile.
+    CHECK(noOwnSocketsToWithin(listener.port(), milliseconds(5000)));
+    const double before = cpuSeconds();
+    std::this_thread::sleep_for(milliseconds(1500));
+    CHECK(cpuSeconds() - before < 0.15);
+    CHECK(application.logouts.load() == 1);
+
+    object.stop();
+}
+
 #if (HAVE_SSL > 0)
 // SSLSocketInitiator's drain covers a connection still in its TLS handshake at stop(): the peer here accepts the TCP
 // connection and never answers the ClientHello. The drain closes it and enables the session again. Before #221 it
@@ -1249,6 +1356,57 @@ TEST_CASE("InitiatorPollStopSSLFinishedOnAnotherThreadClosesTheConnection")
     const double before = cpuSeconds();
     std::this_thread::sleep_for(milliseconds(1500));
     CHECK(cpuSeconds() - before < 0.15);
+
+    object.stop();
+}
+
+TEST_CASE("InitiatorPollStopSSLFinishedByAnotherPollerClosesTheConnection")
+{
+    Listener listener;
+    CountingApplication application;
+    MemoryStoreFactory factory;
+    SSLSocketInitiator object(application, factory, sslInitiatorSettings(listener.port()));
+    TlsPeer peer;
+    REQUIRE(peer.loaded);
+    REQUIRE(tlsPollToLogon(object, listener, peer));
+
+    object.stop();
+    Caller poller(object,
+                  [](Initiator &initiator)
+                  {
+                      while (initiator.poll())
+                      {
+                          std::this_thread::sleep_for(milliseconds(5));
+                      }
+                  });
+    REQUIRE(poller.returnedWithin(milliseconds(10000)));
+
+    CHECK(peer.closedWithin(milliseconds(2000)));
+    CHECK(ownSocketsTo(listener.port()) == 0);
+}
+
+// InitiatorDisconnectFromAnotherThreadClosesTheConnection over TLS: the disconnect also sends the close_notify.
+TEST_CASE("InitiatorSSLDisconnectFromAnotherThreadClosesTheConnection")
+{
+    Listener listener;
+    CountingApplication application;
+    MemoryStoreFactory factory;
+    SSLSocketInitiator object(application, factory, sslInitiatorSettings(listener.port()));
+    TlsPeer peer;
+    REQUIRE(peer.loaded);
+    object.start();
+    REQUIRE(tlsLogOnStarted(listener, peer, application));
+
+    Session *session = Session::lookupSession(initiatorSession);
+    REQUIRE(session);
+    session->disconnect();
+
+    CHECK(peer.closedWithin(milliseconds(2000)));
+    CHECK(noOwnSocketsToWithin(listener.port(), milliseconds(5000)));
+    const double before = cpuSeconds();
+    std::this_thread::sleep_for(milliseconds(1500));
+    CHECK(cpuSeconds() - before < 0.15);
+    CHECK(application.logouts.load() == 1);
 
     object.stop();
 }

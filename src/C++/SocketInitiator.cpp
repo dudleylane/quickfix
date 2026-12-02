@@ -126,7 +126,9 @@ bool SocketInitiator::onPoll()
 
     // A pass even when nothing is left to drain: it makes this the thread that owns the connector's monitor -- start()
     // and block() finish a drain on whatever thread calls them -- so that disconnectRemaining()'s drops are queued for
-    // its pass to report, not merely shut down, which leaves a socket in the poll set for good.
+    // its pass to report and close. From another thread a drop only shuts a socket down, and the socket then stays
+    // open until later passes have read it at end of file and reported its drop, passes a poll() loop the drain ends
+    // may never make.
     m_connector.block(*this, true);
     // Sweep once a wall-clock second here too, as onStart() does.
     const time_t second = ::time(0);

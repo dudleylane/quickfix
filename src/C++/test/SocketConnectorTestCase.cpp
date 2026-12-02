@@ -29,6 +29,8 @@
 #include "catch_amalgamated.hpp"
 
 #include <fcntl.h>
+#include <sys/socket.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -47,6 +49,20 @@ struct SocketConnectorTestStrategy : public SocketConnector::Strategy
 
     int connect = 0;
     int disconnect = 0;
+};
+
+// Reads as a connection does: onData() fails at end of file. Its onDisconnect() drops nothing, as an initiator's does
+// once another thread has disconnected the session, which then no longer answers through the connection.
+struct SocketConnectorReadingStrategy : public SocketConnectorTestStrategy
+{
+    bool onData(SocketConnector &, socket_handle socket) override
+    {
+        ++reads;
+        char byte;
+        return ::recv(socket, &byte, 1, MSG_DONTWAIT) > 0;
+    }
+
+    int reads = 0;
 };
 
 TEST_CASE("SocketConnectorTests")
@@ -182,6 +198,39 @@ TEST_CASE("SocketConnectorTests")
         {
             ::close(fd);
         }
+        server.close();
+    }
+
+    SECTION("socket_whose_read_fails_is_dropped_by_the_connector")
+    {
+        // #236. A drop from a thread other than the one in block() only shuts the socket down and leaves the rest to
+        // that thread, which then reads the socket at end of file. When the strategy's disconnect drops nothing, the
+        // connector has to: left registered, the socket is reported by every block() and never closed.
+        SocketServer server(0);
+        socket_handle serverSocket = server.add(0, true, true);
+        const uint16_t port = socket_hostport(serverSocket);
+
+        SocketConnector connector(1);
+        SocketConnectorReadingStrategy strategy;
+        const socket_handle socket = connector.connect("127.0.0.1", port, false, 1024, 1024);
+        REQUIRE(socket >= 0);
+        CHECK(server.accept(serverSocket));
+        for (int i = 0; i < 20 && strategy.connect == 0; ++i)
+        {
+            connector.block(strategy, true);
+        }
+        REQUIRE(1 == strategy.connect);
+
+        bool dropped = false;
+        std::thread([&] { dropped = connector.getMonitor().drop(socket); }).join();
+        REQUIRE(dropped);
+        for (int i = 0; i < 4; ++i)
+        {
+            connector.block(strategy, true);
+        }
+        CHECK(1 == strategy.reads);
+        CHECK(-1 == ::fcntl(socket, F_GETFD)); // closed, not merely shut down
+
         server.close();
     }
 }

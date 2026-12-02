@@ -48,11 +48,18 @@ private:
 
     virtual void onWrite(SocketMonitor &, socket_handle socket) override { m_strategy.onWrite(m_connector, socket); }
 
-    virtual void onEvent(SocketMonitor &, socket_handle socket) override
+    virtual void onEvent(SocketMonitor &monitor, socket_handle socket) override
     {
         if (!m_strategy.onData(m_connector, socket))
         {
             m_strategy.onDisconnect(m_connector, socket);
+            // The strategy's disconnect drops the socket through the connection's session, unless another thread
+            // disconnected that session first: its drop, off the thread in block(), could only shut the socket down,
+            // and the session no longer answers through the connection. Left registered, the socket would be reported
+            // at end of file by every block() -- a CPU spin -- and never closed (#236). Dropped here, it is closed once
+            // the drop is reported, as an acceptor's is. When the connection dropped it already, drop() finds it in no
+            // set and does nothing.
+            monitor.drop(socket);
         }
     }
 
