@@ -106,13 +106,13 @@ public class ExampleTests {
 
     static SessionSettings initiatorSettings(int port, String sessions) {
         return Fixture.settings("[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort="
-                                + port + "\nHeartBtInt=30\nReconnectInterval=1\nStartTime=00:00:00\nEndTime=00:00:00\n"
+                                + port + "\nHeartBtInt=30\nReconnectInterval=1\nNonStopSession=Y\n"
                                 + "UseDataDictionary=N\n" + sessions);
     }
 
     /** ordermatch's settings: one FIX 4.2 session, to client, checked against FIX42.xml as bin/cfg's is. */
     static String orderMatchSettings(int port, String client) {
-        return "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" + port + "\nStartTime=00:00:00\nEndTime=00:00:00"
+        return "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" + port + "\nNonStopSession=Y"
                + "\nFileStorePath=${store}\nUseDataDictionary=Y\nDataDictionary=" + Fixture.spec("FIX42")
                + "\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ORDERMATCH\nTargetCompID=" + client + "\n";
     }
@@ -120,7 +120,7 @@ public class ExampleTests {
     public void testTheExecutorFillsALimitOrder() throws Exception {
         int port = Fixture.freePort();
         try (Example executor = new Example(EXECUTOR, "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" + port
-                                                      + "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=Y"
+                                                      + "\nNonStopSession=Y\nUseDataDictionary=Y"
                                                       + "\nDataDictionary=" + Fixture.spec("FIX44") + "\n[SESSION]"
                                                       + "\nBeginString=FIX.4.4\nSenderCompID=EXECUTOR\nTargetCompID=CLIENT\n")) {
             Fixture.Recorder client = new Fixture.Recorder();
@@ -441,8 +441,8 @@ public class ExampleTests {
         BanzaiPanel panel = fromEdt(() -> new BanzaiPanel(orders, executions, banzai));
         try (SocketAcceptor acceptor = new SocketAcceptor(
                  executor, new MemoryStoreFactory(),
-                 Fixture.settings("[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" + port + "\nStartTime=00:00:00"
-                                  + "\nEndTime=00:00:00\nUseDataDictionary=Y\n" + acceptorSessions));
+                 Fixture.settings("[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" + port + "\nNonStopSession=Y"
+                                  + "\nUseDataDictionary=Y\n" + acceptorSessions));
              SocketInitiator initiator = new SocketInitiator(banzai, new MemoryStoreFactory(),
                                                              initiatorSettings(port, initiatorSessions.toString()))) {
             acceptor.start();

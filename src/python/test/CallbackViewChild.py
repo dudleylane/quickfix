@@ -70,7 +70,7 @@ def ended(view):
 
 def settings(body):
     result = fix.SessionSettings()
-    result.setFromString('[DEFAULT]\nStartTime=00:00:00\nEndTime=00:00:00\nReconnectInterval=1\nHeartBtInt=30\n'
+    result.setFromString('[DEFAULT]\nNonStopSession=Y\nReconnectInterval=1\nHeartBtInt=30\n'
                          f'UseDataDictionary=Y\nDataDictionary={DICT}\n'
                          'ValidateFieldsOutOfOrder=N\nValidateFieldsHaveValues=N\nValidateUserDefinedFields=N\n' + body)
     return result

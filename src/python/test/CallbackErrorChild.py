@@ -60,7 +60,7 @@ class RaisingLogFactory(fix.LogFactory):
 def settings(name, body):
     path = f'{dir}/{name}.cfg'
     with open(path, 'w') as f:
-        f.write('[DEFAULT]\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\n' + body)
+        f.write('[DEFAULT]\nNonStopSession=Y\nUseDataDictionary=N\n' + body)
     return fix.SessionSettings(path)
 
 

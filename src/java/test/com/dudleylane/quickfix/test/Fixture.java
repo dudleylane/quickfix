@@ -38,7 +38,7 @@ final class Fixture {
         return settings;
     }
 
-    static final String COMMON = "StartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\nBeginString=FIX.4.2\n"
+    static final String COMMON = "NonStopSession=Y\nUseDataDictionary=N\nBeginString=FIX.4.2\n"
                                  + "PersistMessages=N\n";
 
     static SessionSettings acceptorSettings(int port, String server, String client, boolean ssl) {

@@ -41,13 +41,13 @@ public class CallbackViewTests {
 
     private static SessionSettings acceptorSettings(int port) {
         return Fixture.settings("[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" + port
-                                + "\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\nPersistMessages=N\n"
+                                + "\nNonStopSession=Y\nUseDataDictionary=N\nPersistMessages=N\n"
                                 + "BeginString=FIX.4.4\n[SESSION]\nSenderCompID=SERVER\nTargetCompID=CLIENT\n");
     }
 
     private static SessionSettings initiatorSettings(int port) {
         return Fixture.settings("[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort="
-                                + port + "\nHeartBtInt=30\nReconnectInterval=1\nStartTime=00:00:00\nEndTime=00:00:00\n"
+                                + port + "\nHeartBtInt=30\nReconnectInterval=1\nNonStopSession=Y\n"
                                 + "UseDataDictionary=N\nPersistMessages=N\nBeginString=FIX.4.4\n"
                                 + "[SESSION]\nSenderCompID=CLIENT\nTargetCompID=SERVER\n");
     }

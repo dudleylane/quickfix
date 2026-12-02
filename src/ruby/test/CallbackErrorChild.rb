@@ -38,7 +38,7 @@ class RaisingLogFactory < Quickfix::LogFactory
 end
 
 def settings(dir, name, body)
-	File.write("#{dir}/#{name}.cfg", "[DEFAULT]\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\n" + body)
+	File.write("#{dir}/#{name}.cfg", "[DEFAULT]\nNonStopSession=Y\nUseDataDictionary=N\n" + body)
 	Quickfix::SessionSettings.new("#{dir}/#{name}.cfg")
 end
 

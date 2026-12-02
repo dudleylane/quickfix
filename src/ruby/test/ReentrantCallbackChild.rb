@@ -116,7 +116,7 @@ end
 
 def settings(dir, name, body)
   File.write("#{dir}/#{name}.cfg",
-    "[DEFAULT]\nStartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\nReconnectInterval=1\nHeartBtInt=30\n" + body)
+    "[DEFAULT]\nNonStopSession=Y\nUseDataDictionary=N\nReconnectInterval=1\nHeartBtInt=30\n" + body)
   Quickfix::SessionSettings.new("#{dir}/#{name}.cfg")
 end
 
