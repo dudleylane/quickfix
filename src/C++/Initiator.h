@@ -131,9 +131,15 @@ private:
     virtual bool pollDrainsStop() const { return false; }
 
     static THREAD_PROC startThread(void *p);
-    /// What start() and block() do before configuring: finish a poll()-path stop, then clear m_stop -- unless a
-    /// stop() came in meanwhile, which cancels the start. Returns whether to go on (#222, #221).
+    /// What start() and block() do before configuring: finish a poll()-path stop, then clear m_stop and mark the
+    /// initiator as initializing -- unless a stop() came in meanwhile, which cancels the start. Returns whether to go
+    /// on (#222, #221, #233).
     bool beginStart();
+    /// Ends what beginStart() began: records the thread start() spawned, if any, clears the initializing mark and
+    /// wakes a stop() waiting on it. Returns whether a stop() from a thread the initiator owns cancelled the start
+    /// meanwhile, in which case the caller stops the initiator -- or, if that stop() had already gone past the point
+    /// where it takes the thread (joinsThread), joins the thread itself, which is then not recorded (#233).
+    bool endStart(thread_id thread, bool &joinsThread);
 
     typedef std::set<SessionID> SessionIDs;
     typedef std::map<SessionID, int> ConnectAttempts;
@@ -149,6 +155,7 @@ private:
     // upstream's m_sessionState, which nothing used, so the layout is unchanged.
     ConnectAttempts m_lastConnectAttempt;
 
+    // The thread start() spawned: recorded, and taken by stop(), under m_stopMutex (#233).
     thread_id m_threadid;
     Application &m_application;
     MessageStoreFactory &m_messageStoreFactory;
@@ -184,6 +191,11 @@ private:
     // start returns without starting. Both guarded by m_stopMutex.
     bool m_starting = false;
     bool m_startCancelled = false;
+    // #233: a start() or block() has cleared m_stop and not yet recorded the thread that runs the initiator -- the one
+    // start() spawns, or block()'s own, just before onStart(). A stop() then ran onStop() under onInitialize() and had
+    // no thread to join, so one from another thread now waits on m_stopDone until this clears; one from a thread the
+    // initiator owns, which would wait on itself, cancels the start instead. Guarded by m_stopMutex.
+    bool m_initializing = false;
     mutable Mutex m_mutex;
 };
 /*! @} */

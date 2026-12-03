@@ -115,13 +115,19 @@ private:
     virtual bool pollDrainsStop() const { return false; }
 
     static THREAD_PROC startThread(void *p);
-    /// What start() and block() do before configuring: finish a poll()-path stop, then clear m_stop -- unless a
-    /// stop() came in meanwhile, which cancels the start. Returns whether to go on (#222).
+    /// What start() and block() do before configuring: finish a poll()-path stop, then clear m_stop and mark the
+    /// acceptor as initializing -- unless a stop() came in meanwhile, which cancels the start. Returns whether to go
+    /// on (#222, #233).
     bool beginStart();
+    /// Ends what beginStart() began: records the thread start() spawned, if any, clears the initializing mark and
+    /// wakes a stop() waiting on it. Returns whether a stop() from a thread the acceptor owns cancelled the start
+    /// meanwhile, in which case the caller stops the acceptor (#233).
+    bool endStart(thread_id thread);
 
     typedef std::set<SessionID> SessionIDs;
     typedef std::map<SessionID, Session *> Sessions;
 
+    // The thread start() spawned: recorded, and taken by stop(), under m_stopMutex (#233).
     thread_id m_threadid;
     Sessions m_sessions;
     SessionIDs m_sessionIDs;
@@ -156,6 +162,11 @@ private:
     // start returns without starting. Both guarded by m_stopMutex.
     bool m_starting = false;
     bool m_startCancelled = false;
+    // #233: a start() or block() has cleared m_stop and not yet recorded the thread that runs the acceptor -- the one
+    // start() spawns, or block()'s own, just before onStart(). A stop() then ran onStop() under onInitialize() and had
+    // no thread to join, so one from another thread now waits on m_stopDone until this clears; one from a thread the
+    // acceptor owns, which would wait on itself, cancels the start instead. Guarded by m_stopMutex.
+    bool m_initializing = false;
     int m_maxPendingConnections = 0;
 };
 /*! @} */

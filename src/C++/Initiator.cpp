@@ -237,30 +237,51 @@ void Initiator::start() EXCEPT(ConfigError, RuntimeError)
     }
 
     m_processing = true;
-
-    try
+    // Reset on every way out until the thread spawned below takes over; its own guard resets it when onStart()
+    // returns.
+    auto processing = sg::make_scope_guard([this]() { m_processing = false; });
+    if (!beginStart())
     {
-        if (!beginStart())
+        return;
+    }
+    // Ended on every way out, so that a stop() waiting for this initialization goes on (#233).
+    auto initializing = sg::make_scope_guard(
+        [this]()
         {
-            m_processing = false;
-            return;
-        }
-
+            bool joinsThread = false;
+            endStart(0, joinsThread);
+        });
+    {
+        // The initiator's own thread while it initializes: a stop() from one of the initialization's callbacks would
+        // wait on itself, so it cancels the start instead (#233).
+        TransportThread own(this);
         onConfigure(m_settings);
         onInitialize(m_settings);
 
         HttpServer::startGlobal(m_settings);
     }
-    catch (...)
-    {
-        m_processing = false;
-        throw;
-    }
 
-    if (!thread_spawn(&startThread, this, m_threadid))
+    thread_id thread = 0;
+    if (!thread_spawn(&startThread, this, thread))
     {
-        m_processing = false;
         throw RuntimeError("Unable to spawn thread");
+    }
+    processing.dismiss();
+    initializing.dismiss();
+    bool joinsThread = false;
+    if (endStart(thread, joinsThread))
+    {
+        if (joinsThread)
+        {
+            // Cancelled by a stop() already under way when this start() took the initiator over from poll(), from a
+            // thread the initiator owns: it could not wait for the thread, and has set m_stop without it.
+            thread_join(thread);
+        }
+        else
+        {
+            // Cancelled by a stop() from the initialization's own callbacks: stop now, which joins the thread.
+            stop();
+        }
     }
 }
 
@@ -278,10 +299,31 @@ void Initiator::block() EXCEPT(ConfigError, RuntimeError)
     {
         return;
     }
+    // As in start(), until onStart() below takes over (#233).
+    auto initializing = sg::make_scope_guard(
+        [this]()
+        {
+            bool joinsThread = false;
+            endStart(0, joinsThread);
+        });
+    {
+        TransportThread own(this);
+        onConfigure(m_settings);
+        onInitialize(m_settings);
+    }
+    initializing.dismiss();
+    bool joinsThread = false;
+    if (endStart(0, joinsThread))
+    {
+        // Cancelled by a stop() from a thread the initiator owns: stop now -- or wait for the stop() already under way
+        // -- and onStart() then finds the initiator stopped and lets go of it, as after a start() stopped before its
+        // thread got going.
+        stop();
+    }
 
-    onConfigure(m_settings);
-    onInitialize(m_settings);
-
+    // Dismissed before startThread(), whose own guard resets the mark when onStart() returns: reset again after that,
+    // it could clear the mark of a start() another thread had begun meanwhile, as in Acceptor::block() (#231).
+    guard.dismiss();
     startThread(this);
 }
 
@@ -315,6 +357,20 @@ void Initiator::stop(bool force)
     // own thread does not wait, since the stop running joins it: it returns at once, as every caller did.
     {
         std::unique_lock<std::mutex> lock(m_stopMutex);
+        // A start() or block() is initializing the initiator (#233). Stopped now, onStop() ran under onInitialize(),
+        // and the thread start() then spawned was never joined: a binding's close() freed the initiator under it. Wait
+        // until the start has recorded that thread, and stop the initiator as started. A thread the initiator owns --
+        // the starting one itself, in one of the initialization's callbacks -- would wait on itself: it cancels the
+        // start instead, which then stops the initiator.
+        if (m_initializing)
+        {
+            if (TransportThread::isOwnedBy(this))
+            {
+                m_startCancelled = true;
+                return;
+            }
+            m_stopDone.wait(lock, [this]() { return !m_initializing; });
+        }
         if (m_stopping)
         {
             if (!TransportThread::isOwnedBy(this))
@@ -426,13 +482,34 @@ void Initiator::stop(bool force)
         }
     }
 
-    m_stop = true;
-    onStop();
-    if (m_threadid)
+    // Taken under m_stopMutex, where start() records it, together with setting m_stop (#233): a start() made once
+    // onStart() has returned cannot have this stop() join, or forget, the thread it spawns. A start() or block() that
+    // took the initiator over from poll() after this stop() began -- they do that without a stop (#221) -- may still be
+    // initializing: wait for it as on entry, or, from a thread the initiator owns, cancel it, and it then joins its
+    // thread itself.
+    thread_id thread = 0;
     {
-        thread_join(m_threadid);
+        std::unique_lock<std::mutex> lock(m_stopMutex);
+        if (m_initializing)
+        {
+            if (TransportThread::isOwnedBy(this))
+            {
+                m_startCancelled = true;
+            }
+            else
+            {
+                m_stopDone.wait(lock, [this]() { return !m_initializing; });
+            }
+        }
+        thread = m_threadid;
+        m_threadid = 0;
+        m_stop = true;
     }
-    m_threadid = 0;
+    onStop();
+    if (thread)
+    {
+        thread_join(thread);
+    }
 
     for (Session *session : enabledSessions)
     {
@@ -499,8 +576,32 @@ bool Initiator::beginStart()
         // without a stop and goes on running.
         m_firstPoll = true;
         m_stop = false;
+        // Until endStart(): a stop() from another thread waits for the initialization, and one from a thread this
+        // initiator owns cancels it (#233).
+        m_initializing = true;
         return true;
     }
+}
+bool Initiator::endStart(thread_id thread, bool &joinsThread)
+{
+    std::lock_guard<std::mutex> lock(m_stopMutex);
+    const bool cancelled = m_startCancelled;
+    m_startCancelled = false;
+    // m_stop is set during the initialization only where stop() takes the thread, by one from a thread the initiator
+    // owns, which does not wait for the thread to be recorded, and cancels the start in the same step: that stop()
+    // has taken no thread, so this one is left to the start, and not recorded for another stop() to take.
+    joinsThread = cancelled && m_stop;
+    // Only a thread start() spawned is recorded. block() runs on its caller's thread, and a start() or block() whose
+    // initialization threw spawned none -- as one made on an initiator still running can, if its onStart() has
+    // returned and so nothing marks it as processing. Recording "none" then lost the running run's thread, and no
+    // stop() joined it, as in Acceptor::endStart().
+    if (thread && !joinsThread)
+    {
+        m_threadid = thread;
+    }
+    m_initializing = false;
+    m_stopDone.notify_all();
+    return cancelled;
 }
 
 void Initiator::completePollStop()

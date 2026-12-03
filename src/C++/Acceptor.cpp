@@ -195,30 +195,37 @@ void Acceptor::start() EXCEPT(ConfigError, RuntimeError)
     }
 
     m_processing = true;
-
-    try
+    // Reset on every way out until the thread spawned below takes over; its own guard resets it when onStart()
+    // returns.
+    auto processing = sg::make_scope_guard([this]() { m_processing = false; });
+    if (!beginStart())
     {
-        if (!beginStart())
-        {
-            m_processing = false;
-            return;
-        }
-
+        return;
+    }
+    // Ended on every way out, so that a stop() waiting for this initialization goes on (#233).
+    auto initializing = sg::make_scope_guard([this]() { endStart(0); });
+    {
+        // The acceptor's own thread while it initializes: a stop() from one of the initialization's callbacks would
+        // wait on itself, so it cancels the start instead (#233).
+        TransportThread own(this);
         onConfigure(m_settings);
         onInitialize(m_settings);
 
         HttpServer::startGlobal(m_settings);
     }
-    catch (...)
-    {
-        m_processing = false;
-        throw;
-    }
 
-    if (!thread_spawn(&startThread, this, m_threadid))
+    thread_id thread = 0;
+    if (!thread_spawn(&startThread, this, thread))
     {
-        m_processing = false;
         throw RuntimeError("Unable to spawn thread");
+    }
+    processing.dismiss();
+    initializing.dismiss();
+    if (endStart(thread))
+    {
+        // Cancelled by a stop() from a thread the acceptor owns -- one of the initialization's own callbacks: stop now,
+        // which joins the thread just spawned.
+        stop();
     }
 }
 
@@ -245,8 +252,20 @@ void Acceptor::block() EXCEPT(ConfigError, RuntimeError)
     {
         return;
     }
-    onConfigure(m_settings);
-    onInitialize(m_settings);
+    // As in start(), until onStart() below takes over (#233).
+    auto initializing = sg::make_scope_guard([this]() { endStart(0); });
+    {
+        TransportThread own(this);
+        onConfigure(m_settings);
+        onInitialize(m_settings);
+    }
+    initializing.dismiss();
+    if (endStart(0))
+    {
+        // Cancelled by a stop() from the initialization's own callbacks: stop now. onStart() then finds the acceptor
+        // stopped and lets go of it, as after a start() stopped before its thread got going.
+        stop();
+    }
 
     guard.dismiss();
     startThread(this);
@@ -300,7 +319,27 @@ bool Acceptor::beginStart()
         return false;
     }
     m_stop = false;
+    // Until endStart(): a stop() from another thread waits for the initialization, and one from a thread this
+    // acceptor owns cancels it (#233).
+    m_initializing = true;
     return true;
+}
+bool Acceptor::endStart(thread_id thread)
+{
+    std::lock_guard<std::mutex> lock(m_stopMutex);
+    // Only a thread start() spawned is recorded. block() runs on its caller's thread, and a start() or block() whose
+    // initialization threw spawned none -- as one made on an acceptor still running does: a threaded acceptor's
+    // onStart() returns once it has spawned its listeners, so nothing marks it as processing, and the second bind of
+    // its port fails. Recording "none" then lost the running run's thread, and no stop() joined it.
+    if (thread)
+    {
+        m_threadid = thread;
+    }
+    m_initializing = false;
+    const bool cancelled = m_startCancelled;
+    m_startCancelled = false;
+    m_stopDone.notify_all();
+    return cancelled;
 }
 
 bool Acceptor::poll() EXCEPT(ConfigError, RuntimeError)
@@ -337,6 +376,20 @@ void Acceptor::stop(bool force)
     // own thread does not wait, since the stop running joins it: it returns at once, as every caller did.
     {
         std::unique_lock<std::mutex> lock(m_stopMutex);
+        // A start() or block() is initializing the acceptor (#233). Stopped now, onStop() ran under onInitialize(),
+        // and the thread start() then spawned was never joined: a binding's close() freed the acceptor under it. Wait
+        // until the start has recorded that thread, and stop the acceptor as started. A thread the acceptor owns --
+        // the starting one itself, in one of the initialization's callbacks -- would wait on itself: it cancels the
+        // start instead, which then stops the acceptor.
+        if (m_initializing)
+        {
+            if (TransportThread::isOwnedBy(this))
+            {
+                m_startCancelled = true;
+                return;
+            }
+            m_stopDone.wait(lock, [this]() { return !m_initializing; });
+        }
         if (m_stopping)
         {
             if (!TransportThread::isOwnedBy(this))
@@ -395,15 +448,17 @@ void Acceptor::stop(bool force)
     // stop must still join), and m_firstPoll being clear -- only poll() clears it,
     // and start() and block() set it again (#222) -- rules out block(), whose own
     // onStart() tail drains. A forced stop, and
-    // every other transport, tear down at once below, as before.
-    if (pollDrainsStop() && m_threadid == 0 && !m_firstPoll && !force)
+    // every other transport, tear down at once below, as before. m_threadid is read
+    // under m_stopMutex, where start() records it (#233).
+    if (pollDrainsStop() && !m_firstPoll && !force)
     {
+        std::lock_guard<std::mutex> lock(m_stopMutex);
+        if (m_threadid == 0)
         {
-            std::lock_guard<std::mutex> lock(m_stopMutex);
             m_pollStopSessions = enabledSessions;
+            m_stop = true;
+            return;
         }
-        m_stop = true;
-        return;
     }
 
     if (!force)
@@ -414,13 +469,20 @@ void Acceptor::stop(bool force)
         }
     }
 
-    m_stop = true;
-    onStop();
-    if (m_threadid)
+    // Taken under m_stopMutex, where start() records it, together with setting m_stop (#233): a start() made once
+    // onStart() has returned cannot have this stop() join, or forget, the thread it spawns.
+    thread_id thread = 0;
     {
-        thread_join(m_threadid);
+        std::lock_guard<std::mutex> lock(m_stopMutex);
+        thread = m_threadid;
+        m_threadid = 0;
+        m_stop = true;
     }
-    m_threadid = 0;
+    onStop();
+    if (thread)
+    {
+        thread_join(thread);
+    }
 
     for (Session *session : enabledSessions)
     {
