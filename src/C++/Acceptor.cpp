@@ -278,10 +278,36 @@ bool Acceptor::beginStart()
     // close(), which stops and then waits for the start() or block() in progress, freed the transport that call went
     // on to start, or waited for ever on it (#222). So a stop() in that time records itself, and the start is
     // cancelled once the drain is done: start() or block() returns, the transport still stopped.
+    bool drain = false;
     {
-        std::lock_guard<std::mutex> lock(m_stopMutex);
+        std::unique_lock<std::mutex> lock(m_stopMutex);
+        // A stop() still under way cancels the start (#251). The run it stops may already have let go of m_processing
+        // -- its onStart() has returned -- while onStop(), the join and logging the sessions on again have not
+        // finished. Started now, the acceptor ran onInitialize() beside onStop(), and that stop() returned with this
+        // run going on a thread it had not joined. Waiting for the stop() and then starting would end no better: the
+        // acceptor running once both had returned, which a binding's close() frees or waits on for ever, as above. So
+        // the start loses, as one a stop() overlaps does above and in #233, and returns at once -- unless that stop()
+        // hands its teardown to the next poller (m_stopLeavesDrain). Returned at once, the start left that drain to a
+        // poll() that may never come: the sessions disabled, the peer never logged out. Such a stop() runs no onStop()
+        // and no callback of its own, and returns as soon as it has handed over, so the start waits for it and finishes
+        // the drain below, cancelled, as one a stop() overlaps during its drain is. A callback can still hold it up:
+        // with an HttpAcceptPort, the last transport's stop() stops the admin server, joining its thread, which runs a
+        // session reset's toAdmin() and onLogout() (#254). Not on a thread the acceptor owns, which never waits here.
+        bool cancelled = false;
+        if (m_stopping)
+        {
+            if (!m_stopLeavesDrain || TransportThread::isOwnedBy(this))
+            {
+                return false;
+            }
+            m_stopDone.wait(lock, [this]() { return !m_stopping; });
+            cancelled = true;
+        }
         m_starting = true;
-        m_startCancelled = false;
+        m_startCancelled = cancelled;
+        // Decided in the same hold: with the acceptor stopped and no stop() under way, none begins before this start
+        // clears m_stop -- one made meanwhile records itself, as above -- so the drain never runs beside onStop().
+        drain = !m_firstPoll && isStopped();
     }
     auto starting = sg::make_scope_guard(
         [this]()
@@ -298,7 +324,7 @@ bool Acceptor::beginStart()
     // down the start, and a later poll() initializes it again. The drain's callbacks run on this thread, marked as
     // the transport's own: a stop() from one of them belongs to the stop being finished, not to this start, and does
     // nothing, as it does while polling to false.
-    if (!m_firstPoll && isStopped())
+    if (drain)
     {
         TransportThread own(this);
         while (onPoll())
@@ -309,7 +335,11 @@ bool Acceptor::beginStart()
     }
 
     // Under m_stopMutex, where stop() reads isStopped(): a stop() either came in before this, and cancels the start,
-    // or finds the transport started and stops it.
+    // or finds the transport started and stops it. One under way here has cancelled this start: one under way when it
+    // began cancelled it above, and one begun since found it marked and cancelled it. So m_initializing is never set
+    // while a stop() runs, and a stop() waits on entry for it to clear (#233, #251). None begun since the first hold
+    // leaves a drain to finish: start() and block() refuse an acceptor poll() is running, and none can begin polling
+    // while this start is processing.
     std::lock_guard<std::mutex> lock(m_stopMutex);
     starting.dismiss();
     m_starting = false;
@@ -359,7 +389,18 @@ bool Acceptor::poll() EXCEPT(ConfigError, RuntimeError)
     m_processing = true;
     if (m_firstPoll)
     {
-        m_stop = false;
+        // A stop() still under way: the poll() loses, as a start() does in beginStart() (#251). Initialized now, the
+        // acceptor ran onInitialize() beside onStop(), and that stop() returned with the acceptor running again. It
+        // returns false, which it would once stopped, and the next poll() initializes the acceptor. m_stop is cleared
+        // in the same hold.
+        {
+            std::lock_guard<std::mutex> lock(m_stopMutex);
+            if (m_stopping)
+            {
+                return false;
+            }
+            m_stop = false;
+        }
         onConfigure(m_settings);
         onInitialize(m_settings);
         m_firstPoll = false;
@@ -409,6 +450,20 @@ void Acceptor::stop(bool force)
             }
             return;
         }
+        // A start() or block() past beginStart()'s first hold, which found no stop() under way, and not yet past its
+        // last would go on to start the acceptor beside this stop()'s teardown, or once it had returned: cancel it, as
+        // above for a stopped acceptor (#251).
+        if (m_starting)
+        {
+            m_startCancelled = true;
+        }
+        // Whether this stop() hands its teardown to the next poller below (#203): a reactor acceptor poll() drives,
+        // stopped without force. Known now, for a start() that meets this stop() under way: that start() waits for it
+        // and finishes the drain (#251). What decides it holds while this stop() runs -- no start gets past
+        // beginStart(), and no first poll() begins initializing -- but for a first poll() already initializing as it
+        // began, which nothing marks (#253): finished meanwhile, it clears m_firstPoll, and this stop() then leaves a
+        // drain it did not record here.
+        m_stopLeavesDrain = pollDrainsStop() && !force && !m_firstPoll && m_threadid == 0;
         m_stopping = true;
     }
     // Released on every way out, after the sessions are logged on again below: the last touch of this, so a
@@ -418,6 +473,7 @@ void Acceptor::stop(bool force)
         {
             std::lock_guard<std::mutex> lock(m_stopMutex);
             m_stopping = false;
+            m_stopLeavesDrain = false;
             m_stopDone.notify_all();
         });
 

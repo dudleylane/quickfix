@@ -132,14 +132,14 @@ private:
 
     static THREAD_PROC startThread(void *p);
     /// What start() and block() do before configuring: finish a poll()-path stop, then clear m_stop and mark the
-    /// initiator as initializing -- unless a stop() came in meanwhile, which cancels the start. Returns whether to go
-    /// on (#222, #221, #233).
+    /// initiator as initializing -- unless a stop() is under way, or comes in meanwhile, either of which cancels the
+    /// start, once that stop() and the drain it leaves, if any, are finished. Returns whether to go on (#222, #221,
+    /// #233, #251).
     bool beginStart();
     /// Ends what beginStart() began: records the thread start() spawned, if any, clears the initializing mark and
     /// wakes a stop() waiting on it. Returns whether a stop() from a thread the initiator owns cancelled the start
-    /// meanwhile, in which case the caller stops the initiator -- or, if that stop() had already gone past the point
-    /// where it takes the thread (joinsThread), joins the thread itself, which is then not recorded (#233).
-    bool endStart(thread_id thread, bool &joinsThread);
+    /// meanwhile, in which case the caller stops the initiator (#233).
+    bool endStart(thread_id thread);
 
     typedef std::set<SessionID> SessionIDs;
     typedef std::map<SessionID, int> ConnectAttempts;
@@ -188,7 +188,8 @@ private:
     std::atomic<bool> m_pollStopPending{false};
     // #222, #221: a start() or block() has not yet cleared m_stop -- finishing a poll()-path stop takes it up to 5 s --
     // so a stop() now, which finds the transport stopped, would be lost; it sets m_startCancelled instead, and the
-    // start returns without starting. Both guarded by m_stopMutex.
+    // start returns without starting. A stop() that finds the transport running then does the same (#251): it would
+    // otherwise tear the transport down while the start went on to start it. Both guarded by m_stopMutex.
     bool m_starting = false;
     bool m_startCancelled = false;
     // #233: a start() or block() has cleared m_stop and not yet recorded the thread that runs the initiator -- the one
@@ -196,6 +197,10 @@ private:
     // no thread to join, so one from another thread now waits on m_stopDone until this clears; one from a thread the
     // initiator owns, which would wait on itself, cancels the start instead. Guarded by m_stopMutex.
     bool m_initializing = false;
+    // #251: the stop() under way hands its teardown to the next poller (#221) -- decided as it begins, and cleared with
+    // m_stopping. A start() that meets it under way waits for it and finishes that drain, where a start() that meets
+    // any other stop() returns at once. Guarded by m_stopMutex.
+    bool m_stopLeavesDrain = false;
     mutable Mutex m_mutex;
 };
 /*! @} */
