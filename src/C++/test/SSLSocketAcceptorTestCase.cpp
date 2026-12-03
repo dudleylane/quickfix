@@ -9,19 +9,23 @@
 #include <MessageStore.h>
 #include <SSLSocketAcceptor.h>
 #include <SessionSettings.h>
+#include <ThreadedSSLSocketAcceptor.h>
 #include <UtilitySSL.h>
 
 #include "TestHelper.h"
 #include "catch_amalgamated.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sstream>
+#include <string>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 using namespace FIX;
 
@@ -79,6 +83,68 @@ SessionSettings acceptorSettings(int port)
 std::chrono::milliseconds since(std::chrono::steady_clock::time_point start)
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+}
+
+// SocketAcceptorTestCase's checkABlockThatFailsToBindCanBeRetried for the TLS acceptors (#231): a block() that fails
+// to bind leaves the acceptor as a failed start() does, so block() can be called again once the port is free. The
+// acceptor has a session on each of ports ports, and another socket holds the last.
+template <typename AcceptorType> void checkABlockThatFailsToBindCanBeRetried(int ports)
+{
+    std::vector<int> port;
+    while (static_cast<int>(port.size()) < ports)
+    {
+        const int candidate = freePort();
+        if (std::find(port.begin(), port.end(), candidate) == port.end())
+        {
+            port.push_back(candidate);
+        }
+    }
+    std::stringstream config;
+    config << "[DEFAULT]\nConnectionType=acceptor\nNonStopSession=Y\nUseDataDictionary=N\nSocketReuseAddress=N\n"
+           << "ServerCertificateFile=" << certPath("127_0_0_1_server.crt") << "\n"
+           << "ServerCertificateKeyFile=" << certPath("127_0_0_1_server.key") << "\n";
+    for (int i = 0; i < ports; ++i)
+    {
+        config << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=RETRY" << i
+               << "\nTargetCompID=TW\nSocketAcceptPort=" << port[i] << "\n";
+    }
+    SessionSettings settings(config);
+    NullApplication application;
+    MemoryStoreFactory factory;
+    AcceptorType acceptor(application, factory, settings);
+
+    const socket_handle occupier = socket_createAcceptor(port.back(), false);
+    REQUIRE(occupier != INVALID_SOCKET_HANDLE);
+    CHECK_THROWS_AS(acceptor.block(), RuntimeError);
+    socket_close(occupier);
+
+    std::string error;
+    std::thread blocker(
+        [&]()
+        {
+            try
+            {
+                acceptor.block();
+            }
+            catch (std::exception &e)
+            {
+                error = e.what();
+            }
+        });
+    bool listening = true;
+    for (int each : port)
+    {
+        const int client = connectTo(each);
+        listening = client >= 0 && listening;
+        if (client >= 0)
+        {
+            ::close(client);
+        }
+    }
+    acceptor.stop(true);
+    blocker.join();
+    CHECK(error == "");
+    CHECK(listening);
 }
 } // namespace
 
@@ -279,6 +345,15 @@ TEST_CASE("SSLSocketAcceptorRestartTests")
         CHECK(connectTo(first) >= 0);
         CHECK(connectTo(second) >= 0);
         acceptor.stop(true);
+    }
+
+    SECTION("aBlockThatFailsToBindCanBeRetried") { checkABlockThatFailsToBindCanBeRetried<SSLSocketAcceptor>(2); }
+
+    // One port: with two, a threaded acceptor keeps the first bound once the second fails, and the retry fails on it
+    // (#247).
+    SECTION("aThreadedBlockThatFailsToBindCanBeRetried")
+    {
+        checkABlockThatFailsToBindCanBeRetried<ThreadedSSLSocketAcceptor>(1);
     }
 }
 

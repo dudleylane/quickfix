@@ -21,14 +21,18 @@
 
 #include "TestHelper.h"
 #include <SocketAcceptor.h>
+#include <ThreadedSocketAcceptor.h>
 #include <Utility.h>
+#include <algorithm>
 #include <chrono>
 #include <fix42/Logon.h>
 #include <netinet/in.h>
 #include <sstream>
+#include <string>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 #include "catch_amalgamated.hpp"
 
@@ -207,4 +211,110 @@ TEST_CASE("SocketAcceptorAnyPortTests")
 
     object.stop(true);
     destroySocket(socket);
+}
+
+namespace
+{
+int freePort()
+{
+    int probe = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ::bind(probe, reinterpret_cast<sockaddr *>(&address), sizeof(address));
+    socklen_t length = sizeof(address);
+    ::getsockname(probe, reinterpret_cast<sockaddr *>(&address), &length);
+    ::close(probe);
+    return ntohs(address.sin_port);
+}
+
+// True once a connection to the port succeeds, trying for up to a second.
+bool accepts(int port)
+{
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    for (int attempt = 0; attempt < 50; ++attempt)
+    {
+        const int client = ::socket(AF_INET, SOCK_STREAM, 0);
+        const bool connected = ::connect(client, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0;
+        ::close(client);
+        if (connected)
+        {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+}
+
+// A block() that fails to bind leaves the acceptor as a failed start() does, so block() can be called again once the
+// port is free (#231). Before, it left the acceptor marked as processing, and every later start(), block() or poll()
+// threw. The acceptor has a session on each of ports ports, and another socket holds the last.
+template <typename AcceptorType> void checkABlockThatFailsToBindCanBeRetried(int ports)
+{
+    std::vector<int> port;
+    while (static_cast<int>(port.size()) < ports)
+    {
+        const int candidate = freePort();
+        if (std::find(port.begin(), port.end(), candidate) == port.end())
+        {
+            port.push_back(candidate);
+        }
+    }
+    std::stringstream config;
+    config << "[DEFAULT]\nConnectionType=acceptor\nNonStopSession=Y\nUseDataDictionary=N\nSocketReuseAddress=N\n";
+    for (int i = 0; i < ports; ++i)
+    {
+        config << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=RETRY" << i
+               << "\nTargetCompID=TW\nSocketAcceptPort=" << port[i] << "\n";
+    }
+    SessionSettings settings(config);
+    NullApplication application;
+    MemoryStoreFactory factory;
+    AcceptorType acceptor(application, factory, settings);
+
+    const socket_handle occupier = socket_createAcceptor(port.back(), false);
+    REQUIRE(occupier != INVALID_SOCKET_HANDLE);
+    CHECK_THROWS_AS(acceptor.block(), RuntimeError);
+    socket_close(occupier);
+
+    std::string error;
+    std::thread blocker(
+        [&]()
+        {
+            try
+            {
+                acceptor.block();
+            }
+            catch (std::exception &e)
+            {
+                error = e.what();
+            }
+        });
+    bool listening = true;
+    for (int each : port)
+    {
+        listening = accepts(each) && listening;
+    }
+    acceptor.stop(true);
+    blocker.join();
+    CHECK(error == "");
+    CHECK(listening);
+}
+} // namespace
+
+TEST_CASE("AcceptorBlockRetryTests")
+{
+    SECTION("aSocketAcceptorBlockThatFailsToBindCanBeRetried")
+    {
+        checkABlockThatFailsToBindCanBeRetried<SocketAcceptor>(2);
+    }
+    // One port: with two, a threaded acceptor keeps the first bound once the second fails, and the retry fails on it
+    // (#247).
+    SECTION("aThreadedSocketAcceptorBlockThatFailsToBindCanBeRetried")
+    {
+        checkABlockThatFailsToBindCanBeRetried<ThreadedSocketAcceptor>(1);
+    }
 }

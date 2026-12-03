@@ -234,19 +234,21 @@ void Acceptor::block() EXCEPT(ConfigError, RuntimeError)
     }
 
     m_processing = true;
+    // Reset on every way out until startThread() takes over, as start() resets it in its catch: a cancelled start, or
+    // an onConfigure() or onInitialize() that throws -- a bind failure -- leaves the acceptor as a failed start() does,
+    // so it can be started, blocked or polled again. It stayed marked as processing, and each of those threw (#231).
+    // Dismissed before startThread(), whose own guard resets it when onStart() returns: reset again after that, it
+    // could clear the mark of a start() another thread had begun meanwhile.
+    auto guard = sg::make_scope_guard([this]() { m_processing = false; });
+    // Finish a poll()-path stop first, as start() does (#222).
+    if (!beginStart())
     {
-        // Finish a poll()-path stop first, as start() does (#222). Only this is guarded: an onConfigure() or
-        // onInitialize() that throws below still leaves m_processing set (#231).
-        auto guard = sg::make_scope_guard([this]() { m_processing = false; });
-        if (!beginStart())
-        {
-            return;
-        }
-        guard.dismiss();
+        return;
     }
     onConfigure(m_settings);
     onInitialize(m_settings);
 
+    guard.dismiss();
     startThread(this);
 }
 
