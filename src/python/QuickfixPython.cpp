@@ -7624,6 +7624,170 @@ public:
 bool quickfixInCallback() { return QuickfixInCallback::t_depth > 0; }
 
 
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <system_error>
+#include <thread>
+#include <vector>
+namespace QuickfixRunning
+{
+inline std::map<const void *, PyObject *> &registry()
+{
+  static std::map<const void *, PyObject *> *running = new std::map<const void *, PyObject *>;
+  return *running;
+}
+inline bool isPinned(const void *transport) { return transport && registry().count(transport) != 0; }
+
+// The transport a proxy wraps, through the base both registries key it by: the pointer the engine marks its own
+// threads with (FIX::TransportThread). Neither, for a closed proxy or something else.
+struct Transport
+{
+  FIX::Acceptor *acceptor = nullptr;
+  FIX::Initiator *initiator = nullptr;
+
+  explicit Transport(PyObject *self)
+  {
+    void *argp = nullptr;
+    if (self && SWIG_IsOK(SWIG_ConvertPtr(self, &argp, SWIGTYPE_p_FIX__Acceptor, 0)) && argp)
+    {
+      acceptor = static_cast<FIX::Acceptor *>(argp);
+      return;
+    }
+    argp = nullptr;
+    if (self && SWIG_IsOK(SWIG_ConvertPtr(self, &argp, SWIGTYPE_p_FIX__Initiator, 0)) && argp)
+      initiator = static_cast<FIX::Initiator *>(argp);
+  }
+  const void *key() const
+  {
+    return acceptor ? static_cast<const void *>(acceptor) : static_cast<const void *>(initiator);
+  }
+  bool isStopped() const { return acceptor ? acceptor->isStopped() : initiator->isStopped(); }
+  void stop() const
+  {
+    if (acceptor)
+      acceptor->stop();
+    else if (initiator)
+      initiator->stop();
+  }
+  // A threaded initiator's first poll() connects each session on a thread of its own, which runs until stop(). A
+  // threaded acceptor's poll() binds its listeners and starts no thread; a reactor transport's runs only in the call.
+  bool threadsAfterPoll() const
+  {
+    return initiator && (dynamic_cast<FIX::ThreadedSocketInitiator *>(initiator) != nullptr ||
+                         dynamic_cast<FIX::ThreadedSSLSocketInitiator *>(initiator) != nullptr);
+  }
+};
+}
+
+
+// After start(), and after poll() (polled), which pins only a threaded initiator: pins the transport if it is running.
+void _quickfixPin(PyObject *self, bool polled)
+{
+  QuickfixRunning::Transport transport(self);
+  if (!transport.key() || (polled && !transport.threadsAfterPoll()) || transport.isStopped())
+    return;
+  if (QuickfixRunning::registry().emplace(transport.key(), self).second)
+    Py_INCREF(self);
+}
+// After stop(): releases the pin if the transport is stopped, unless this is one of its own threads.
+void _quickfixUnpin(PyObject *self)
+{
+  QuickfixRunning::Transport transport(self);
+  if (!transport.key() || !transport.isStopped() || FIX::TransportThread::isOwnedBy(transport.key()))
+    return;
+  std::map<const void *, PyObject *>::iterator pinned = QuickfixRunning::registry().find(transport.key());
+  if (pinned == QuickfixRunning::registry().end())
+    return;
+  PyObject *proxy = pinned->second;
+  QuickfixRunning::registry().erase(pinned);
+  Py_DECREF(proxy);
+}
+// Whether the transport is pinned now, for tests.
+bool _quickfixRunning(PyObject *self) { return QuickfixRunning::isPinned(QuickfixRunning::Transport(self).key()); }
+// Stops every transport still pinned when the program ends, from the atexit hook below: before finalization, while
+// the engine's threads can still take the GIL for the callbacks a stop() delivers. Each stop() runs on a thread of
+// its own and this waits for them, with the GIL released, timeout seconds at most: a callback that never returns
+// keeps its stop() from ever joining its thread, and would keep the program from ever ending (#240 is Ruby's case).
+// Python refuses to start a thread from an atexit hook (3.12), so these are C++ threads; one that delivers a callback
+// takes the GIL as an engine thread does. Every transport is left pinned and not destroyed, stopped or not, for the
+// process to take with it, as Java's shutdown hook leaves them: a destroy would run destructors that call into the
+// application during finalization. While its stop() runs, a transport is registered as blocking, so a close() on
+// another thread waits for that stop() rather than free the transport under it; one still stopping when the time
+// is up stays registered, with its proxy referenced, for good. Returns how many had not stopped.
+int _quickfixStopRunning(double timeout)
+{
+  struct Stopping
+  {
+    std::mutex mutex;
+    std::condition_variable done;
+    std::vector<bool> stopped;
+    size_t left = 0;
+  };
+  std::vector<std::pair<const void *, PyObject *>> pinned(QuickfixRunning::registry().begin(),
+                                                          QuickfixRunning::registry().end());
+  if (pinned.empty())
+    return 0;
+  std::shared_ptr<Stopping> stopping = std::make_shared<Stopping>();
+  stopping->stopped.assign(pinned.size(), false);
+  stopping->left = pinned.size();
+  for (size_t i = 0; i < pinned.size(); ++i)
+  {
+    Py_INCREF(pinned[i].second);
+    ++QuickfixBlocking::registry()[pinned[i].first];
+    QuickfixRunning::Transport transport(pinned[i].second);
+    try
+    {
+      std::thread(
+          [stopping, transport, i]()
+          {
+            try
+            {
+              transport.stop();
+            }
+            catch (...)
+            {
+            }
+            std::lock_guard<std::mutex> lock(stopping->mutex);
+            stopping->stopped[i] = true;
+            --stopping->left;
+            stopping->done.notify_all();
+          })
+          .detach();
+    }
+    catch (const std::system_error &)
+    {
+      // No thread for it: it counts as not stopped.
+    }
+  }
+  std::vector<bool> stopped;
+  size_t left = 0;
+  {
+    SWIG_PYTHON_THREAD_BEGIN_ALLOW;
+    {
+      std::unique_lock<std::mutex> lock(stopping->mutex);
+      // At most a day, so that the deadline stays within the clock's range.
+      stopping->done.wait_for(lock, std::chrono::duration<double>(timeout > 0 ? std::min(timeout, 86400.0) : 0),
+                              [&stopping]() { return stopping->left == 0; });
+      stopped = stopping->stopped;
+      left = stopping->left;
+    }
+    SWIG_PYTHON_THREAD_END_ALLOW;
+  }
+  for (size_t i = 0; i < pinned.size(); ++i)
+  {
+    if (!stopped[i])
+      continue;
+    std::map<const void *, int>::iterator blocking = QuickfixBlocking::registry().find(pinned[i].first);
+    if (blocking != QuickfixBlocking::registry().end() && --blocking->second <= 0)
+      QuickfixBlocking::registry().erase(blocking);
+    Py_DECREF(pinned[i].second);
+  }
+  return static_cast<int>(left);
+}
+
+
 template <class Transport>
 static int quickfixDestroyTransport(PyObject *self, swig_type_info *type)
 {
@@ -7636,6 +7800,8 @@ static int quickfixDestroyTransport(PyObject *self, swig_type_info *type)
   Transport *transport = static_cast<Transport *>(argp);
   if (QuickfixBlocking::isBlocking(transport))
     return 1; // another thread is inside block(), poll() or start() -- leave the proxy owning it, for the GC
+  if (QuickfixRunning::isPinned(transport))
+    return 1; // running between calls, its threads not yet joined by a stop()
   proxy->ptr = 0;
   proxy->own = 0;
   QuickfixTransportViews::Teardown<Transport> teardown(*transport);
@@ -168106,6 +168272,133 @@ fail:
 }
 
 
+SWIGINTERN PyObject *_wrap__quickfixPin(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  PyObject *arg1 = (PyObject *) 0 ;
+  bool arg2 ;
+  bool val2 ;
+  int ecode2 = 0 ;
+  PyObject *swig_obj[2] ;
+  
+  (void)self;
+  if (!SWIG_Python_UnpackTuple(args, "_quickfixPin", 2, 2, swig_obj)) SWIG_fail;
+  arg1 = swig_obj[0];
+  ecode2 = SWIG_AsVal_bool(swig_obj[1], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "_quickfixPin" "', argument " "2"" of type '" "bool""'");
+  } 
+  arg2 = static_cast< bool >(val2);
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      _quickfixPin(arg1,arg2);
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_Py_Void();
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
+SWIGINTERN PyObject *_wrap__quickfixUnpin(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  PyObject *arg1 = (PyObject *) 0 ;
+  PyObject *swig_obj[1] ;
+  
+  (void)self;
+  if (!args) SWIG_fail;
+  swig_obj[0] = args;
+  arg1 = swig_obj[0];
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      _quickfixUnpin(arg1);
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_Py_Void();
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
+SWIGINTERN PyObject *_wrap__quickfixRunning(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  PyObject *arg1 = (PyObject *) 0 ;
+  PyObject *swig_obj[1] ;
+  bool result;
+  
+  (void)self;
+  if (!args) SWIG_fail;
+  swig_obj[0] = args;
+  arg1 = swig_obj[0];
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      result = (bool)_quickfixRunning(arg1);
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_bool(static_cast< bool >(result));
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
+SWIGINTERN PyObject *_wrap__quickfixStopRunning(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  double arg1 ;
+  double val1 ;
+  int ecode1 = 0 ;
+  PyObject *swig_obj[1] ;
+  int result;
+  
+  (void)self;
+  if (!args) SWIG_fail;
+  swig_obj[0] = args;
+  ecode1 = SWIG_AsVal_double(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "_quickfixStopRunning" "', argument " "1"" of type '" "double""'");
+  } 
+  arg1 = static_cast< double >(val1);
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      result = (int)_quickfixStopRunning(arg1);
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_int(static_cast< int >(result));
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
 SWIGINTERN PyObject *_wrap__quickfixDestroyAcceptor(PyObject *self, PyObject *args) {
   PyObject *resultobj = 0;
   PyObject *arg1 = (PyObject *) 0 ;
@@ -169320,6 +169613,10 @@ static PyMethodDef SwigMethods[] = {
 	 { "_viewCount", _wrap__viewCount, METH_NOARGS, NULL},
 	 { "_transportViewCount", _wrap__transportViewCount, METH_NOARGS, NULL},
 	 { "_inCallback", _wrap__inCallback, METH_NOARGS, NULL},
+	 { "_quickfixPin", _wrap__quickfixPin, METH_VARARGS, NULL},
+	 { "_quickfixUnpin", _wrap__quickfixUnpin, METH_O, NULL},
+	 { "_quickfixRunning", _wrap__quickfixRunning, METH_O, NULL},
+	 { "_quickfixStopRunning", _wrap__quickfixStopRunning, METH_O, NULL},
 	 { "_quickfixDestroyAcceptor", _wrap__quickfixDestroyAcceptor, METH_O, NULL},
 	 { "_quickfixDestroyInitiator", _wrap__quickfixDestroyInitiator, METH_O, NULL},
 	 { "_quickfixBlocking", _wrap__quickfixBlocking, METH_O, NULL},

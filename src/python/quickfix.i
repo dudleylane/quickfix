@@ -599,6 +599,16 @@ QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::poll, QuickfixBlocking::Guard _qfBlockG
 // close() on another thread waits for it rather than free the transport under them.
 QUICKFIX_VIEWS_EXCEPTION(FIX::Acceptor::start, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));)
 QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::start, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1));)
+// A transport left running between calls is pinned (#241; QuickfixRunning, below): by the start() that started it, or
+// the poll() that initialized a threaded initiator, and released by the stop() that stopped it. pythonappend runs only
+// once the call has returned, not when it raises, so a refused call leaves the pin as it was. A threaded initiator's
+// poll() always returns false, its onPoll() driving nothing, and a reactor initiator's returns true while it runs, so
+// only a false return is checked: a poll loop's own calls cost nothing more.
+%feature("pythonappend") FIX::Acceptor::start %{_quickfixPin(self, False)%}
+%feature("pythonappend") FIX::Initiator::start %{_quickfixPin(self, False)%}
+%feature("pythonappend") FIX::Initiator::poll %{if not val: _quickfixPin(self, True)%}
+%feature("pythonappend") FIX::Acceptor::stop %{_quickfixUnpin(self)%}
+%feature("pythonappend") FIX::Initiator::stop %{_quickfixUnpin(self)%}
 
 // A script LogFactory's Log (#205): create keeps it on the factory (so the GC does not free one the engine still
 // uses), and destroy is handed the object create returned, not a fresh proxy, so a factory can match it to what it
@@ -923,11 +933,194 @@ public:
 bool quickfixInCallback() { return QuickfixInCallback::t_depth > 0; }
 %}
 
+// #241: a transport start() has started runs engine threads that use it until a stop() joins them -- its reactor
+// thread, or a threaded transport's own and its connections' -- and so does a threaded initiator a poll() has
+// initialized, whose connection threads run between polls. Python held such a transport only through the program's
+// references, so when the last went, dropped or released at exit, Acceptor.__del__ or SWIG's delete freed it under
+// those threads. While it runs between calls, a transport is pinned here: a strong reference to its proxy, keyed like
+// QuickfixBlocking, so neither can free it. The start() that leaves it running pins it, as does a threaded
+// initiator's poll(), and the stop() that leaves it stopped releases it -- but not a stop() made on one of the
+// transport's own threads, in a callback, which cannot have joined the thread it runs on; a stop() made elsewhere
+// then releases it. Both steps read isStopped() under the GIL, which every access here holds, so a stop() whose
+// release lands after another thread has started the transport again leaves it pinned, and a start() that a stop()
+// has already undone pins nothing. close() stops a transport before it destroys it, and the destroy helper refuses
+// one still pinned. At exit, _quickfixStopRunning stops what is still pinned. A leaked map, never destroyed, so
+// finalization cannot release a pinned transport under its threads.
+%{
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <system_error>
+#include <thread>
+#include <vector>
+namespace QuickfixRunning
+{
+inline std::map<const void *, PyObject *> &registry()
+{
+  static std::map<const void *, PyObject *> *running = new std::map<const void *, PyObject *>;
+  return *running;
+}
+inline bool isPinned(const void *transport) { return transport && registry().count(transport) != 0; }
+
+// The transport a proxy wraps, through the base both registries key it by: the pointer the engine marks its own
+// threads with (FIX::TransportThread). Neither, for a closed proxy or something else.
+struct Transport
+{
+  FIX::Acceptor *acceptor = nullptr;
+  FIX::Initiator *initiator = nullptr;
+
+  explicit Transport(PyObject *self)
+  {
+    void *argp = nullptr;
+    if (self && SWIG_IsOK(SWIG_ConvertPtr(self, &argp, SWIGTYPE_p_FIX__Acceptor, 0)) && argp)
+    {
+      acceptor = static_cast<FIX::Acceptor *>(argp);
+      return;
+    }
+    argp = nullptr;
+    if (self && SWIG_IsOK(SWIG_ConvertPtr(self, &argp, SWIGTYPE_p_FIX__Initiator, 0)) && argp)
+      initiator = static_cast<FIX::Initiator *>(argp);
+  }
+  const void *key() const
+  {
+    return acceptor ? static_cast<const void *>(acceptor) : static_cast<const void *>(initiator);
+  }
+  bool isStopped() const { return acceptor ? acceptor->isStopped() : initiator->isStopped(); }
+  void stop() const
+  {
+    if (acceptor)
+      acceptor->stop();
+    else if (initiator)
+      initiator->stop();
+  }
+  // A threaded initiator's first poll() connects each session on a thread of its own, which runs until stop(). A
+  // threaded acceptor's poll() binds its listeners and starts no thread; a reactor transport's runs only in the call.
+  bool threadsAfterPoll() const
+  {
+    return initiator && (dynamic_cast<FIX::ThreadedSocketInitiator *>(initiator) != nullptr ||
+                         dynamic_cast<FIX::ThreadedSSLSocketInitiator *>(initiator) != nullptr);
+  }
+};
+}
+%}
+%nothread _quickfixPin;
+%nothread _quickfixUnpin;
+%nothread _quickfixRunning;
+%nothread _quickfixStopRunning;
+%inline %{
+// After start(), and after poll() (polled), which pins only a threaded initiator: pins the transport if it is running.
+void _quickfixPin(PyObject *self, bool polled)
+{
+  QuickfixRunning::Transport transport(self);
+  if (!transport.key() || (polled && !transport.threadsAfterPoll()) || transport.isStopped())
+    return;
+  if (QuickfixRunning::registry().emplace(transport.key(), self).second)
+    Py_INCREF(self);
+}
+// After stop(): releases the pin if the transport is stopped, unless this is one of its own threads.
+void _quickfixUnpin(PyObject *self)
+{
+  QuickfixRunning::Transport transport(self);
+  if (!transport.key() || !transport.isStopped() || FIX::TransportThread::isOwnedBy(transport.key()))
+    return;
+  std::map<const void *, PyObject *>::iterator pinned = QuickfixRunning::registry().find(transport.key());
+  if (pinned == QuickfixRunning::registry().end())
+    return;
+  PyObject *proxy = pinned->second;
+  QuickfixRunning::registry().erase(pinned);
+  Py_DECREF(proxy);
+}
+// Whether the transport is pinned now, for tests.
+bool _quickfixRunning(PyObject *self) { return QuickfixRunning::isPinned(QuickfixRunning::Transport(self).key()); }
+// Stops every transport still pinned when the program ends, from the atexit hook below: before finalization, while
+// the engine's threads can still take the GIL for the callbacks a stop() delivers. Each stop() runs on a thread of
+// its own and this waits for them, with the GIL released, timeout seconds at most: a callback that never returns
+// keeps its stop() from ever joining its thread, and would keep the program from ever ending (#240 is Ruby's case).
+// Python refuses to start a thread from an atexit hook (3.12), so these are C++ threads; one that delivers a callback
+// takes the GIL as an engine thread does. Every transport is left pinned and not destroyed, stopped or not, for the
+// process to take with it, as Java's shutdown hook leaves them: a destroy would run destructors that call into the
+// application during finalization. While its stop() runs, a transport is registered as blocking, so a close() on
+// another thread waits for that stop() rather than free the transport under it; one still stopping when the time
+// is up stays registered, with its proxy referenced, for good. Returns how many had not stopped.
+int _quickfixStopRunning(double timeout)
+{
+  struct Stopping
+  {
+    std::mutex mutex;
+    std::condition_variable done;
+    std::vector<bool> stopped;
+    size_t left = 0;
+  };
+  std::vector<std::pair<const void *, PyObject *>> pinned(QuickfixRunning::registry().begin(),
+                                                          QuickfixRunning::registry().end());
+  if (pinned.empty())
+    return 0;
+  std::shared_ptr<Stopping> stopping = std::make_shared<Stopping>();
+  stopping->stopped.assign(pinned.size(), false);
+  stopping->left = pinned.size();
+  for (size_t i = 0; i < pinned.size(); ++i)
+  {
+    Py_INCREF(pinned[i].second);
+    ++QuickfixBlocking::registry()[pinned[i].first];
+    QuickfixRunning::Transport transport(pinned[i].second);
+    try
+    {
+      std::thread(
+          [stopping, transport, i]()
+          {
+            try
+            {
+              transport.stop();
+            }
+            catch (...)
+            {
+            }
+            std::lock_guard<std::mutex> lock(stopping->mutex);
+            stopping->stopped[i] = true;
+            --stopping->left;
+            stopping->done.notify_all();
+          })
+          .detach();
+    }
+    catch (const std::system_error &)
+    {
+      // No thread for it: it counts as not stopped.
+    }
+  }
+  std::vector<bool> stopped;
+  size_t left = 0;
+  {
+    SWIG_PYTHON_THREAD_BEGIN_ALLOW;
+    {
+      std::unique_lock<std::mutex> lock(stopping->mutex);
+      // At most a day, so that the deadline stays within the clock's range.
+      stopping->done.wait_for(lock, std::chrono::duration<double>(timeout > 0 ? std::min(timeout, 86400.0) : 0),
+                              [&stopping]() { return stopping->left == 0; });
+      stopped = stopping->stopped;
+      left = stopping->left;
+    }
+    SWIG_PYTHON_THREAD_END_ALLOW;
+  }
+  for (size_t i = 0; i < pinned.size(); ++i)
+  {
+    if (!stopped[i])
+      continue;
+    std::map<const void *, int>::iterator blocking = QuickfixBlocking::registry().find(pinned[i].first);
+    if (blocking != QuickfixBlocking::registry().end() && --blocking->second <= 0)
+      QuickfixBlocking::registry().erase(blocking);
+    Py_DECREF(pinned[i].second);
+  }
+  return static_cast<int>(left);
+}
+%}
+
 // close()'s delete reproduces the generated transport delete wrapper (_wrap_delete_SocketAcceptorBase and its kin):
 // it runs the destructor under QuickfixTransportViews::Teardown -- which ends the #197 session and log views, so a
 // view taken earlier raises ReferenceError rather than reaching freed memory -- and releases the GIL around the
 // delete itself (QuickfixPins::destroy: the C++ delete, then the factory references let go). It differs in two ways.
-// It refuses, reporting the transport still running and leaving it owned by the GC, while block() holds it (above).
+// It refuses, reporting the transport still running and leaving it owned by the GC, while block() holds it (above),
+// or while it is pinned as running (#241, above).
 // And it clears the proxy's pointer, not only its ownership (DISOWN clears only ownership), BEFORE the delete, so a
 // method reaching the transport from another thread during the delete raises through the null-proxy typemap rather
 // than racing it. The template is C++ only; the two wrapped functions pass the base's type. nothread: the proxy and
@@ -945,6 +1138,8 @@ static int quickfixDestroyTransport(PyObject *self, swig_type_info *type)
   Transport *transport = static_cast<Transport *>(argp);
   if (QuickfixBlocking::isBlocking(transport))
     return 1; // another thread is inside block(), poll() or start() -- leave the proxy owning it, for the GC
+  if (QuickfixRunning::isPinned(transport))
+    return 1; // running between calls, its threads not yet joined by a stop()
   proxy->ptr = 0;
   proxy->own = 0;
   QuickfixTransportViews::Teardown<Transport> teardown(*transport);
@@ -1315,7 +1510,8 @@ del _cls
 # lock, so a callback's close() raises at once rather than deadlocking a teardown that holds the lock (#111). A
 # second close() is a no-op. A transport another thread is still inside block(), poll() or start() on is not
 # deleted: close() stops it and waits, up to timeout seconds, for that call to return, and raises RuntimeError if it
-# does not (#214, #222).
+# does not (#214, #222). Nor is one still running -- started again by another thread since close()'s stop() (#241):
+# close() stops it again and waits the same way.
 import threading as _threading
 import time as _time
 
@@ -1336,7 +1532,8 @@ def _quickfixClose(self, timeout=15.0):
         self._quickfixClosed = True
         return
       if _time.monotonic() >= deadline:
-        raise RuntimeError('transport still inside block(), poll() or start() after %g s; not closed' % timeout)
+        raise RuntimeError('transport still running, or inside block(), poll() or start(), after %g s; not closed'
+                           % timeout)
       _time.sleep(0.02)
 
 Initiator.close = _quickfixClose
@@ -1351,10 +1548,11 @@ Acceptor.close = _quickfixClose
 # cleanly, simply run the destroy from here instead, once. The teardown is the internal destroy, not close():
 # close() refuses inside a callback (#207), and a GC can fire this finalizer while an unrelated transport's callback
 # is on the thread's stack, where close() would refuse and leave the crash. The internal destroy refuses only an
-# active block() -- which a collectable transport cannot be -- clears the proxy pointer before the delete (so the
-# __swig_destroy__ that still follows is a no-op) and is idempotent, so a prior close() (_quickfixClosed) or a
-# half-constructed proxy (no C++ pointer) makes it a no-op. _destroy is bound at definition so a finalizer running
-# at interpreter exit, with the module globals part torn down, still finds it; try/except so it cannot raise there.
+# active block() or a running transport -- neither of which is collectable, the call or the pin (#241) holding it --
+# clears the proxy pointer before the delete (so the __swig_destroy__ that still follows is a no-op) and is
+# idempotent, so a prior close() (_quickfixClosed) or a half-constructed proxy (no C++ pointer) makes it a no-op.
+# _destroy is bound at definition so a finalizer running at interpreter exit, with the module globals part torn down,
+# still finds it; try/except so it cannot raise there.
 # Acceptors only: an initiator's destructor calls no onLogout, and a logged-on initiator can be dropped with none.
 def _quickfixAcceptorDel(self, _destroy=_quickfixDestroyAcceptor):
   try:
@@ -1366,6 +1564,31 @@ def _quickfixAcceptorDel(self, _destroy=_quickfixDestroyAcceptor):
     pass
 
 Acceptor.__del__ = _quickfixAcceptorDel
+
+# A transport left running at exit -- started and never stopped, or a threaded initiator polled and never stopped --
+# is stopped here, before finalization, while its threads can still call back into Python (#241). It is pinned until
+# then (QuickfixRunning), so finalization never frees it under those threads. Registered at import, so it runs after
+# any atexit hook a program registers once it has imported quickfix, which may still use its transports; Python runs
+# atexit hooks only once every non-daemon thread has ended. Each stop() is the graceful one, which sends the Logout
+# and waits for the peer's, as stop() does; the hook waits _quickfixExitStopTimeout seconds for them all at most, and
+# reports any transport still stopping then -- one whose callback has not returned -- leaving it to the process.
+import atexit as _atexit
+import sys as _sys
+
+_quickfixExitStopTimeout = 30.0
+
+def _quickfixStopRunningAtExit():
+  try:
+    timeout = float(_quickfixExitStopTimeout)
+    left = _quickfixStopRunning(timeout)
+    if left:
+      _sys.stderr.write('quickfix: %d running transport(s) still stopping at exit after %g s; left to the process\n'
+                        % (left, timeout))
+      _sys.stderr.flush()
+  except BaseException:
+    pass
+
+_atexit.register(_quickfixStopRunningAtExit)
 %}
 
 %init %{

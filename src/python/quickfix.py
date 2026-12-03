@@ -8472,16 +8472,28 @@ class Initiator(object):
     __swig_destroy__ = _quickfix.delete_Initiator
 
     def start(self):
-        return _quickfix.Initiator_start(self)
+        val = _quickfix.Initiator_start(self)
+        _quickfixPin(self, False)
+
+        return val
+
 
     def block(self):
         return _quickfix.Initiator_block(self)
 
     def poll(self):
-        return _quickfix.Initiator_poll(self)
+        val = _quickfix.Initiator_poll(self)
+        if not val: _quickfixPin(self, True)
+
+        return val
+
 
     def stop(self, force=False):
-        return _quickfix.Initiator_stop(self, force)
+        val = _quickfix.Initiator_stop(self, force)
+        _quickfixUnpin(self)
+
+        return val
+
 
     def isLoggedOn(self):
         return _quickfix.Initiator_isLoggedOn(self)
@@ -8534,7 +8546,11 @@ class Acceptor(object):
         return _quickfix.Acceptor_getLog(self)
 
     def start(self):
-        return _quickfix.Acceptor_start(self)
+        val = _quickfix.Acceptor_start(self)
+        _quickfixPin(self, False)
+
+        return val
+
 
     def block(self):
         return _quickfix.Acceptor_block(self)
@@ -8543,7 +8559,11 @@ class Acceptor(object):
         return _quickfix.Acceptor_poll(self)
 
     def stop(self, force=False):
-        return _quickfix.Acceptor_stop(self, force)
+        val = _quickfix.Acceptor_stop(self, force)
+        _quickfixUnpin(self)
+
+        return val
+
 
     def isLoggedOn(self):
         return _quickfix.Acceptor_isLoggedOn(self)
@@ -9281,6 +9301,18 @@ def _transportViewCount():
 def _inCallback():
     return _quickfix._inCallback()
 
+def _quickfixPin(_self, polled):
+    return _quickfix._quickfixPin(_self, polled)
+
+def _quickfixUnpin(_self):
+    return _quickfix._quickfixUnpin(_self)
+
+def _quickfixRunning(_self):
+    return _quickfix._quickfixRunning(_self)
+
+def _quickfixStopRunning(timeout):
+    return _quickfix._quickfixStopRunning(timeout)
+
 def _quickfixDestroyAcceptor(_self):
     return _quickfix._quickfixDestroyAcceptor(_self)
 
@@ -9466,7 +9498,8 @@ del _cls
 # lock, so a callback's close() raises at once rather than deadlocking a teardown that holds the lock (#111). A
 # second close() is a no-op. A transport another thread is still inside block(), poll() or start() on is not
 # deleted: close() stops it and waits, up to timeout seconds, for that call to return, and raises RuntimeError if it
-# does not (#214, #222).
+# does not (#214, #222). Nor is one still running -- started again by another thread since close()'s stop() (#241):
+# close() stops it again and waits the same way.
 import threading as _threading
 import time as _time
 
@@ -9487,7 +9520,8 @@ def _quickfixClose(self, timeout=15.0):
         self._quickfixClosed = True
         return
       if _time.monotonic() >= deadline:
-        raise RuntimeError('transport still inside block(), poll() or start() after %g s; not closed' % timeout)
+        raise RuntimeError('transport still running, or inside block(), poll() or start(), after %g s; not closed'
+                           % timeout)
       _time.sleep(0.02)
 
 Initiator.close = _quickfixClose
@@ -9502,10 +9536,11 @@ Acceptor.close = _quickfixClose
 # cleanly, simply run the destroy from here instead, once. The teardown is the internal destroy, not close():
 # close() refuses inside a callback (#207), and a GC can fire this finalizer while an unrelated transport's callback
 # is on the thread's stack, where close() would refuse and leave the crash. The internal destroy refuses only an
-# active block() -- which a collectable transport cannot be -- clears the proxy pointer before the delete (so the
-# __swig_destroy__ that still follows is a no-op) and is idempotent, so a prior close() (_quickfixClosed) or a
-# half-constructed proxy (no C++ pointer) makes it a no-op. _destroy is bound at definition so a finalizer running
-# at interpreter exit, with the module globals part torn down, still finds it; try/except so it cannot raise there.
+# active block() or a running transport -- neither of which is collectable, the call or the pin (#241) holding it --
+# clears the proxy pointer before the delete (so the __swig_destroy__ that still follows is a no-op) and is
+# idempotent, so a prior close() (_quickfixClosed) or a half-constructed proxy (no C++ pointer) makes it a no-op.
+# _destroy is bound at definition so a finalizer running at interpreter exit, with the module globals part torn down,
+# still finds it; try/except so it cannot raise there.
 # Acceptors only: an initiator's destructor calls no onLogout, and a logged-on initiator can be dropped with none.
 def _quickfixAcceptorDel(self, _destroy=_quickfixDestroyAcceptor):
   try:
@@ -9517,6 +9552,31 @@ def _quickfixAcceptorDel(self, _destroy=_quickfixDestroyAcceptor):
     pass
 
 Acceptor.__del__ = _quickfixAcceptorDel
+
+# A transport left running at exit -- started and never stopped, or a threaded initiator polled and never stopped --
+# is stopped here, before finalization, while its threads can still call back into Python (#241). It is pinned until
+# then (QuickfixRunning), so finalization never frees it under those threads. Registered at import, so it runs after
+# any atexit hook a program registers once it has imported quickfix, which may still use its transports; Python runs
+# atexit hooks only once every non-daemon thread has ended. Each stop() is the graceful one, which sends the Logout
+# and waits for the peer's, as stop() does; the hook waits _quickfixExitStopTimeout seconds for them all at most, and
+# reports any transport still stopping then -- one whose callback has not returned -- leaving it to the process.
+import atexit as _atexit
+import sys as _sys
+
+_quickfixExitStopTimeout = 30.0
+
+def _quickfixStopRunningAtExit():
+  try:
+    timeout = float(_quickfixExitStopTimeout)
+    left = _quickfixStopRunning(timeout)
+    if left:
+      _sys.stderr.write('quickfix: %d running transport(s) still stopping at exit after %g s; left to the process\n'
+                        % (left, timeout))
+      _sys.stderr.flush()
+  except BaseException:
+    pass
+
+_atexit.register(_quickfixStopRunningAtExit)
 
 
 import quickfix
