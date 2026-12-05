@@ -99,7 +99,11 @@ public class ThreadedSocketInitiator extends ThreadedSocketInitiatorBase impleme
     /**
      * Counted like start() and block(), so a close() on another thread waits for this call -- and for a callback
      * it is delivering -- to return before freeing the transport (#225); once close() has begun it returns false
-     * without entering the engine, which ends a {@code while (t.poll())} loop that races the close().
+     * without entering the engine, which ends a {@code while (t.poll())} loop that races the close(). The first
+     * poll() connects each session on a thread of its own, which runs until stop(), so Transports holds the
+     * initiator as start() and block() do: from the call until a stop() that stops it, a refused call letting go of
+     * nothing that still runs (#256, #234). Only the threaded initiators' poll() does: a reactor transport's runs
+     * only in the call, and a threaded acceptor's binds its listeners and starts no thread.
      */
     @Override
     public boolean poll() {
@@ -107,7 +111,12 @@ public class ThreadedSocketInitiator extends ThreadedSocketInitiatorBase impleme
             return false;
         }
         try {
-            return super.poll();
+            Object previous = Transports.enter(this);
+            try {
+                return super.poll();
+            } finally {
+                Transports.leave(this, previous);
+            }
         } finally {
             leave();
         }

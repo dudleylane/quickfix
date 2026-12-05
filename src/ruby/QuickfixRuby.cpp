@@ -2920,19 +2920,24 @@ VALUE blockWithoutGvl(std::function<VALUE()> call, Transport &transport)
 // they are all alive, deletes each one through these instead: the Ruby object
 // gives up the pointer, so its finalizer does nothing, and any later call on it
 // raises ObjectPreviouslyDeleted. One whose block() or poll() is still running
-// is not touched. The delete goes through QuickfixPins, as the finalizer's does, so
+// is not touched, nor one pinned running (#256). The delete goes through QuickfixPins, as the finalizer's does, so
 // the factories and the application it was made with are let go once it has run
 // (#201, #223).
 namespace QuickfixPins
 {
 template <class Transport> void destroyThenRelease(Transport *transport); // ../quickfix.i
 }
+namespace QuickfixRunning
+{
+bool isPinned(const void *transport); // below, after ../quickfix.i
+}
 
 template <typename Transport>
 VALUE destroyTransport(VALUE object, swig_type_info *type)
 {
   void *pointer = 0;
-  if (!SWIG_IsOK(SWIG_ConvertPtr(object, &pointer, type, 0)) || !pointer || isBlocking(pointer))
+  if (!SWIG_IsOK(SWIG_ConvertPtr(object, &pointer, type, 0)) || !pointer || isBlocking(pointer) ||
+      QuickfixRunning::isPinned(pointer))
   {
     return Qfalse;
   }
@@ -7774,6 +7779,55 @@ size_t _quickfixApplicationCount()
 {
   return QuickfixPins::applicationCount();
 }
+
+
+namespace QuickfixRunning
+{
+// The pinned transports' address => Ruby object. A GC root, made in %init.
+VALUE s_pinned = Qnil;
+
+VALUE key(const void *transport) { return ULL2NUM(reinterpret_cast<uintptr_t>(transport)); }
+
+bool isPinned(const void *transport)
+{
+  return transport && rb_hash_lookup2(s_pinned, key(transport), Qundef) != Qundef;
+}
+
+// After a poll() that ran: pins a threaded initiator it left running.
+void pinIfRunning(VALUE self, FIX::Initiator *initiator)
+{
+  if (!initiator || initiator->isStopped() ||
+      (!dynamic_cast<FIX::ThreadedSocketInitiator *>(initiator) &&
+       !dynamic_cast<FIX::ThreadedSSLSocketInitiator *>(initiator)))
+  {
+    return;
+  }
+  rb_hash_aset(s_pinned, key(initiator), self);
+}
+
+// After a stop() that ran: releases the pin once the initiator is stopped.
+void releaseIfStopped(FIX::Initiator *initiator)
+{
+  if (initiator && initiator->isStopped())
+  {
+    rb_hash_delete(s_pinned, key(initiator));
+  }
+}
+
+// Quickfix._running(transport): whether it is pinned, for the tests.
+VALUE isRunning(VALUE, VALUE object)
+{
+  void *pointer = 0;
+  if (SWIG_IsOK(SWIG_ConvertPtr(object, &pointer, SWIGTYPE_p_FIX__Initiator, 0)) && pointer)
+  {
+    return isPinned(pointer) ? Qtrue : Qfalse;
+  }
+  pointer = 0;
+  return SWIG_IsOK(SWIG_ConvertPtr(object, &pointer, SWIGTYPE_p_FIX__Acceptor, 0)) && pointer && isPinned(pointer)
+             ? Qtrue
+             : Qfalse;
+}
+} // namespace QuickfixRunning
 
 
 #include <unordered_map>
@@ -118159,6 +118213,7 @@ _wrap_Initiator_block(int argc, VALUE *argv, VALUE self) {
       // interrupt, so a routine one does not leave the transport silently unstarted.
       return Qfalse;
     }
+    QuickfixRunning::releaseIfStopped(arg1);
     redeliverKill();
   }
   return Qnil;
@@ -118203,6 +118258,7 @@ _wrap_Initiator_poll(int argc, VALUE *argv, VALUE self) {
       deliverSkippedInterrupt();
       return _wrap_Initiator_poll(argc, argv, self);
     }
+    QuickfixRunning::pinIfRunning(self, arg1);
     redeliverKill();
   }
   vresult = SWIG_From_bool(static_cast< bool >(result));
@@ -118252,6 +118308,7 @@ _wrap_Initiator_stop__SWIG_0(int argc, VALUE *argv, VALUE self) {
       }
       return Qfalse;
     }
+    QuickfixRunning::releaseIfStopped(arg1);
     redeliverKill();
   }
   return Qnil;
@@ -118292,6 +118349,7 @@ _wrap_Initiator_stop__SWIG_1(int argc, VALUE *argv, VALUE self) {
       }
       return Qfalse;
     }
+    QuickfixRunning::releaseIfStopped(arg1);
     redeliverKill();
   }
   return Qnil;
@@ -143704,6 +143762,10 @@ SWIGEXPORT void Init_quickfix(void) {
   rb_define_module_function(mQuickfix, "_destroyAcceptor", RUBY_METHOD_FUNC(destroyAcceptor), 1);
   rb_define_module_function(mQuickfix, "_initiatorBlocking", RUBY_METHOD_FUNC(isInitiatorBlocking), 1);
   rb_define_module_function(mQuickfix, "_acceptorBlocking", RUBY_METHOD_FUNC(isAcceptorBlocking), 1);
+  rb_define_module_function(mQuickfix, "_running", RUBY_METHOD_FUNC(QuickfixRunning::isRunning), 1);
+  // The pinned transports (QuickfixRunning): a root before it exists, so no GC can take it in between.
+  rb_gc_register_address(&QuickfixRunning::s_pinned);
+  QuickfixRunning::s_pinned = rb_hash_new();
   rb_define_module_function(mQuickfix, "_callbackThread", RUBY_METHOD_FUNC(callbackThread), 0);
   rb_define_module_function(mQuickfix, "_inCallback", RUBY_METHOD_FUNC(inCallback), 0);
   rb_define_module_function(mQuickfix, "_endView", RUBY_METHOD_FUNC(quickfixTestEndView), 1);

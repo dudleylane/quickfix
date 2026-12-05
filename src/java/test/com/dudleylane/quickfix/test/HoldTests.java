@@ -32,6 +32,10 @@ public class HoldTests {
         }
     }
 
+    static boolean poll(Object transport) {
+        return transport instanceof Initiator initiator ? initiator.poll() : ((Acceptor) transport).poll();
+    }
+
     static void stop(Object transport, boolean force) {
         if (transport instanceof Initiator initiator) {
             initiator.stop(force);
@@ -106,6 +110,52 @@ public class HoldTests {
                 } finally {
                     transport.close();
                     blocker.join(10000);
+                }
+            }
+        }
+    }
+
+    /**
+     * #256: a threaded initiator's first poll() connects each session on a thread of its own, which runs until stop(),
+     * and nothing held the initiator once poll() returned: dropped, it was finalized and freed under that thread. It is
+     * held, as start() holds it, until a stop() that stops it; a poll() after that starts nothing, and holds nothing. A
+     * reactor transport's poll() runs only in the call, and a threaded acceptor's binds its listeners and starts no
+     * thread: neither is held between polls.
+     */
+    public void testAThreadedInitiatorThatPollStartedIsHeldUntilStopped() throws Exception {
+        for (String kind : Fixture.TRANSPORTS) {
+            for (boolean acceptor : new boolean[] {true, false}) {
+                String what = kind + (acceptor ? "Acceptor" : "Initiator") + ", poll()";
+                int port = Fixture.freePort();
+                Fixture.Recorder app = new Fixture.Recorder();
+                AutoCloseable transport = make(kind, acceptor, app, port);
+                if (acceptor || !kind.startsWith("Threaded")) {
+                    try {
+                        poll(transport);
+                        Check.isTrue(!isStopped(transport), what + ": running");
+                        Check.isTrue(!held(transport), what + ": not held between polls");
+                    } finally {
+                        transport.close();
+                    }
+                    continue;
+                }
+                AutoCloseable peer =
+                    make(kind.contains("SSL") ? "SSLSocket" : "Socket", true, new Fixture.Recorder(), port);
+                try {
+                    Fixture.start(peer);
+                    Check.isTrue(!poll(transport), what + ": returns false, its connection thread running");
+                    Check.isTrue(Check.eventually(20, () -> app.logons.get() > 0), what + ": logged on");
+                    Check.isTrue(held(transport), what + ": held while its connection thread runs");
+                    Check.isTrue(!poll(transport), what + ": a later poll() returns false");
+                    Check.isTrue(held(transport), what + ": still held after a later poll()");
+                    stop(transport, false);
+                    Check.isTrue(isStopped(transport), what + ": stopped");
+                    Check.isTrue(!held(transport), what + ": let go by the stop()");
+                    Check.isTrue(!poll(transport), what + ": a poll() after the stop() starts nothing");
+                    Check.isTrue(isStopped(transport) && !held(transport), what + ": still stopped, and not held");
+                } finally {
+                    transport.close();
+                    peer.close();
                 }
             }
         }

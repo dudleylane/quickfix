@@ -11,13 +11,15 @@ import java.util.concurrent.ConcurrentHashMap;
  * is held here, and a shutdown hook stops those still held. The hook waits for each to stop, so a callback must not
  * call System.exit (see Application).
  *
- * A transport is held while a start() or block() is in progress on it, while it runs, and after a stop() made on one
- * of its own threads, in a callback: that stop() cannot join the thread it runs on, which goes on using the transport
+ * A transport is held while a start() or block() is in progress on it -- or a threaded initiator's poll(), the first
+ * of which connects each session on a thread of its own (#256) -- while it runs, and after a stop() made on one of
+ * its own threads, in a callback: that stop() cannot join the thread it runs on, which goes on using the transport
  * (#255), so the transport stays held until a stop() made elsewhere -- which joins every thread before it returns
  * (#174) -- or the hook (#262). Each step decides under one lock, from the calls in progress and the transport's
- * state: a refused start() or block() cannot let go of a run another call made, nor a stop() of one that a start()
- * on another thread has just begun (#234). That lock is never held across a call into the engine that can block or
- * call back, so a callback may start or stop any transport.
+ * state: a refused call cannot let go of a run another call made, nor a stop() of one that a call on another
+ * thread has just begun (#234). That lock is never held across a call into the engine that can block or call back,
+ * so a callback may start or stop any transport. A reactor transport's poll() runs only in the call, and a threaded
+ * acceptor's starts no thread: neither is counted, and neither holds the transport between polls.
  */
 final class Transports {
     // Guards the hold: running's changes, and the state below. Not Transports.class, which free() holds while a
@@ -25,23 +27,25 @@ final class Transports {
     private static final Object lock = new Object();
     // The transports held: a concurrent set, which the hook, and the tests through reflection, read as it is.
     private static final Set<Object> running = ConcurrentHashMap.newKeySet();
-    // The start() and block() calls in progress on each transport.
+    // The calls in progress on each transport that may leave it running: start(), block(), a threaded initiator's
+    // poll().
     private static final Map<Object, Integer> calls = new HashMap<>();
-    // Numbers each start() or block() and each stop() made on a transport's own thread, in the order they began, so
-    // that a stop() made elsewhere can tell the threads it has joined from those of a run begun since.
+    // Numbers each of those calls and each stop() made on a transport's own thread, in the order they began, so that
+    // a stop() made elsewhere can tell the threads it has joined from those of a run begun since.
     private static long sequence;
-    // Per transport held: the number of its latest start() or block(), and that of its latest stop() made on one of
-    // its own threads, until a stop() made elsewhere has joined that thread.
+    // Per transport held: the number of its latest such call, and that of its latest stop() made on one of its own
+    // threads, until a stop() made elsewhere has joined that thread.
     private static final Map<Object, Long> begun = new HashMap<>();
     private static final Map<Object, Long> left = new HashMap<>();
     // Guarded by Transports.class. Once the hook has stopped the transports the JVM is exiting, and a transport
     // freed then would be freed under the C++ runtime's own teardown: close() leaves it to the process.
     private static boolean exiting;
 
-    // The transport whose start() or block() this thread is inside, if any. A stop() from a callback that the call
-    // delivers on this thread leaves the transport to that call's way out (#222): the engine leaves no thread running
-    // for it -- block() records none, and a stop() from the initialization or from a restart's drain cancels the start
-    // or belongs to the stop being finished -- but the call may still go on to run the transport.
+    // The transport whose start(), block() or counted poll() this thread is inside, if any. A stop() from a callback
+    // that the call delivers on this thread leaves the transport to that call's way out (#222): the engine leaves no
+    // thread running for it -- block() records none, poll()'s caller is not one of the transport's own threads, so a
+    // stop() there joins them, and a stop() from the initialization or from a restart's drain cancels the start or
+    // belongs to the stop being finished -- but the call may still go on to run the transport.
     private static final ThreadLocal<Object> starting = new ThreadLocal<>();
 
     // What stopping() returns for a stop() whose way out decides nothing.
@@ -53,7 +57,10 @@ final class Transports {
 
     private Transports() {}
 
-    /** On the way into start() or block(): holds the transport for the call. Pass the result to leave(). */
+    /**
+     * On the way into start(), block() or a threaded initiator's poll(): holds the transport for the call. Pass the
+     * result to leave().
+     */
     static Object enter(Object transport) {
         synchronized (lock) {
             calls.merge(transport, 1, Integer::sum);
@@ -66,8 +73,8 @@ final class Transports {
     }
 
     /**
-     * On the way out of start() or block(), refused or not, in a finally: lets the transport go if no other call is
-     * in progress, it is stopped, and no thread a stop() could not join is left on it.
+     * On the way out of such a call, refused or not, in a finally: lets the transport go if no other call is in
+     * progress, it is stopped, and no thread a stop() could not join is left on it.
      */
     static void leave(Object transport, Object previous) {
         if (previous == null) {
@@ -118,7 +125,7 @@ final class Transports {
         synchronized (lock) {
             // Made elsewhere: the engine has joined every thread of the run it stopped, a left one included, before
             // returning (#255). That is every thread held for before this stop() began, and every one since, unless a
-            // start() or block() has begun since too, whose run this stop() may not have stopped.
+            // start(), block() or counted poll() has begun since too, whose run this stop() may not have stopped.
             Long mark = left.get(transport);
             if (mark != null && (mark <= before || begun.getOrDefault(transport, 0L) <= before)) {
                 left.remove(transport);
@@ -139,7 +146,7 @@ final class Transports {
         }
     }
 
-    // Under lock, with no start() or block() in progress on the transport. isStopped() only reads a flag.
+    // Under lock, with no counted call in progress on the transport. isStopped() only reads a flag.
     private static void releaseIfIdle(Object transport) {
         if (!left.containsKey(transport) && isStopped(transport)) {
             running.remove(transport);

@@ -65,6 +65,9 @@ QUICKFIX_RUBY_EXCEPTION
 
 // block() runs the transport until it is stopped, so Ruby gets a way to end it:
 // Thread#kill, or the threads being terminated at exit, stops the transport.
+// That stop() is made by blockWithoutGvl's own thread, not through stop()'s
+// wrapper, so the pin of an initiator a poll() had left running (#256) is
+// released here, once block() has returned with it stopped.
 %exception FIX::Initiator::block
 {
   QuickfixCaught caught;
@@ -91,6 +94,7 @@ QUICKFIX_RUBY_EXCEPTION
     // interrupt, so a routine one does not leave the transport silently unstarted.
     return Qfalse;
   }
+  QuickfixRunning::releaseIfStopped(arg1);
   redeliverKill();
 }
 
@@ -132,6 +136,7 @@ QUICKFIX_RUBY_EXCEPTION
 // raise, or clears a benign interrupt, at the loop edge, and the next attempt runs GVL-released, where
 // the dispatcher runs and the join completes. Not block()'s unblock path -- stop() needs no stopper
 // thread and must not set WithoutGvl::unblocked, which withGvl reads to drop callbacks on the thread.
+// A stop() that ran releases the pin of an initiator it left stopped (#256), with the GVL held since it returned.
 %exception FIX::Initiator::stop
 {
   QuickfixCaught caught;
@@ -152,6 +157,7 @@ QUICKFIX_RUBY_EXCEPTION
     }
     return Qfalse;
   }
+  QuickfixRunning::releaseIfStopped(arg1);
   redeliverKill();
 }
 
@@ -186,6 +192,11 @@ QUICKFIX_RUBY_EXCEPTION
 // arg1 is the FIX::Initiator*/FIX::Acceptor* that destroyTransport and _*Blocking also test by.
 // A skipped poll() is tried again as the generic wrapper tries any call (#228); the registration ends with the
 // skipped attempt, and the next attempt registers again.
+// A threaded initiator's first poll() starts connection threads that outlive the call, so once it has run, the
+// initiator is pinned if it is left running (#256; QuickfixRunning, below). Not inside the call's registration,
+// where a raise from Ruby's C API would skip its destructor, but with the GVL held since the call returned, so no
+// close() on another thread can have deleted the initiator in between. A refused or raising poll() pins nothing,
+// and leaves the pin as it was.
 %exception FIX::Initiator::poll
 {
   QuickfixCaught caught;
@@ -208,6 +219,7 @@ QUICKFIX_RUBY_EXCEPTION
     deliverSkippedInterrupt();
     return $wrapname(argc, argv, self);
   }
+  QuickfixRunning::pinIfRunning(self, arg1);
   redeliverKill();
 }
 
@@ -653,19 +665,24 @@ VALUE blockWithoutGvl(std::function<VALUE()> call, Transport &transport)
 // they are all alive, deletes each one through these instead: the Ruby object
 // gives up the pointer, so its finalizer does nothing, and any later call on it
 // raises ObjectPreviouslyDeleted. One whose block() or poll() is still running
-// is not touched. The delete goes through QuickfixPins, as the finalizer's does, so
+// is not touched, nor one pinned running (#256). The delete goes through QuickfixPins, as the finalizer's does, so
 // the factories and the application it was made with are let go once it has run
 // (#201, #223).
 namespace QuickfixPins
 {
 template <class Transport> void destroyThenRelease(Transport *transport); // ../quickfix.i
 }
+namespace QuickfixRunning
+{
+bool isPinned(const void *transport); // below, after ../quickfix.i
+}
 
 template <typename Transport>
 VALUE destroyTransport(VALUE object, swig_type_info *type)
 {
   void *pointer = 0;
-  if (!SWIG_IsOK(SWIG_ConvertPtr(object, &pointer, type, 0)) || !pointer || isBlocking(pointer))
+  if (!SWIG_IsOK(SWIG_ConvertPtr(object, &pointer, type, 0)) || !pointer || isBlocking(pointer) ||
+      QuickfixRunning::isPinned(pointer))
   {
     return Qfalse;
   }
@@ -1407,6 +1424,70 @@ VALUE quickfixTestEndView(VALUE, VALUE view) { return quickfixEndView(view) ? Qt
 
 %include ../quickfix.i
 
+// #256: a threaded initiator's first poll() connects each session on a thread of its own, which runs on, using the
+// initiator, until stop(). A transport start() runs is held by the Ruby thread whose block() runs it; a polled one
+// was held only by the script's references, and once the script dropped it, the GC freed it under those threads. A
+// threaded initiator a poll() has left running is pinned here: its Ruby object, in a Hash the GC marks, keyed by the
+// FIX::Initiator * that destroyTransport and the blocking registry test by. poll()'s wrapper pins it once the call
+// has run, and stop()'s releases it once stopped, as does block()'s (whose interrupted thread is stopped by a thread
+// of blockWithoutGvl's, not through stop()'s wrapper). Each reads isStopped() through the C++ pointer, not the
+// wrapped method, which would let the GVL go, and changes the Hash before the GVL is let go again, so the steps never
+// interleave: a stop() whose release lands after another thread has polled the initiator again leaves it pinned,
+// and a poll() a stop() has already undone pins nothing -- as Python's #241 does under the GIL. A stop() never runs
+// on a threaded transport's own thread here, whose callbacks run on the dispatcher, where stop() raises (#111), so
+// a stop() that returns has joined the threads. destroyTransport refuses a pinned transport; #close and the at_exit
+// hook stop it first, which releases it. A reactor transport's poll() runs only in the call, and a threaded
+// acceptor's binds its listeners and starts no thread: neither is pinned.
+%{
+namespace QuickfixRunning
+{
+// The pinned transports' address => Ruby object. A GC root, made in %init.
+VALUE s_pinned = Qnil;
+
+VALUE key(const void *transport) { return ULL2NUM(reinterpret_cast<uintptr_t>(transport)); }
+
+bool isPinned(const void *transport)
+{
+  return transport && rb_hash_lookup2(s_pinned, key(transport), Qundef) != Qundef;
+}
+
+// After a poll() that ran: pins a threaded initiator it left running.
+void pinIfRunning(VALUE self, FIX::Initiator *initiator)
+{
+  if (!initiator || initiator->isStopped() ||
+      (!dynamic_cast<FIX::ThreadedSocketInitiator *>(initiator) &&
+       !dynamic_cast<FIX::ThreadedSSLSocketInitiator *>(initiator)))
+  {
+    return;
+  }
+  rb_hash_aset(s_pinned, key(initiator), self);
+}
+
+// After a stop() that ran: releases the pin once the initiator is stopped.
+void releaseIfStopped(FIX::Initiator *initiator)
+{
+  if (initiator && initiator->isStopped())
+  {
+    rb_hash_delete(s_pinned, key(initiator));
+  }
+}
+
+// Quickfix._running(transport): whether it is pinned, for the tests.
+VALUE isRunning(VALUE, VALUE object)
+{
+  void *pointer = 0;
+  if (SWIG_IsOK(SWIG_ConvertPtr(object, &pointer, SWIGTYPE_p_FIX__Initiator, 0)) && pointer)
+  {
+    return isPinned(pointer) ? Qtrue : Qfalse;
+  }
+  pointer = 0;
+  return SWIG_IsOK(SWIG_ConvertPtr(object, &pointer, SWIGTYPE_p_FIX__Acceptor, 0)) && pointer && isPinned(pointer)
+             ? Qtrue
+             : Qfalse;
+}
+} // namespace QuickfixRunning
+%}
+
 %{
 #include <unordered_map>
 #include <unordered_set>
@@ -1966,6 +2047,10 @@ QUICKFIX_RUBY_EXIT_ON_ERROR(FIX::LogFactory::destroy)
   rb_define_module_function(mQuickfix, "_destroyAcceptor", RUBY_METHOD_FUNC(destroyAcceptor), 1);
   rb_define_module_function(mQuickfix, "_initiatorBlocking", RUBY_METHOD_FUNC(isInitiatorBlocking), 1);
   rb_define_module_function(mQuickfix, "_acceptorBlocking", RUBY_METHOD_FUNC(isAcceptorBlocking), 1);
+  rb_define_module_function(mQuickfix, "_running", RUBY_METHOD_FUNC(QuickfixRunning::isRunning), 1);
+  // The pinned transports (QuickfixRunning): a root before it exists, so no GC can take it in between.
+  rb_gc_register_address(&QuickfixRunning::s_pinned);
+  QuickfixRunning::s_pinned = rb_hash_new();
   rb_define_module_function(mQuickfix, "_callbackThread", RUBY_METHOD_FUNC(callbackThread), 0);
   rb_define_module_function(mQuickfix, "_inCallback", RUBY_METHOD_FUNC(inCallback), 0);
   rb_define_module_function(mQuickfix, "_endView", RUBY_METHOD_FUNC(quickfixTestEndView), 1);
