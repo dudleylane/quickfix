@@ -272,12 +272,12 @@ one job each. That needs unprivileged user namespaces, which the stock kernel al
 step needs the host's servers, so it takes a lock in `~/.cache/quickfix-ci/` instead. The `pt`
 gate is a job of its own that runs after the others and waits for an idle machine again,
 waiving nothing, QuantLib's CI included: a timing is what load spoils. Every job
-has a time limit of about twice its longest run so far, so a hang frees its runner in an hour or two
-rather than after GitHub's six; a job cancelled at its limit is a hang to find, or a limit to
-re-measure, never a run to repeat until it passes. A pull request pushed again cancels its earlier
-runs; a run for a push to `master` or a manual run is never cancelled, and never waits behind
-another. `ut` exits 0 when a test skips, so every run of it in CI also writes a copy of its console
-report to a file, and `test/noskips.py` fails the step unless the totals there say every test
+has a time limit of about twice its longest run so far, runs beside QuantLib's CI included, so a
+hang frees its runner within four hours rather than after GitHub's six; a job cancelled at its
+limit is a hang to find, or a limit to re-measure, never a run to repeat until it passes. A pull
+request pushed again cancels its earlier runs; a run for a push to `master` or a manual run is
+never cancelled, and never waits behind another. `ut` exits 0 when a test skips, so every run of
+it in CI also writes a copy of its console report to a file, and `test/noskips.py` fails the step unless the totals there say every test
 passed: a skipped test is one CI did not run.
 
 There are four runners, `quickfix-localhost` and `quickfix-localhost-2` to `-4`. Each is a copy of
