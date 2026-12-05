@@ -5,12 +5,12 @@ import time
 import unittest
 
 
-# A transport left running between calls -- started, or a threaded initiator polled -- whose program drops it or ends
-# without stopping it (#241). Its engine threads use it until a stop() joins them, but the binding held it only
-# through the program's references: when the last went, by a drop or at exit, the transport was freed under those
-# threads (ASan: heap-use-after-free; SIGSEGV, SIGABRT or "double free" without it). The binding now holds a running
-# transport until a stop() releases it, and its atexit hook stops one still running at exit, gracefully, waiting a
-# bounded time. Each case runs in a process of its own; RunningChild.py describes them.
+# A transport left running between calls -- started, blocked, or a threaded initiator polled -- whose program drops it
+# or ends without stopping it (#241, #263). Its engine threads use it until a stop() joins them, but the binding held
+# it only through the program's references: when the last went, by a drop or at exit, the transport was freed under
+# those threads (ASan: heap-use-after-free; SIGSEGV, SIGABRT or "double free" without it). The binding now holds a
+# running transport until a stop() releases it, and its atexit hook stops one still running at exit, gracefully,
+# waiting a bounded time. Each case runs in a process of its own; RunningChild.py describes them.
 class RunningTestCase(unittest.TestCase):
 
     def child(self, mode, kind, how='start'):
@@ -91,6 +91,56 @@ class RunningTestCase(unittest.TestCase):
         self.assertIn('callback_done=True', output)
         self.assertIn('alive_after_drop=True', output)
         self.assertIn('stopped_at_exit=True', output)
+
+    # A threaded acceptor's block() returns once its listeners are started, the acceptor running (#263).
+    def test_a_blocked_threaded_acceptor_dropped(self):
+        self.dropped('threaded_acceptor', 'block')
+
+    def test_a_blocked_threaded_acceptor_at_exit(self):
+        self.exited('threaded_acceptor', 'block')
+
+    def test_a_stopped_blocked_threaded_acceptor_is_released(self):
+        output, _ = self.child('stop_then_drop', 'threaded_acceptor', 'block')
+        self.assertIn('block_returned_running=True', output)
+        self.assertIn('stopped=True', output)
+        self.assertIn('alive_after_drop=False', output)
+
+    def test_a_stop_from_a_connection_threads_callback_leaves_a_blocked_transport_held(self):
+        # That stop() cannot join the connection thread it runs on, which runs on in the callback; a threaded
+        # initiator's block() returns meanwhile. It pins the transport until a stop() made elsewhere -- here the exit
+        # hook's -- has joined that thread (#263).
+        for kind in ('threaded_initiator', 'threaded_acceptor'):
+            with self.subTest(kind=kind):
+                output, _ = self.child('callback_stop_linger', kind, 'block')
+                self.assertIn('stopped_in_callback=True', output)
+                self.assertIn('pinned_before_drop=True', output)
+                self.assertIn('alive_after_drop=True', output)
+                self.assertIn('callback_done=True', output)
+                self.assertIn('stopped_at_exit=True', output)
+
+    def test_a_stop_from_a_connection_threads_callback_pins_before_block_returns(self):
+        # The stop() joins a second session's thread, busy in a callback for 4 s, so block() -- which returns once it
+        # sees the initiator stopped -- returns long before that stop() does. The pin is taken before the engine
+        # stops anything, so block() never returns with the transport held by nothing but that call (#263).
+        output, _ = self.child('race', 'threaded_initiator', 'block')
+        self.assertIn('busy_started=True', output)
+        self.assertIn('block_returned=True', output)
+        self.assertIn('stop_returned_before_block=False', output)  # the window this is about: block() came first
+        self.assertIn('pinned_at_block_return=True', output)
+        self.assertIn('alive_after_drop=True', output)
+        self.assertIn('callback_done=True', output)
+        self.assertIn('stopped_at_exit=True', output)
+
+    def test_a_stop_from_a_callback_on_the_block_callers_thread_does_not_pin(self):
+        # A reactor transport's block() delivers its callbacks on the caller's thread. A stop() from one of them ends
+        # that call, after which nothing of the transport runs: it is not pinned, and the drop frees it (#263).
+        for kind in ('acceptor', 'initiator'):
+            with self.subTest(kind=kind):
+                output, _ = self.child('callback_stop', kind, 'block')
+                self.assertIn('stopped_in_callback=True', output)
+                self.assertIn('block_returned=True', output)
+                self.assertIn('pinned_before_drop=False', output)
+                self.assertIn('alive_after_drop=False', output)
 
     def test_a_callback_parked_at_exit_delays_the_exit_by_the_bound_only(self):
         for kind in ('acceptor', 'threaded_acceptor'):

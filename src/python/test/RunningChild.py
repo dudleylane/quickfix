@@ -1,14 +1,22 @@
-# Run by RunningTestCase in a process of its own (#241): a transport left running between calls -- started, or a
-# threaded initiator polled -- whose program drops it or ends without stopping it. A raw socket is the other end of
-# its one FIX.4.2 session; the transport logs on to it. argv: mode, kind, how.
+# Run by RunningTestCase in a process of its own (#241, #263): a transport left running between calls -- started,
+# blocked, or a threaded initiator polled -- whose program drops it or ends without stopping it. A raw socket is the
+# other end of its one FIX.4.2 session (two, in race); the transport logs on to it. argv: mode, kind, how.
 #   kind  acceptor, threaded_acceptor, initiator or threaded_initiator
-#   how   start, or poll (threaded_initiator only: its first poll() connects on a thread of its own)
-#   mode  drop            the last reference is dropped and collected; the session must still answer a TestRequest
-#         exit            the program ends with the transport running
-#         stop_then_drop  stopped first, so the drop collects it
-#         refused_start   a second start() is refused, which must leave the transport held
-#         callback_stop   onLogon stops the transport from its own thread, which must leave it held
-#         parked          onLogon never returns; the exit hook gives up on its stop() after 2 s
+#   how   start; poll (threaded_initiator only: its first poll() connects on a thread of its own); or block, which a
+#         threaded acceptor's returns at once, the acceptor running, and any other kind's runs on a thread of the
+#         script's until the transport is stopped
+#   mode  drop                  the last reference is dropped and collected; the session must still answer a TestRequest
+#         exit                  the program ends with the transport running
+#         stop_then_drop        stopped first, so the drop collects it
+#         refused_start         a second start() is refused, which must leave the transport held
+#         callback_stop         onLogon stops the transport from its own thread, which must leave it held -- unless
+#                               that thread is the block() caller's, whose call then returns: nothing runs on
+#         callback_stop_linger  as callback_stop, but the callback runs on for 2 s after its stop(), while the
+#                               script drops the transport
+#         race                  threaded_initiator, block: two sessions; session 2's fromAdmin is busy for 4 s, then
+#                               session 1's stops the initiator, whose onStop() must join session 2's thread -- so
+#                               block() returns long before that stop() does, and the script drops the transport then
+#         parked                onLogon never returns; the exit hook gives up on its stop() after 2 s
 # The binding's atexit hook stops a transport still running at exit. Python runs atexit hooks last registered first,
 # and this script registers its own before importing quickfix, so its own runs after the binding's and reports what
 # that one left: whether the transport is stopped, and whether the peer got its Logout.
@@ -46,17 +54,27 @@ if mode == 'parked':
 logged_on = threading.Event()
 parked = threading.Event()
 callback_done = threading.Event()
+stopped_in_callback = threading.Event()
+busy_started = threading.Event()
+logons = []
+times = {}
 transport = None
+blocker = None
 
 
 class App(fix.Application):
     def onCreate(self, sessionID): pass
 
     def onLogon(self, sessionID):
-        logged_on.set()
-        if mode == 'callback_stop':
-            transport.stop(True)  # on the transport's own thread: its reactor's, or a connection's
+        logons.append(sessionID.toString())
+        if mode != 'race' or len(logons) == 2:
+            logged_on.set()
+        if mode in ('callback_stop', 'callback_stop_linger'):
+            transport.stop(True)  # on the transport's own thread: its reactor's, a connection's, or block()'s caller's
             say('stopped_in_callback=%s' % transport.isStopped())
+            stopped_in_callback.set()
+            if mode == 'callback_stop_linger':
+                time.sleep(2)  # still in the callback, on the engine's thread, while the script drops the transport
             callback_done.set()
         elif mode == 'parked':
             parked.set()
@@ -65,7 +83,20 @@ class App(fix.Application):
 
     def onLogout(self, sessionID): pass
     def toAdmin(self, message, sessionID): pass
-    def fromAdmin(self, message, sessionID): pass
+
+    def fromAdmin(self, message, sessionID):
+        if mode != 'race' or message.getHeader().getField(35) != '1':
+            return
+        if sessionID.getSenderCompID().getValue() == 'INI2':
+            busy_started.set()
+            time.sleep(4)  # session 2's connection thread, busy in a callback: the stop() below must join it
+            return
+        times['stop_called'] = time.monotonic()
+        transport.stop(True)  # on session 1's connection thread, while block() runs on the script's
+        times['stop_returned'] = time.monotonic()
+        time.sleep(2)  # the callback runs on after its stop()
+        callback_done.set()
+
     def toApp(self, message, sessionID): pass
     def fromApp(self, message, sessionID): pass
 
@@ -142,10 +173,12 @@ else:
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(('127.0.0.1', port))
-    listener.listen(1)
+    listener.listen(2)
     config = (f'[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort={port}\n'
               'NonStopSession=Y\nUseDataDictionary=N\nHeartBtInt=30\nReconnectInterval=30\n'
               '[SESSION]\nBeginString=FIX.4.2\nSenderCompID=INI\nTargetCompID=ACC\n')
+    if mode == 'race':
+        config += '[SESSION]\nBeginString=FIX.4.2\nSenderCompID=INI2\nTargetCompID=ACC2\n'
 settings = fix.SessionSettings()
 settings.setFromString(config)
 made = {'acceptor': fix.SocketAcceptor, 'threaded_acceptor': fix.ThreadedSocketAcceptor,
@@ -154,6 +187,12 @@ transport = made(App(), fix.MemoryStoreFactory(), settings, fix.ScreenLogFactory
 transport_ref = weakref.ref(transport)
 if how == 'start':
     transport.start()
+elif how == 'block' and kind == 'threaded_acceptor':
+    transport.block()  # returns once its listeners are started
+    say('block_returned_running=%s' % (not transport.isStopped()))
+elif how == 'block':
+    blocker = threading.Thread(target=transport.block, daemon=True)
+    blocker.start()
 else:
     transport.poll()
 
@@ -171,11 +210,17 @@ if kind.endswith('acceptor'):
     peer.send('A', (98, '0'), (108, '30'))
 else:
     listener.settimeout(20)
-    sock, _ = listener.accept()
-    peer = Peer(sock, 'ACC', 'INI')
-    peer.run()
-    assert peer.wait_for(b'\x0135=A\x01', 20), 'no Logon from the initiator'
-    peer.send('A', (98, '0'), (108, '30'))
+    peers = {}
+    for _ in range(2 if mode == 'race' else 1):
+        sock, _ = listener.accept()
+        one = Peer(sock, 'ACC', 'INI')
+        one.run()
+        assert one.wait_for(b'\x0135=A\x01', 20), 'no Logon from the initiator'
+        if b'\x0149=INI2\x01' in one.received:
+            one.me, one.them = 'ACC2', 'INI2'
+        one.send('A', (98, '0'), (108, '30'))
+        peers[one.them] = one
+    peer = peers['INI']
 say('logged_on=%s' % logged_on.wait(20))
 
 if mode == 'refused_start':
@@ -191,11 +236,30 @@ if mode == 'callback_stop':
     # Not until the callback is done: isStopped() turns true inside its stop(), whose frame holds the transport, and
     # the callback still reads the global this script is about to delete.
     say('callback_done=%s' % callback_done.wait(20))
+    if blocker is not None:
+        blocker.join(20)
+        say('block_returned=%s' % (not blocker.is_alive()))
     time.sleep(0.2)
+if mode == 'callback_stop_linger':
+    say('stopped_in_callback_seen=%s' % stopped_in_callback.wait(20))
+    if blocker is not None:
+        blocker.join(20)
+        say('block_returned=%s' % (not blocker.is_alive()))
+if mode == 'race':
+    peers['INI2'].send('1', (112, 'busy'))
+    say('busy_started=%s' % busy_started.wait(10))
+    peer.send('1', (112, 'race'))
+    blocker.join(30)
+    # Read at once, before anything else can change it: block() has returned, the initiator stopped.
+    pinned = fix._quickfixRunning(transport)
+    say('block_returned=%s' % (not blocker.is_alive()))
+    say('pinned_at_block_return=%s' % pinned)
+    say('stop_returned_before_block=%s' % ('stop_returned' in times))
 if mode == 'parked':
     say('parked=%s' % parked.wait(20))
 
-if mode in ('drop', 'stop_then_drop', 'refused_start', 'callback_stop'):
+if mode in ('drop', 'stop_then_drop', 'refused_start', 'callback_stop', 'callback_stop_linger', 'race'):
+    say('pinned_before_drop=%s' % fix._quickfixRunning(transport))
     del transport
     for _ in range(3):
         gc.collect()
@@ -205,5 +269,8 @@ if mode in ('drop', 'stop_then_drop', 'refused_start', 'callback_stop'):
         peer.send('1', (112, 'after_drop'))
         say('answered_after_drop=%s' % peer.wait_for(b'\x01112=after_drop\x01', 10))
         time.sleep(1.5)  # the reactor's timer, and the connection threads, run on whatever the drop freed
+    if mode in ('callback_stop_linger', 'race'):
+        say('callback_done=%s' % callback_done.wait(20))
+        time.sleep(1.5)  # the callback has returned into the engine, on whatever the drop freed
 
 say('main_ends')

@@ -66,8 +66,10 @@ QUICKFIX_RUBY_EXCEPTION
 // block() runs the transport until it is stopped, so Ruby gets a way to end it:
 // Thread#kill, or the threads being terminated at exit, stops the transport.
 // That stop() is made by blockWithoutGvl's own thread, not through stop()'s
-// wrapper, so the pin of an initiator a poll() had left running (#256) is
-// released here, once block() has returned with it stopped.
+// wrapper, so once block() has returned, the transport is pinned if it is left
+// running -- a threaded acceptor's block() returns once its listeners are
+// started (#263) -- and otherwise its pin, if a poll() had left it running
+// (#256), is released (QuickfixRunning, below).
 %exception FIX::Initiator::block
 {
   QuickfixCaught caught;
@@ -94,7 +96,7 @@ QUICKFIX_RUBY_EXCEPTION
     // interrupt, so a routine one does not leave the transport silently unstarted.
     return Qfalse;
   }
-  QuickfixRunning::releaseIfStopped(arg1);
+  QuickfixRunning::settleAfterBlock(self, arg1);
   redeliverKill();
 }
 
@@ -124,6 +126,7 @@ QUICKFIX_RUBY_EXCEPTION
     // interrupt, so a routine one does not leave the transport silently unstarted.
     return Qfalse;
   }
+  QuickfixRunning::settleAfterBlock(self, arg1);
   redeliverKill();
 }
 
@@ -136,7 +139,7 @@ QUICKFIX_RUBY_EXCEPTION
 // raise, or clears a benign interrupt, at the loop edge, and the next attempt runs GVL-released, where
 // the dispatcher runs and the join completes. Not block()'s unblock path -- stop() needs no stopper
 // thread and must not set WithoutGvl::unblocked, which withGvl reads to drop callbacks on the thread.
-// A stop() that ran releases the pin of an initiator it left stopped (#256), with the GVL held since it returned.
+// A stop() that ran releases the pin of a transport it left stopped (#256, #263), with the GVL held since it returned.
 %exception FIX::Initiator::stop
 {
   QuickfixCaught caught;
@@ -181,6 +184,7 @@ QUICKFIX_RUBY_EXCEPTION
     }
     return Qfalse;
   }
+  QuickfixRunning::releaseIfStopped(arg1);
   redeliverKill();
 }
 
@@ -665,9 +669,9 @@ VALUE blockWithoutGvl(std::function<VALUE()> call, Transport &transport)
 // they are all alive, deletes each one through these instead: the Ruby object
 // gives up the pointer, so its finalizer does nothing, and any later call on it
 // raises ObjectPreviouslyDeleted. One whose block() or poll() is still running
-// is not touched, nor one pinned running (#256). The delete goes through QuickfixPins, as the finalizer's does, so
-// the factories and the application it was made with are let go once it has run
-// (#201, #223).
+// is not touched, nor one pinned running (#256, #263). The delete goes through
+// QuickfixPins, as the finalizer's does, so the factories and the application it
+// was made with are let go once it has run (#201, #223).
 namespace QuickfixPins
 {
 template <class Transport> void destroyThenRelease(Transport *transport); // ../quickfix.i
@@ -1424,20 +1428,23 @@ VALUE quickfixTestEndView(VALUE, VALUE view) { return quickfixEndView(view) ? Qt
 
 %include ../quickfix.i
 
-// #256: a threaded initiator's first poll() connects each session on a thread of its own, which runs on, using the
-// initiator, until stop(). A transport start() runs is held by the Ruby thread whose block() runs it; a polled one
-// was held only by the script's references, and once the script dropped it, the GC freed it under those threads. A
-// threaded initiator a poll() has left running is pinned here: its Ruby object, in a Hash the GC marks, keyed by the
-// FIX::Initiator * that destroyTransport and the blocking registry test by. poll()'s wrapper pins it once the call
-// has run, and stop()'s releases it once stopped, as does block()'s (whose interrupted thread is stopped by a thread
-// of blockWithoutGvl's, not through stop()'s wrapper). Each reads isStopped() through the C++ pointer, not the
+// #256, #263: a threaded initiator's first poll() connects each session on a thread of its own, and a threaded
+// acceptor's block() starts its listeners and returns; either way engine threads run on, using the transport, until
+// stop(). Such a transport was held only by the script's references, and once the script dropped it, the GC freed it
+// under those threads. One left running so is pinned here: its Ruby object, in a Hash the GC marks, keyed by the
+// FIX::Initiator * or FIX::Acceptor * that destroyTransport and the blocking registry test by. Once the call has run,
+// poll()'s wrapper pins a threaded initiator it left running, and block()'s any transport it left running -- start()
+// runs block() on a Ruby thread, so a started threaded acceptor is pinned too; stop()'s releases the pin once the
+// transport is stopped, as does block()'s when it returns with it stopped (its interrupted thread is stopped by a
+// thread of blockWithoutGvl's, not through stop()'s wrapper). Each reads isStopped() through the C++ pointer, not the
 // wrapped method, which would let the GVL go, and changes the Hash before the GVL is let go again, so the steps never
-// interleave: a stop() whose release lands after another thread has polled the initiator again leaves it pinned,
-// and a poll() a stop() has already undone pins nothing -- as Python's #241 does under the GIL. A stop() never runs
-// on a threaded transport's own thread here, whose callbacks run on the dispatcher, where stop() raises (#111), so
-// a stop() that returns has joined the threads. destroyTransport refuses a pinned transport; #close and the at_exit
-// hook stop it first, which releases it. A reactor transport's poll() runs only in the call, and a threaded
-// acceptor's binds its listeners and starts no thread: neither is pinned.
+// interleave: a stop() whose release lands after another thread has polled or blocked the transport again leaves it
+// pinned, and a poll() or block() a stop() has already undone pins nothing -- as Python's #241 does under the GIL. A
+// stop() never runs on a threaded transport's own thread here, whose callbacks run on the dispatcher, where stop()
+// raises (#111), so a stop() that returns has joined the threads. destroyTransport refuses a pinned transport; #close
+// and the at_exit hook stop it first, which releases it. Nothing else is left running between calls: a reactor
+// transport's poll() runs only in the call and its block() until it is stopped, a threaded initiator's block() runs
+// until it is stopped too, and a threaded acceptor's poll() binds its listeners and starts no thread.
 %{
 namespace QuickfixRunning
 {
@@ -1463,12 +1470,30 @@ void pinIfRunning(VALUE self, FIX::Initiator *initiator)
   rb_hash_aset(s_pinned, key(initiator), self);
 }
 
-// After a stop() that ran: releases the pin once the initiator is stopped.
-void releaseIfStopped(FIX::Initiator *initiator)
+// After a stop() that ran: releases the pin once the transport is stopped.
+template <class Transport> void releaseIfStopped(Transport *transport)
 {
-  if (initiator && initiator->isStopped())
+  if (transport && transport->isStopped())
   {
-    rb_hash_delete(s_pinned, key(initiator));
+    rb_hash_delete(s_pinned, key(transport));
+  }
+}
+
+// After a block() that ran: pins the transport if block() left it running -- a threaded acceptor's, which returns
+// once its listeners are started (#263) -- and otherwise releases its pin once stopped.
+template <class Transport> void settleAfterBlock(VALUE self, Transport *transport)
+{
+  if (!transport)
+  {
+    return;
+  }
+  if (transport->isStopped())
+  {
+    rb_hash_delete(s_pinned, key(transport));
+  }
+  else
+  {
+    rb_hash_aset(s_pinned, key(transport), self);
   }
 }
 

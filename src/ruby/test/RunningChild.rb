@@ -1,11 +1,18 @@
-# Run by RunningTestCase in a process of its own (#256): a threaded initiator a poll() has left running, its first
-# poll() having connected the session on a thread of its own. A raw socket is the other end of its one FIX.4.2
-# session; the initiator logs on to it. It prints what it saw as key=value lines. argv: mode.
-#   drop            the last reference is dropped and collected; the session must still answer a TestRequest
-#   exit            the program ends with the initiator running
-#   stop_then_drop  stopped first, so the drop collects it
-#   block_kill      a block() then takes the initiator over, and its thread is killed: block()'s own thread stops it
-#   kinds           which transports a poll() pins, and that a pinned one is not deleted; no peer
+# Run by RunningTestCase in a process of its own (#256, #263): a transport left running between calls -- a threaded
+# initiator a poll() has left running, its first poll() having connected the session on a thread of its own, or a
+# threaded acceptor block() has left running, its block() having started its listeners and returned. A raw socket is
+# the other end of its one FIX.4.2 session, logged on. It prints what it saw as key=value lines. argv: mode.
+#   drop                     the last reference is dropped and collected; the session must still answer a TestRequest
+#   exit                     the program ends with the initiator running
+#   stop_then_drop           stopped first, so the drop collects it
+#   block_kill               a block() then takes the initiator over, and its thread is killed: block()'s own thread
+#                            stops it
+#   kinds                    which transports a poll() pins, and that a pinned one is not deleted; no peer
+#   acceptor_drop            drop, for a threaded acceptor block() left running
+#   acceptor_exit            exit, for that acceptor
+#   acceptor_stop_then_drop  stop_then_drop, for that acceptor
+#   acceptor_start_drop      drop, for a threaded acceptor start() left running: start() runs block() on a Ruby thread
+#   blocked_kinds            block() pins each threaded acceptor, and a pinned one is not deleted; no peer
 # The binding's at_exit hook closes every transport still open at exit. Ruby runs at_exit hooks last registered
 # first, and this script registers its own before it requires quickfix, so its own runs after the binding's and
 # reports what that one left.
@@ -16,7 +23,9 @@ mode = ARGV[0]
 $peer = nil
 
 at_exit do
-	puts "peer_saw_logout=#{$peer.logout.pop(timeout: 5) == true}" if $peer && %w[drop exit].include?(mode)
+	if $peer && %w[drop exit acceptor_drop acceptor_exit acceptor_start_drop].include?(mode)
+		puts "peer_saw_logout=#{$peer.logout.pop(timeout: 5) == true}"
+	end
 	puts 'end=true'
 end
 
@@ -40,8 +49,8 @@ end
 class Peer
 	attr_reader :logout
 
-	def initialize(socket)
-		@socket, @seq, @received, @lock = socket, 1, +'', Mutex.new
+	def initialize(socket, me = 'ACC', them = 'INI')
+		@socket, @me, @them, @seq, @received, @lock = socket, me, them, 1, +'', Mutex.new
 		@changed = ConditionVariable.new
 		@logout = Queue.new
 		Thread.new { read }
@@ -49,7 +58,7 @@ class Peer
 
 	def deliver(type, *fields)
 		@lock.synchronize do
-			@socket.write(wire(type, @seq, 'ACC', 'INI', *fields))
+			@socket.write(wire(type, @seq, @me, @them, *fields))
 			@seq += 1
 		end
 	end
@@ -120,12 +129,12 @@ def acceptorSettings(name, tls)
 	settings
 end
 
-def collected?
+def collected?(kind = Quickfix::ThreadedSocketInitiator)
 	5.times do
 		GC.start(full_mark: true, immediate_sweep: true)
 		sleep 0.05
 	end
-	ObjectSpace.each_object(Quickfix::ThreadedSocketInitiator).count == 0
+	ObjectSpace.each_object(kind).count == 0
 end
 
 if mode == 'kinds'
@@ -164,6 +173,68 @@ if mode == 'kinds'
 		puts "#{name}_released=#{!Quickfix._running(transport)}"
 		transport.close
 		puts "#{name}_closed=true"
+	end
+	exit
+end
+
+if mode == 'blocked_kinds'
+	certs = File.expand_path('../../../bin/cfg/certs', __dir__)
+	serverTls = "ServerCertificateFile=#{certs}/127_0_0_1_server.crt\n" \
+		"ServerCertificateKeyFile=#{certs}/127_0_0_1_server.key\n"
+	{
+		'threaded_acceptor' => [Quickfix::ThreadedSocketAcceptor, ''],
+		'threaded_ssl_acceptor' => [Quickfix::ThreadedSSLSocketAcceptor, serverTls],
+	}.each do |name, (klass, tls)|
+		transport = klass.new(App.new, Quickfix::MemoryStoreFactory.new, acceptorSettings(name, tls))
+		transport.block
+		puts "#{name}_running=#{!transport.isStopped}"
+		puts "#{name}_pinned=#{Quickfix._running(transport)}"
+		# Running, its listener threads may use it: neither close's delete nor the at_exit hook's frees it.
+		puts "#{name}_delete_refused=#{Quickfix._destroyAcceptor(transport) == false}"
+		transport.stop
+		puts "#{name}_released=#{!Quickfix._running(transport)}"
+		transport.close
+		puts "#{name}_closed=true"
+	end
+	exit
+end
+
+if mode.start_with?('acceptor_')
+	port = freePort
+	settings = Quickfix::SessionSettings.new
+	settings.setFromString("[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=#{port}\nNonStopSession=Y\n" \
+		"UseDataDictionary=N\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC\nTargetCompID=INI\n")
+	app = App.new
+	acceptor = Quickfix::ThreadedSocketAcceptor.new(app, Quickfix::MemoryStoreFactory.new, settings)
+	if mode == 'acceptor_start_drop'
+		puts "start_thread_ended=#{!acceptor.start.join(10).nil?}"
+	else
+		acceptor.block # returns once its listeners are started
+	end
+	puts "running=#{!acceptor.isStopped}"
+	puts "pinned=#{Quickfix._running(acceptor)}"
+	socket = nil
+	200.times do
+		socket = TCPSocket.new('127.0.0.1', port)
+		break
+	rescue SystemCallError
+		sleep 0.05
+	end
+	$peer = Peer.new(socket, 'INI', 'ACC')
+	$peer.deliver('A', 98, '0', 108, '30')
+	puts "logged_on=#{app.logons.pop(timeout: 20) == true}"
+	case mode
+	when 'acceptor_drop', 'acceptor_start_drop'
+		acceptor = nil
+		puts "collected=#{collected?(Quickfix::ThreadedSocketAcceptor)}"
+		$peer.deliver('1', 112, 'after_drop')
+		puts "answered_after_drop=#{$peer.waitFor('112=after_drop', 10)}"
+	when 'acceptor_stop_then_drop'
+		acceptor.stop
+		puts "stopped=#{acceptor.isStopped}"
+		puts "released=#{!Quickfix._running(acceptor)}"
+		acceptor = nil
+		puts "collected=#{collected?(Quickfix::ThreadedSocketAcceptor)}"
 	end
 	exit
 end

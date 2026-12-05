@@ -566,17 +566,32 @@ inline std::map<const void *, int> &registry()
   return *blocking;
 }
 inline bool isBlocking(const void *transport) { return transport && registry().count(transport) != 0; }
+// The transport whose block(), poll() or start() this thread is inside, through the binding (#263). The engine marks
+// that thread as the transport's own while the call lasts (FIX::TransportThread), as it marks the threads it makes;
+// this tells them apart: the caller's thread leaves the transport once the call returns, the engine's run on.
+inline const void *&calling()
+{
+  static thread_local const void *transport = nullptr;
+  return transport;
+}
+inline bool isCalling(const void *transport) { return transport && calling() == transport; }
 class Guard
 {
 public:
-  explicit Guard(const void *transport) : m_transport(transport)
+  explicit Guard(const void *transport) : m_transport(transport), m_previous(calling())
   {
     if (m_transport)
+    {
       ++registry()[m_transport];
+      calling() = m_transport;
+    }
   }
   ~Guard()
   {
-    if (m_transport && --registry()[m_transport] <= 0)
+    if (!m_transport)
+      return;
+    calling() = m_previous;
+    if (--registry()[m_transport] <= 0)
       registry().erase(m_transport);
   }
   Guard(const Guard &) = delete;
@@ -584,6 +599,7 @@ public:
 
 private:
   const void *m_transport;
+  const void *m_previous;
 };
 }
 %}
@@ -599,14 +615,20 @@ QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::poll, QuickfixBlocking::Guard _qfBlockG
 // close() on another thread waits for it rather than free the transport under them.
 QUICKFIX_VIEWS_EXCEPTION(FIX::Acceptor::start, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));)
 QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::start, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1));)
-// A transport left running between calls is pinned (#241; QuickfixRunning, below): by the start() that started it, or
-// the poll() that initialized a threaded initiator, and released by the stop() that stopped it. pythonappend runs only
-// once the call has returned, not when it raises, so a refused call leaves the pin as it was. A threaded initiator's
-// poll() always returns false, its onPoll() driving nothing, and a reactor initiator's returns true while it runs, so
-// only a false return is checked: a poll loop's own calls cost nothing more.
+// A transport left running between calls is pinned (#241; QuickfixRunning, below): by the start() that started it, the
+// block() that returned with it running -- a threaded acceptor's, which returns once its listeners are started (#263)
+// -- or the poll() that initialized a threaded initiator, and released by the stop() that stopped it. pythonappend
+// runs only once the call has returned, not when it raises, so a refused call leaves the pin as it was. A threaded
+// initiator's poll() always returns false, its onPoll() driving nothing, and a reactor initiator's returns true while
+// it runs, so only a false return is checked: a poll loop's own calls cost nothing more. A stop() made on one of the
+// threads the engine runs the transport on pins it first, before the engine call (#263; _quickfixPinOwn, below).
 %feature("pythonappend") FIX::Acceptor::start %{_quickfixPin(self, False)%}
 %feature("pythonappend") FIX::Initiator::start %{_quickfixPin(self, False)%}
+%feature("pythonappend") FIX::Acceptor::block %{_quickfixPin(self, False)%}
+%feature("pythonappend") FIX::Initiator::block %{_quickfixPin(self, False)%}
 %feature("pythonappend") FIX::Initiator::poll %{if not val: _quickfixPin(self, True)%}
+%feature("pythonprepend") FIX::Acceptor::stop %{_quickfixPinOwn(self)%}
+%feature("pythonprepend") FIX::Initiator::stop %{_quickfixPinOwn(self)%}
 %feature("pythonappend") FIX::Acceptor::stop %{_quickfixUnpin(self)%}
 %feature("pythonappend") FIX::Initiator::stop %{_quickfixUnpin(self)%}
 
@@ -938,14 +960,16 @@ bool quickfixInCallback() { return QuickfixInCallback::t_depth > 0; }
 // initialized, whose connection threads run between polls. Python held such a transport only through the program's
 // references, so when the last went, dropped or released at exit, Acceptor.__del__ or SWIG's delete freed it under
 // those threads. While it runs between calls, a transport is pinned here: a strong reference to its proxy, keyed like
-// QuickfixBlocking, so neither can free it. The start() that leaves it running pins it, as does a threaded
-// initiator's poll(), and the stop() that leaves it stopped releases it -- but not a stop() made on one of the
-// transport's own threads, in a callback, which cannot have joined the thread it runs on; a stop() made elsewhere
-// then releases it. Both steps read isStopped() under the GIL, which every access here holds, so a stop() whose
-// release lands after another thread has started the transport again leaves it pinned, and a start() that a stop()
-// has already undone pins nothing. close() stops a transport before it destroys it, and the destroy helper refuses
-// one still pinned. At exit, _quickfixStopRunning stops what is still pinned. A leaked map, never destroyed, so
-// finalization cannot release a pinned transport under its threads.
+// QuickfixBlocking, so neither can free it. The start() that leaves it running pins it, as does a block() that does --
+// a threaded acceptor's (#263) -- and a threaded initiator's poll(), and the stop() that leaves it stopped releases it
+// -- but not a stop() made on one of the transport's own threads, in a callback, which cannot have joined the thread it
+// runs on; a stop() made elsewhere then releases it. Such a stop() pins the transport itself if nothing has, as when
+// block() runs a threaded initiator, whose block() returns once it is stopped while the callback runs on (#263). Both
+// steps read isStopped() under the GIL, which every access here holds, so a stop() whose release lands after another
+// thread has started the transport again leaves it pinned, and a start() that a stop() has already undone pins nothing.
+// close() stops a transport before it destroys it, and the destroy helper refuses one still pinned. At exit,
+// _quickfixStopRunning stops what is still pinned. A leaked map, never destroyed, so finalization cannot release a
+// pinned transport under its threads.
 %{
 #include <chrono>
 #include <condition_variable>
@@ -1005,6 +1029,7 @@ struct Transport
 }
 %}
 %nothread _quickfixPin;
+%nothread _quickfixPinOwn;
 %nothread _quickfixUnpin;
 %nothread _quickfixRunning;
 %nothread _quickfixStopRunning;
@@ -1014,6 +1039,24 @@ void _quickfixPin(PyObject *self, bool polled)
 {
   QuickfixRunning::Transport transport(self);
   if (!transport.key() || (polled && !transport.threadsAfterPoll()) || transport.isStopped())
+    return;
+  if (QuickfixRunning::registry().emplace(transport.key(), self).second)
+    Py_INCREF(self);
+}
+// Before stop(), on a thread the engine runs the transport on -- start()'s, or a threaded transport's accept or
+// connection thread -- rather than the caller's of a block(), poll() or start() of it: pins the transport, running or
+// not (#263). A stop() made there, in a callback, cannot join the thread it runs on, which runs on and uses the
+// transport once the stop() returns (#255). A block() of it on another thread returns as soon as its loop sees the
+// transport stopped, while this stop() may still be in the engine for seconds, joining another connection's thread that
+// is busy in a callback; so the pin comes first, before any thread can see the transport stopped, and holds it
+// whichever proxy of it this stop() was called through, and whether it returns or raises. The caller's thread is left
+// out: a reactor transport's block() or poll() delivers its callbacks there, and once a stop() from one of them ends
+// that call, nothing of the transport runs on -- pinned, it would be held until a stop(), close() or exit for nothing.
+void _quickfixPinOwn(PyObject *self)
+{
+  QuickfixRunning::Transport transport(self);
+  if (!transport.key() || !FIX::TransportThread::isOwnedBy(transport.key()) ||
+      QuickfixBlocking::isCalling(transport.key()))
     return;
   if (QuickfixRunning::registry().emplace(transport.key(), self).second)
     Py_INCREF(self);

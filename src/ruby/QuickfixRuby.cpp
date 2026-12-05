@@ -2920,9 +2920,9 @@ VALUE blockWithoutGvl(std::function<VALUE()> call, Transport &transport)
 // they are all alive, deletes each one through these instead: the Ruby object
 // gives up the pointer, so its finalizer does nothing, and any later call on it
 // raises ObjectPreviouslyDeleted. One whose block() or poll() is still running
-// is not touched, nor one pinned running (#256). The delete goes through QuickfixPins, as the finalizer's does, so
-// the factories and the application it was made with are let go once it has run
-// (#201, #223).
+// is not touched, nor one pinned running (#256, #263). The delete goes through
+// QuickfixPins, as the finalizer's does, so the factories and the application it
+// was made with are let go once it has run (#201, #223).
 namespace QuickfixPins
 {
 template <class Transport> void destroyThenRelease(Transport *transport); // ../quickfix.i
@@ -7805,12 +7805,30 @@ void pinIfRunning(VALUE self, FIX::Initiator *initiator)
   rb_hash_aset(s_pinned, key(initiator), self);
 }
 
-// After a stop() that ran: releases the pin once the initiator is stopped.
-void releaseIfStopped(FIX::Initiator *initiator)
+// After a stop() that ran: releases the pin once the transport is stopped.
+template <class Transport> void releaseIfStopped(Transport *transport)
 {
-  if (initiator && initiator->isStopped())
+  if (transport && transport->isStopped())
   {
-    rb_hash_delete(s_pinned, key(initiator));
+    rb_hash_delete(s_pinned, key(transport));
+  }
+}
+
+// After a block() that ran: pins the transport if block() left it running -- a threaded acceptor's, which returns
+// once its listeners are started (#263) -- and otherwise releases its pin once stopped.
+template <class Transport> void settleAfterBlock(VALUE self, Transport *transport)
+{
+  if (!transport)
+  {
+    return;
+  }
+  if (transport->isStopped())
+  {
+    rb_hash_delete(s_pinned, key(transport));
+  }
+  else
+  {
+    rb_hash_aset(s_pinned, key(transport), self);
   }
 }
 
@@ -118213,7 +118231,7 @@ _wrap_Initiator_block(int argc, VALUE *argv, VALUE self) {
       // interrupt, so a routine one does not leave the transport silently unstarted.
       return Qfalse;
     }
-    QuickfixRunning::releaseIfStopped(arg1);
+    QuickfixRunning::settleAfterBlock(self, arg1);
     redeliverKill();
   }
   return Qnil;
@@ -119341,6 +119359,7 @@ _wrap_Acceptor_block(int argc, VALUE *argv, VALUE self) {
       // interrupt, so a routine one does not leave the transport silently unstarted.
       return Qfalse;
     }
+    QuickfixRunning::settleAfterBlock(self, arg1);
     redeliverKill();
   }
   return Qnil;
@@ -119434,6 +119453,7 @@ _wrap_Acceptor_stop__SWIG_0(int argc, VALUE *argv, VALUE self) {
       }
       return Qfalse;
     }
+    QuickfixRunning::releaseIfStopped(arg1);
     redeliverKill();
   }
   return Qnil;
@@ -119474,6 +119494,7 @@ _wrap_Acceptor_stop__SWIG_1(int argc, VALUE *argv, VALUE self) {
       }
       return Qfalse;
     }
+    QuickfixRunning::releaseIfStopped(arg1);
     redeliverKill();
   }
   return Qnil;

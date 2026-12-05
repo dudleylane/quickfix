@@ -4422,17 +4422,32 @@ inline std::map<const void *, int> &registry()
   return *blocking;
 }
 inline bool isBlocking(const void *transport) { return transport && registry().count(transport) != 0; }
+// The transport whose block(), poll() or start() this thread is inside, through the binding (#263). The engine marks
+// that thread as the transport's own while the call lasts (FIX::TransportThread), as it marks the threads it makes;
+// this tells them apart: the caller's thread leaves the transport once the call returns, the engine's run on.
+inline const void *&calling()
+{
+  static thread_local const void *transport = nullptr;
+  return transport;
+}
+inline bool isCalling(const void *transport) { return transport && calling() == transport; }
 class Guard
 {
 public:
-  explicit Guard(const void *transport) : m_transport(transport)
+  explicit Guard(const void *transport) : m_transport(transport), m_previous(calling())
   {
     if (m_transport)
+    {
       ++registry()[m_transport];
+      calling() = m_transport;
+    }
   }
   ~Guard()
   {
-    if (m_transport && --registry()[m_transport] <= 0)
+    if (!m_transport)
+      return;
+    calling() = m_previous;
+    if (--registry()[m_transport] <= 0)
       registry().erase(m_transport);
   }
   Guard(const Guard &) = delete;
@@ -4440,6 +4455,7 @@ public:
 
 private:
   const void *m_transport;
+  const void *m_previous;
 };
 }
 
@@ -7687,6 +7703,24 @@ void _quickfixPin(PyObject *self, bool polled)
 {
   QuickfixRunning::Transport transport(self);
   if (!transport.key() || (polled && !transport.threadsAfterPoll()) || transport.isStopped())
+    return;
+  if (QuickfixRunning::registry().emplace(transport.key(), self).second)
+    Py_INCREF(self);
+}
+// Before stop(), on a thread the engine runs the transport on -- start()'s, or a threaded transport's accept or
+// connection thread -- rather than the caller's of a block(), poll() or start() of it: pins the transport, running or
+// not (#263). A stop() made there, in a callback, cannot join the thread it runs on, which runs on and uses the
+// transport once the stop() returns (#255). A block() of it on another thread returns as soon as its loop sees the
+// transport stopped, while this stop() may still be in the engine for seconds, joining another connection's thread that
+// is busy in a callback; so the pin comes first, before any thread can see the transport stopped, and holds it
+// whichever proxy of it this stop() was called through, and whether it returns or raises. The caller's thread is left
+// out: a reactor transport's block() or poll() delivers its callbacks there, and once a stop() from one of them ends
+// that call, nothing of the transport runs on -- pinned, it would be held until a stop(), close() or exit for nothing.
+void _quickfixPinOwn(PyObject *self)
+{
+  QuickfixRunning::Transport transport(self);
+  if (!transport.key() || !FIX::TransportThread::isOwnedBy(transport.key()) ||
+      QuickfixBlocking::isCalling(transport.key()))
     return;
   if (QuickfixRunning::registry().emplace(transport.key(), self).second)
     Py_INCREF(self);
@@ -168307,6 +168341,34 @@ fail:
 }
 
 
+SWIGINTERN PyObject *_wrap__quickfixPinOwn(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  PyObject *arg1 = (PyObject *) 0 ;
+  PyObject *swig_obj[1] ;
+  
+  (void)self;
+  if (!args) SWIG_fail;
+  swig_obj[0] = args;
+  arg1 = swig_obj[0];
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      _quickfixPinOwn(arg1);
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_Py_Void();
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
 SWIGINTERN PyObject *_wrap__quickfixUnpin(PyObject *self, PyObject *args) {
   PyObject *resultobj = 0;
   PyObject *arg1 = (PyObject *) 0 ;
@@ -169614,6 +169676,7 @@ static PyMethodDef SwigMethods[] = {
 	 { "_transportViewCount", _wrap__transportViewCount, METH_NOARGS, NULL},
 	 { "_inCallback", _wrap__inCallback, METH_NOARGS, NULL},
 	 { "_quickfixPin", _wrap__quickfixPin, METH_VARARGS, NULL},
+	 { "_quickfixPinOwn", _wrap__quickfixPinOwn, METH_O, NULL},
 	 { "_quickfixUnpin", _wrap__quickfixUnpin, METH_O, NULL},
 	 { "_quickfixRunning", _wrap__quickfixRunning, METH_O, NULL},
 	 { "_quickfixStopRunning", _wrap__quickfixStopRunning, METH_O, NULL},

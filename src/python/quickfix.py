@@ -8479,7 +8479,11 @@ class Initiator(object):
 
 
     def block(self):
-        return _quickfix.Initiator_block(self)
+        val = _quickfix.Initiator_block(self)
+        _quickfixPin(self, False)
+
+        return val
+
 
     def poll(self):
         val = _quickfix.Initiator_poll(self)
@@ -8489,6 +8493,8 @@ class Initiator(object):
 
 
     def stop(self, force=False):
+        _quickfixPinOwn(self)
+
         val = _quickfix.Initiator_stop(self, force)
         _quickfixUnpin(self)
 
@@ -8553,12 +8559,18 @@ class Acceptor(object):
 
 
     def block(self):
-        return _quickfix.Acceptor_block(self)
+        val = _quickfix.Acceptor_block(self)
+        _quickfixPin(self, False)
+
+        return val
+
 
     def poll(self):
         return _quickfix.Acceptor_poll(self)
 
     def stop(self, force=False):
+        _quickfixPinOwn(self)
+
         val = _quickfix.Acceptor_stop(self, force)
         _quickfixUnpin(self)
 
@@ -9303,6 +9315,9 @@ def _inCallback():
 
 def _quickfixPin(_self, polled):
     return _quickfix._quickfixPin(_self, polled)
+
+def _quickfixPinOwn(_self):
+    return _quickfix._quickfixPinOwn(_self)
 
 def _quickfixUnpin(_self):
     return _quickfix._quickfixUnpin(_self)
