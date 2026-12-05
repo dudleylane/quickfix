@@ -2000,6 +2000,8 @@ SWIGINTERN std::string FIX_SessionID___str__(FIX::SessionID *self){
 SWIGINTERN void FIX_SessionSettings_setFromString(FIX::SessionSettings *self,std::string const &str){
         std::stringstream(str) >> (*self);
     }
+SWIGINTERN bool FIX_Initiator_swigIsOwnThread(FIX::Initiator const *self){ return FIX::TransportThread::isOwnedBy(self); }
+SWIGINTERN bool FIX_Acceptor_swigIsOwnThread(FIX::Acceptor const *self){ return FIX::TransportThread::isOwnedBy(self); }
 SWIGINTERN char const *FIX_DataDictionary_getFieldName(FIX::DataDictionary const *self,int field){
     thread_local std::string result;
     return self->getFieldName(field, result) ? result.c_str() : nullptr;
@@ -104023,6 +104025,45 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Initiator_1get
 }
 
 
+SWIGEXPORT jboolean JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Initiator_1swigIsOwnThread(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
+  jboolean jresult = 0 ;
+  FIX::Initiator *arg1 = (FIX::Initiator *) 0 ;
+  bool result;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(FIX::Initiator **)&jarg1; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Initiator_swigIsOwnThread: its object was deleted, or the view ended");
+    return 0;
+  }
+  {
+    try
+    {
+      result = (bool)FIX_Initiator_swigIsOwnThread((FIX::Initiator const *)arg1);
+    }
+    catch (const FIX::Exception &e)
+    {
+      QuickfixJava::throwToJava(jenv, e);
+      return 0;
+    }
+    catch (const std::exception &e)
+    {
+      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
+      return 0;
+    }
+    catch (...)
+    {
+      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
+      return 0;
+    }
+  }
+  jresult = (jboolean)result; 
+  return jresult;
+}
+
+
 SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1SocketInitiatorBase_1_1SWIG_10(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jlong jarg2, jobject jarg2_, jlong jarg3, jobject jarg3_) {
   jlong jresult = 0 ;
   FIX::Application *arg1 = 0 ;
@@ -104847,6 +104888,45 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Acceptor_1getM
     }
   }
   *(FIX::MessageStoreFactory **)&jresult = result; 
+  return jresult;
+}
+
+
+SWIGEXPORT jboolean JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Acceptor_1swigIsOwnThread(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
+  jboolean jresult = 0 ;
+  FIX::Acceptor *arg1 = (FIX::Acceptor *) 0 ;
+  bool result;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(FIX::Acceptor **)&jarg1; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Acceptor_swigIsOwnThread: its object was deleted, or the view ended");
+    return 0;
+  }
+  {
+    try
+    {
+      result = (bool)FIX_Acceptor_swigIsOwnThread((FIX::Acceptor const *)arg1);
+    }
+    catch (const FIX::Exception &e)
+    {
+      QuickfixJava::throwToJava(jenv, e);
+      return 0;
+    }
+    catch (const std::exception &e)
+    {
+      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
+      return 0;
+    }
+    catch (...)
+    {
+      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
+      return 0;
+    }
+  }
+  jresult = (jboolean)result; 
   return jresult;
 }
 

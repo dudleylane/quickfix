@@ -353,8 +353,11 @@ try (var acceptor = new ThreadedSocketAcceptor(new Orders(), new MemoryStoreFact
   cannot continue a callback half done.
 - **Transports keep what they were made with and are `AutoCloseable`.** `close()` stops the transport and
   frees it, which unregisters its sessions; until then, another transport cannot take the same sessions. A
-  running transport is never collected, and a shutdown hook stops those still running when the JVM exits,
-  so a callback must not call `System.exit`: the hook would wait for the very callback that called it.
+  transport engine threads may still use is never collected: it is held while a `start()` or `block()` is in
+  progress, while it runs -- a refused `start()` or `block()` no longer lets go of a run another call made
+  (#234) -- and after a `stop()` made in one of its callbacks, until a `stop()` or `close()` made elsewhere
+  (#262). A shutdown hook stops those still held when the JVM exits, so a callback must not call
+  `System.exit`: the hook would wait for the very callback that called it.
   `stop()` and `close()` may be called from any threads, the hook's included: a `stop()` waits for one
   already running (#174), and `close()` frees the transport only once no `start()`, `block()`, `poll()` or
   `stop()` is inside it, waiting for those with no timeout (`poll()` since #225). After `close()`, `stop()`
@@ -366,9 +369,12 @@ try (var acceptor = new ThreadedSocketAcceptor(new Orders(), new MemoryStoreFact
   `delete`, one must not race a `close()`, and after it one throws as on any deleted object. `delete()` frees
   at once, waiting for nothing. A callback may `stop()` its own transport: if another thread is stopping it,
   the callback's stop returns at once; if not, a threaded transport's returns once its wait for that
-  callback times out, about 15 s. A callback must not `close()` its own transport, which would free it
-  under the callback's thread or, from a callback that `block()` or `poll()` delivers, wait for that call
-  for ever.
+  callback times out, about 15 s (#261). Either way the thread the callback runs on goes on using the
+  transport, which stays held, stopped, until a `stop()` or `close()` made elsewhere, which waits for that
+  thread (#255), or the shutdown hook. A reactor transport's `block()` runs the callbacks on its own thread:
+  a `stop()` made in one leaves the transport to `block()`, which lets it go as it returns. A callback must
+  not `close()` its own transport, which would free it under the callback's thread or, from a callback that
+  `block()` or `poll()` delivers, wait for that call for ever.
 - **Engine threads attach to the JVM once**, as daemons, on their first callback, and detach when they end.
 - **Strings cross JNI as modified UTF-8**, which arbitrary bytes do not survive: read and write a data
   field (RawData, SecureData, XmlData) with `getFieldBytes`/`setFieldBytes`, and a whole message holding

@@ -571,6 +571,20 @@ public class%}
 %javamethodmodifiers FIX::ThreadedSSLSocketInitiator::ThreadedSSLSocketInitiator "protected";
 %javamethodmodifiers FIX::ThreadedSSLSocketAcceptor::ThreadedSSLSocketAcceptor "protected";
 
+// Whether the calling thread is one of the transport's own -- the reactor thread start() spawned, a threaded
+// transport's connection or accept thread, or one inside its start() or block() -- for Transports: a stop() made in
+// a callback on such a thread, outside start() and block(), cannot join the thread it runs on, which goes on using
+// the transport, so the transport stays held (#262). The engine marks its threads with the Acceptor or Initiator
+// base, which is what these are called on. Package-private, as Application's swig* helpers are.
+%javamethodmodifiers FIX::Acceptor::swigIsOwnThread "";
+%javamethodmodifiers FIX::Initiator::swigIsOwnThread "";
+%extend FIX::Acceptor {
+  bool swigIsOwnThread() const { return FIX::TransportThread::isOwnedBy($self); }
+}
+%extend FIX::Initiator {
+  bool swigIsOwnThread() const { return FIX::TransportThread::isOwnedBy($self); }
+}
+
 // FixCommonFields.h's field classes are SessionID's getters' types. Under their own names they would clash
 // with the generated com.dudleylane.quickfix.field classes in any code that imports both packages.
 %rename(BeginStringField) FIX::BeginString;

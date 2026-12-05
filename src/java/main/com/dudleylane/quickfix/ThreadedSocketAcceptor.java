@@ -3,7 +3,7 @@ package com.dudleylane.quickfix;
 /**
  * FIX::ThreadedSocketAcceptor. It keeps what it was made with -- the engine holds C++ references to them, and the GC would
  * otherwise free an argument written inline while the engine still used it (#110) -- and is held while
- * running (Transports). close() stops it and frees it, which unregisters its sessions; until then, or
+ * engine threads may use it (Transports). close() stops it and frees it, which unregisters its sessions; until then, or
  * until the GC finalizes it after stop(), another transport cannot take the same sessions.
  */
 public class ThreadedSocketAcceptor extends ThreadedSocketAcceptorBase implements AutoCloseable {
@@ -67,15 +67,12 @@ public class ThreadedSocketAcceptor extends ThreadedSocketAcceptorBase implement
             throw new IllegalStateException("ThreadedSocketAcceptor was closed");
         }
         try {
-            Transports.started(this);
-            Object previous = Transports.enterStart(this);
+            Object previous = Transports.enter(this);
             try {
                 super.start();
-            } catch (RuntimeException e) {
-                Transports.stopped(this);
-                throw e;
             } finally {
-                Transports.leaveStart(previous);
+                // Refused or not: Transports lets go only of what nothing else still needs (#234).
+                Transports.leave(this, previous);
             }
         } finally {
             leave();
@@ -88,13 +85,11 @@ public class ThreadedSocketAcceptor extends ThreadedSocketAcceptorBase implement
             throw new IllegalStateException("ThreadedSocketAcceptor was closed");
         }
         try {
-            Transports.started(this);
-            Object previous = Transports.enterStart(this);
+            Object previous = Transports.enter(this);
             try {
                 super.block();
             } finally {
-                Transports.leaveStart(previous);
-                Transports.stopped(this);
+                Transports.leave(this, previous);
             }
         } finally {
             leave();
@@ -122,10 +117,9 @@ public class ThreadedSocketAcceptor extends ThreadedSocketAcceptorBase implement
     public void stop() {
         if (enter()) {
             try {
+                long before = Transports.stopping(this);
                 super.stop();
-                if (!Transports.isStarting(this)) { // see Transports.enterStart
-                    Transports.stopped(this);
-                }
+                Transports.stopped(this, before);
             } finally {
                 leave();
             }
@@ -136,10 +130,9 @@ public class ThreadedSocketAcceptor extends ThreadedSocketAcceptorBase implement
     public void stop(boolean force) {
         if (enter()) {
             try {
+                long before = Transports.stopping(this);
                 super.stop(force);
-                if (!Transports.isStarting(this)) {
-                    Transports.stopped(this);
-                }
+                Transports.stopped(this, before);
             } finally {
                 leave();
             }
@@ -192,7 +185,7 @@ public class ThreadedSocketAcceptor extends ThreadedSocketAcceptorBase implement
     @Override
     public synchronized void delete() {
         closed = true;
-        Transports.stopped(this);
+        Transports.forget(this);
         super.delete();
         if (swigAppRetained) {
             swigAppRetained = false;

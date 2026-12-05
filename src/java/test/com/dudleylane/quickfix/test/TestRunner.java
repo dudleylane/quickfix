@@ -21,7 +21,8 @@ public final class TestRunner {
                                       CallbackViewTests.class, ExceptionListTests.class, GeneratedTests.class,
                                       TransportGcTests.class, CallbackExceptionTests.class,
                                       SynchronizedApplicationTests.class, AppGcTests.class,
-                                      LogFactoryKeepTests.class, PollCloseTests.class, ExampleTests.class};
+                                      LogFactoryKeepTests.class, PollCloseTests.class, HoldTests.class,
+                                      ExampleTests.class};
 
     public static void main(String[] args) throws Exception {
         List<Class<?>> suites = new ArrayList<>();

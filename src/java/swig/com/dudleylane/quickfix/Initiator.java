@@ -112,4 +112,8 @@ public class Initiator {
     return cPtr == 0 ? null : Views.log(new Log(cPtr, false), cPtr, this);
   }
 
+   boolean swigIsOwnThread() {
+    return quickfixJNI.Initiator_swigIsOwnThread(swigCPtr, this);
+  }
+
 }

@@ -116,4 +116,8 @@ public class Acceptor {
     return new MessageStoreFactory(quickfixJNI.Acceptor_getMessageStoreFactory(swigCPtr, this), false);
   }
 
+   boolean swigIsOwnThread() {
+    return quickfixJNI.Acceptor_swigIsOwnThread(swigCPtr, this);
+  }
+
 }

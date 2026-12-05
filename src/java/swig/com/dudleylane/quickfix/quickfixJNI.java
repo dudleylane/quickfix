@@ -6689,6 +6689,7 @@ public class quickfixJNI {
   public final static native long Initiator_getApplication(long jarg1, Initiator jarg1_);
   public final static native long Initiator_getMessageStoreFactory(long jarg1, Initiator jarg1_);
   public final static native long Initiator_getLog(long jarg1, Initiator jarg1_);
+  public final static native boolean Initiator_swigIsOwnThread(long jarg1, Initiator jarg1_);
   public final static native long new_SocketInitiatorBase__SWIG_0(long jarg1, Application jarg1_, long jarg2, MessageStoreFactory jarg2_, long jarg3, SessionSettings jarg3_);
   public final static native long new_SocketInitiatorBase__SWIG_1(long jarg1, Application jarg1_, long jarg2, MessageStoreFactory jarg2_, long jarg3, SessionSettings jarg3_, long jarg4, LogFactory jarg4_);
   public final static native void delete_SocketInitiatorBase(long jarg1);
@@ -6709,6 +6710,7 @@ public class quickfixJNI {
   public final static native int Acceptor_getMaxPendingConnections(long jarg1, Acceptor jarg1_);
   public final static native long Acceptor_getApplication(long jarg1, Acceptor jarg1_);
   public final static native long Acceptor_getMessageStoreFactory(long jarg1, Acceptor jarg1_);
+  public final static native boolean Acceptor_swigIsOwnThread(long jarg1, Acceptor jarg1_);
   public final static native long new_SocketAcceptorBase__SWIG_0(long jarg1, Application jarg1_, long jarg2, MessageStoreFactory jarg2_, long jarg3, SessionSettings jarg3_);
   public final static native long new_SocketAcceptorBase__SWIG_1(long jarg1, Application jarg1_, long jarg2, MessageStoreFactory jarg2_, long jarg3, SessionSettings jarg3_, long jarg4, LogFactory jarg4_);
   public final static native void delete_SocketAcceptorBase(long jarg1);
