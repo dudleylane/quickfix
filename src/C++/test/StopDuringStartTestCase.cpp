@@ -36,7 +36,8 @@
 // on after it: in the callback, then in the rest of onStart(). That stop() forgot it: a stop() from another thread
 // found the transport stopped and returned at once, while the thread ran on in the transport its caller could now
 // destroy, and nothing ever joined it. The stand-ins' onStart() runs duringStart, which stops the transport and goes on
-// a while.
+// a while. A threaded transport's onStop(), made on one of its connection threads, cannot join that thread either; the
+// stand-ins' onStart() can spawn one, running duringConnection, which their onStop() leaves when made on it.
 
 #include "config.h"
 
@@ -124,6 +125,24 @@ public:
     std::atomic<bool> inStop{false};
     std::atomic<bool> initializedDuringStop{false};
     std::atomic<int> initializations{0};
+    // #255, as a threaded transport has them: a connection thread, which onStart() spawns, marked as the transport's
+    // own, to run duringConnection -- a callback that stops the transport. onStop() made on it leaves it running, as a
+    // threaded transport's does, since it cannot join itself; made on any other thread, onStop() joins it. Set before
+    // the transport starts.
+    std::function<void()> duringConnection;
+    std::atomic<int> stops{0};
+
+    Probe() = default;
+    Probe(const Probe &) = delete;
+    Probe &operator=(const Probe &) = delete;
+    ~Probe()
+    {
+        // Never destroyed joinable, whatever a case found.
+        if (m_connection.joinable())
+        {
+            m_connection.join();
+        }
+    }
 
     void initialize()
     {
@@ -151,6 +170,16 @@ public:
         {
             duringStart();
         }
+        if (duringConnection)
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_connection = std::thread(
+                [owner = transport.owner(), during = duringConnection]()
+                {
+                    TransportThread own(owner);
+                    during();
+                });
+        }
         if (startReturnsAtOnce)
         {
             thread_local LingerAtThreadEnd linger;
@@ -166,24 +195,45 @@ public:
         ++startsReturned;
     }
 
-    void stop()
+    // Returns whether it ran on the connection thread, which it then leaves running.
+    bool stop()
     {
+        ++stops;
         inStop = true;
         if (initializing)
         {
             stopOverlappedInitialize = true;
         }
+        bool onConnection = false;
+        std::thread connection;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_connection.joinable())
+            {
+                if (m_connection.get_id() == std::this_thread::get_id())
+                {
+                    onConnection = true;
+                }
+                else
+                {
+                    connection = std::move(m_connection);
+                }
+            }
         }
         m_stopped.notify_all();
         std::this_thread::sleep_for(std::chrono::milliseconds(holdAfterStopMs.load()));
+        if (connection.joinable())
+        {
+            connection.join();
+        }
         inStop = false;
+        return onConnection;
     }
 
 private:
     std::mutex m_mutex;
     std::condition_variable m_stopped;
+    std::thread m_connection; // guarded by m_mutex
 };
 
 SessionSettings probeSettings(bool initiator)
@@ -212,7 +262,13 @@ private:
     void onInitialize(const SessionSettings &) EXCEPT(RuntimeError) override { probe.initialize(); }
     void onStart() override { probe.start(*this); }
     bool onPoll() override { return false; }
-    void onStop() override { probe.stop(); }
+    void onStop() override
+    {
+        if (probe.stop())
+        {
+            setConnectionThreadLeftByStop();
+        }
+    }
 };
 
 class ProbeInitiator : public Initiator
@@ -232,7 +288,13 @@ private:
     void onInitialize(const SessionSettings &) EXCEPT(RuntimeError) override { probe.initialize(); }
     void onStart() override { probe.start(*this); }
     bool onPoll() override { return false; }
-    void onStop() override { probe.stop(); }
+    void onStop() override
+    {
+        if (probe.stop())
+        {
+            setConnectionThreadLeftByStop();
+        }
+    }
     // Connected at once. Only poll() connects here, in the take-over case, which logs the session on itself.
     void doConnect(const SessionID &sessionID, const Dictionary &) override { setConnected(sessionID); }
 };
@@ -723,6 +785,66 @@ template <class Transport> void checkAThreadAStopOnItLeftLetsItselfGo()
     settle(*rig);
 }
 
+// #255, as the threaded transports have it: a stop() made on one of the transport's connection threads, from a callback
+// that thread runs, cannot join it in onStop(), which leaves it running and says so. A stop() from another thread made
+// once that stop() has returned runs onStop() again, which joins the thread: it returned at once, the thread still
+// running. A second stop() on the connection thread, which finds the transport stopped, runs nothing again: onStop()
+// there could not join it either.
+template <class Transport> void checkALaterStopRunsOnStopAgainForAConnectionThreadItsStopLeft()
+{
+    std::shared_ptr<Rig<Transport>> rig = std::make_shared<Rig<Transport>>();
+    Transport &transport = rig->transport;
+    Probe &probe = transport.probe;
+    std::shared_ptr<OwnStop> own = std::make_shared<OwnStop>();
+    std::shared_ptr<std::atomic<int>> stopsAfterItsSecond = std::make_shared<std::atomic<int>>(0);
+    probe.startReturnsAtOnce = true; // as a threaded transport's onStart() does once it has spawned its threads
+    probe.duringConnection = [self = &transport, own, stopsAfterItsSecond]()
+    {
+        waitFor([own]() { return own->started.load(); });
+        self->stop();
+        own->stopReturned = true;
+        self->stop();
+        *stopsAfterItsSecond = self->probe.stops.load();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        own->threadDone = true;
+    };
+    transport.start();
+    own->started = true;
+    REQUIRE(waitFor([own]() { return own->stopReturned.load(); }));
+    REQUIRE(transport.isStopped());
+
+    transport.stop();
+    CHECK(own->threadDone);
+    CHECK(probe.stops == 2);
+    REQUIRE(waitFor([own]() { return own->threadDone.load(); }));
+    CHECK(*stopsAfterItsSecond == 1);
+    settle(*rig);
+}
+
+// The same, made while the connection thread's stop() is still under way: a stop() from another thread waits for it, as
+// any does (#174), then runs onStop() again, which joins the thread the first one left. It returned once the first
+// stop() had.
+template <class Transport> void checkAStopWaitingForAStopOnAConnectionThreadRunsOnStopAgain()
+{
+    std::shared_ptr<Rig<Transport>> rig = std::make_shared<Rig<Transport>>();
+    Transport &transport = rig->transport;
+    Probe &probe = transport.probe;
+    std::shared_ptr<OwnStop> own = std::make_shared<OwnStop>();
+    probe.startReturnsAtOnce = true;
+    probe.holdAfterStopMs = 300; // the connection thread's stop() stays under way in onStop()
+    probe.duringConnection = stopOnTheRunningThread(&transport, own, 300);
+    transport.start();
+    own->started = true;
+    REQUIRE(waitFor([&probe]() { return probe.inStop.load(); }));
+
+    transport.stop();
+    CHECK(own->stopReturned);
+    CHECK(own->threadDone);
+    REQUIRE(waitFor([own]() { return own->threadDone.load(); }));
+    probe.holdAfterStopMs = 0;
+    settle(*rig);
+}
+
 // Joins a thread once it has set done, or, if it has not within 15 s, leaves it running with what it keeps.
 struct JoinOnceDone
 {
@@ -1135,6 +1257,30 @@ TEST_CASE("InitiatorStopOnItsRunningThreadTests")
         checkAStopWaitingForAStopOnTheRunningThreadJoinsIt<ProbeInitiator>();
     }
     SECTION("aThreadAStopOnItLeftLetsItselfGo") { checkAThreadAStopOnItLeftLetsItselfGo<ProbeInitiator>(); }
+}
+
+TEST_CASE("AcceptorStopOnAConnectionThreadTests")
+{
+    SECTION("aLaterStopRunsOnStopAgainForAConnectionThreadItsStopLeft")
+    {
+        checkALaterStopRunsOnStopAgainForAConnectionThreadItsStopLeft<ProbeAcceptor>();
+    }
+    SECTION("aStopWaitingForAStopOnAConnectionThreadRunsOnStopAgain")
+    {
+        checkAStopWaitingForAStopOnAConnectionThreadRunsOnStopAgain<ProbeAcceptor>();
+    }
+}
+
+TEST_CASE("InitiatorStopOnAConnectionThreadTests")
+{
+    SECTION("aLaterStopRunsOnStopAgainForAConnectionThreadItsStopLeft")
+    {
+        checkALaterStopRunsOnStopAgainForAConnectionThreadItsStopLeft<ProbeInitiator>();
+    }
+    SECTION("aStopWaitingForAStopOnAConnectionThreadRunsOnStopAgain")
+    {
+        checkAStopWaitingForAStopOnAConnectionThreadRunsOnStopAgain<ProbeInitiator>();
+    }
 }
 
 TEST_CASE("AcceptorStartDuringStopTests")

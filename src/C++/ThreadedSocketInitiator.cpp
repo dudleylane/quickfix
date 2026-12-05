@@ -26,6 +26,14 @@
 
 namespace FIX
 {
+namespace
+{
+// #255: set on a thread of this transport whose own stop() -- made from a callback it runs -- left it running, its
+// entry kept in m_threads. As it ends it takes itself out of the stopped transport, unless a later stop() has taken
+// the entry to join it; any other thread of a stopped transport leaves its entry to the stop() that joins it.
+thread_local bool t_leftByOwnStop = false;
+} // namespace
+
 ThreadedSocketInitiator::ThreadedSocketInitiator(Application &application, MessageStoreFactory &factory,
                                                  const SessionSettings &settings) EXCEPT(ConfigError)
     : Initiator(application, factory, settings), m_lastConnect(0), m_reconnectInterval(30), m_noDelay(false),
@@ -90,6 +98,7 @@ void ThreadedSocketInitiator::onStop()
 {
     SocketToThread threads;
     SocketToThread::iterator i;
+    bool leftCaller = false;
 
     {
         Locker l(m_mutex);
@@ -108,6 +117,22 @@ void ThreadedSocketInitiator::onStop()
 
         threads = m_threads;
         m_threads.clear();
+        // Made on one of this initiator's own threads, from a callback it runs (#255): that thread cannot join itself,
+        // and runs on with its socket -- in the callback, then in its loop. Its entry stays, for a later stop() to
+        // join, or for the thread to take out as it ends.
+        for (const SocketToThread::value_type &entry : threads)
+        {
+            if (thread_is_self(entry.second))
+            {
+                m_threads.insert(entry);
+                leftCaller = true;
+            }
+        }
+    }
+    if (leftCaller)
+    {
+        t_leftByOwnStop = true;
+        setConnectionThreadLeftByStop();
     }
 
     // Each thread's socket is closed here only after the thread has been joined.
@@ -121,6 +146,12 @@ void ThreadedSocketInitiator::onStop()
 
     for (i = threads.begin(); i != threads.end(); ++i)
     {
+        if (thread_is_self(i->second))
+        {
+            // Left running above. Shut down with the rest, so that its loop ends once the callback returns; its
+            // socket is closed when the thread is retired.
+            continue;
+        }
         thread_join(i->second);
         socket_close(i->first);
     }
@@ -263,7 +294,8 @@ THREAD_PROC ThreadedSocketInitiator::socketThread(void *p)
     // setDisconnected first, while onStop() would still join this thread; after
     // removeThread() the initiator may be gone.
     pInitiator->setDisconnected(sessionID);
-    if (!pInitiator->isStopped())
+    // Stopped, the entry is the joining stop()'s -- unless this thread's own stop() left it running (#255).
+    if (!pInitiator->isStopped() || t_leftByOwnStop)
     {
         pInitiator->removeThread(socket);
     }

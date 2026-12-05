@@ -124,6 +124,13 @@
 
 namespace FIX
 {
+namespace
+{
+// #255: set on a thread of this transport whose own stop() -- made from a callback it runs -- left it running, its
+// entry kept in m_threads. As it ends it takes itself out of the stopped transport, unless a later stop() has taken
+// the entry to join it; any other thread of a stopped transport leaves its entry to the stop() that joins it.
+thread_local bool t_leftByOwnStop = false;
+} // namespace
 
 int ThreadedSSLSocketAcceptor::passPhraseHandleCB(char *buf, int bufsize, int verify, void *instance)
 {
@@ -313,6 +320,7 @@ void ThreadedSSLSocketAcceptor::onStop()
     SocketToThread threads;
     SocketToThread::iterator i;
     Sockets listeners;
+    bool leftCaller = false;
 
     {
         Locker l(m_mutex);
@@ -336,6 +344,22 @@ void ThreadedSSLSocketAcceptor::onStop()
         // and be closed again by the next stop() (#113).
         listeners.swap(m_sockets);
         m_socketToPort.clear();
+        // Made on one of this acceptor's own threads, from a callback it runs (#255): that thread cannot join itself,
+        // and runs on with its socket -- in the callback, then in its loop. Its entry stays, for a later stop() to
+        // join, or for the thread to take out as it ends.
+        for (const SocketToThread::value_type &entry : threads)
+        {
+            if (thread_is_self(entry.second))
+            {
+                m_threads.insert(entry);
+                leftCaller = true;
+            }
+        }
+    }
+    if (leftCaller)
+    {
+        t_leftByOwnStop = true;
+        setConnectionThreadLeftByStop();
     }
 
     // Nothing is closed, and no SSL object touched, until its thread has been
@@ -349,6 +373,12 @@ void ThreadedSSLSocketAcceptor::onStop()
     }
     for (i = threads.begin(); i != threads.end(); ++i)
     {
+        if (thread_is_self(i->second))
+        {
+            // Left running above, its SSL object still in use. Shut down with the rest, so that its loop ends once the
+            // callback returns; the object is freed, closing the socket, when the thread is retired.
+            continue;
+        }
         thread_join(i->second);
         ssl_socket_close(i->first.first, i->first.second);
         if (i->first.second != 0)
@@ -382,7 +412,13 @@ void ThreadedSSLSocketAcceptor::removeThread(SocketKey s)
         thread_detach(i->second);
         if (i->first.second != 0)
         {
-            SSL_free(i->first.second);
+            SSL_free(i->first.second); // its BIO closes the socket
+        }
+        else
+        {
+            // A listener, which no SSL object owns: its accept thread retires itself only when its own stop() left it
+            // running (#255), and the listener goes with it.
+            socket_close(i->first.first);
         }
         m_threads.erase(i);
     }
@@ -493,7 +529,8 @@ THREAD_PROC ThreadedSSLSocketAcceptor::socketAcceptorThread(void *p)
         }
     }
 
-    if (!pAcceptor->isStopped())
+    // Stopped, the entry is the joining stop()'s -- unless this thread's own stop() left it running (#255).
+    if (!pAcceptor->isStopped() || t_leftByOwnStop)
     {
         pAcceptor->removeThread(SocketKey(s, 0));
     }
@@ -522,7 +559,8 @@ THREAD_PROC ThreadedSSLSocketAcceptor::socketConnectionThread(void *p)
         --pAcceptor->m_pendingConnections;
         SSL *ssl = pConnection->sslObject();
         delete pConnection;
-        if (!pAcceptor->isStopped())
+        // Stopped, the entry is the joining stop()'s -- unless this thread's own stop() left it running (#255).
+        if (!pAcceptor->isStopped() || t_leftByOwnStop)
         {
             pAcceptor->removeThread(SocketKey(socket, ssl));
         }
@@ -554,7 +592,8 @@ THREAD_PROC ThreadedSSLSocketAcceptor::socketConnectionThread(void *p)
     }
     SSL *ssl = pConnection->sslObject();
     delete pConnection;
-    if (!pAcceptor->isStopped())
+    // Stopped, the entry is the joining stop()'s -- unless this thread's own stop() left it running (#255).
+    if (!pAcceptor->isStopped() || t_leftByOwnStop)
     {
         pAcceptor->removeThread(SocketKey(socket, ssl));
     }

@@ -140,10 +140,11 @@ private:
     /// wakes a stop() waiting on it. Returns whether a stop() from a thread the initiator owns cancelled the start
     /// meanwhile, in which case the caller stops the initiator (#233).
     bool endStart(thread_id thread);
-    /// Joins the thread start() spawned when a stop() made on it has left it recorded (#255), claiming a stop meanwhile
-    /// so that another caller waits for the join too. Does nothing if no thread is left, or on that thread itself.
-    /// Called with m_stopMutex held through lock, and returns with it held.
-    void joinThreadLeftByStop(std::unique_lock<std::mutex> &lock);
+    /// Joins what a stop() made on one of the initiator's own threads, from a callback it runs, left running (#255),
+    /// claiming a stop meanwhile so that another caller waits for it too: the thread start() spawned, left recorded --
+    /// unless this is that thread -- and a connection thread onStop() left, which onStop() joins when run again --
+    /// unless this is a thread the initiator owns. Called with m_stopMutex held through lock, and returns with it held.
+    void joinThreadsLeftByStop(std::unique_lock<std::mutex> &lock);
     /// The last thing the thread running onStart() does: let go of processing, and, if a stop() made on it left it
     /// recorded and no stop() has taken it since, detach itself, since nothing will join it (#255).
     void endThread();
@@ -175,6 +176,10 @@ protected:
     /// Re-enables the sessions a poll()-path stop() disabled for the drain, and ends the drain; onPoll() calls it once
     /// the drain has finished (#221).
     void completePollStop();
+    /// For onStop(), when it runs on one of the initiator's connection threads -- a stop() from a callback that thread
+    /// runs -- and leaves that thread running, since it cannot join itself: a later stop() from a thread the initiator
+    /// does not own runs onStop() again, to join it (#255).
+    void setConnectionThreadLeftByStop();
 
 private:
     LogFactory *m_pLogFactory;
@@ -192,6 +197,9 @@ private:
     // leaves it recorded in m_threadid. A stop() from another thread joins it, or, if none comes first, it detaches
     // itself as it ends. Guarded by m_stopMutex. Placed in m_stopping's padding: the layout is unchanged.
     bool m_threadLeftByStop = false;
+    // #255: onStop() ran on a threaded initiator's connection thread and left it running; a stop() from a thread the
+    // initiator does not own runs onStop() again, to join it. Guarded by m_stopMutex. Also in m_stopping's padding.
+    bool m_connectionThreadLeftByStop = false;
     // #221: on the poll() path stop() leaves these sessions disabled and hands the logout drain to onPoll();
     // completePollStop() re-enables them, and clears m_pollStopPending, when the drain ends. The sessions are guarded
     // by m_stopMutex; the flag is written under it too, and read by onPoll() without it.

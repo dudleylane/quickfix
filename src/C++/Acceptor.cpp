@@ -436,8 +436,8 @@ void Acceptor::stop(bool force)
             if (!TransportThread::isOwnedBy(this))
             {
                 m_stopDone.wait(lock, [this]() { return !m_stopping; });
-                // That stop() may have been made on the thread start() spawned, which it could not join (#255).
-                joinThreadLeftByStop(lock);
+                // That stop() may have been made on one of the acceptor's own threads, which it could not join (#255).
+                joinThreadsLeftByStop(lock);
             }
             return;
         }
@@ -450,10 +450,10 @@ void Acceptor::stop(bool force)
             {
                 m_startCancelled = true;
             }
-            // A stop() made on the thread start() spawned, from one of its callbacks, stopped the acceptor but could
-            // not join that thread, which runs on -- in the callback, then in onStart()'s tail -- and uses the
-            // acceptor until it ends. Returned at once, this let its caller destroy the acceptor under it (#255).
-            joinThreadLeftByStop(lock);
+            // A stop() made from a callback on one of the acceptor's own threads -- the thread start() spawned, or a
+            // threaded acceptor's connection thread -- stopped it without joining that thread, which runs on and uses
+            // the acceptor until it ends. Returned at once, this let its caller destroy the acceptor under it (#255).
+            joinThreadsLeftByStop(lock);
             return;
         }
         // A start() or block() past beginStart()'s first hold, which found no stop() under way, and not yet past its
@@ -538,6 +538,9 @@ void Acceptor::stop(bool force)
         std::lock_guard<std::mutex> lock(m_stopMutex);
         thread = m_threadid;
         m_stop = true;
+        // onStop() below joins a connection thread an earlier stop() left (#255), and marks its own caller anew if it
+        // is one.
+        m_connectionThreadLeftByStop = false;
         if (thread_is_self(thread))
         {
             // Made on the thread start() spawned, from one of its callbacks: that thread cannot join itself --
@@ -564,23 +567,52 @@ void Acceptor::stop(bool force)
     }
 }
 
-void Acceptor::joinThreadLeftByStop(std::unique_lock<std::mutex> &lock)
+void Acceptor::joinThreadsLeftByStop(std::unique_lock<std::mutex> &lock)
 {
-    if (!m_threadLeftByStop || thread_is_self(m_threadid))
+    thread_id thread = 0;
+    if (m_threadLeftByStop && !thread_is_self(m_threadid))
+    {
+        thread = m_threadid;
+        m_threadid = 0;
+        m_threadLeftByStop = false;
+    }
+    // On a thread the acceptor owns this can only be the connection thread left -- the stop() that left it joined every
+    // other -- which cannot join itself.
+    const bool connection = m_connectionThreadLeftByStop && !TransportThread::isOwnedBy(this);
+    if (connection)
+    {
+        m_connectionThreadLeftByStop = false;
+    }
+    if (thread == 0 && !connection)
     {
         return;
     }
-    const thread_id thread = m_threadid;
-    m_threadid = 0;
-    m_threadLeftByStop = false;
     // Claimed as a stop under way, until the thread is joined: another stop() waits for this one, as for any (#174),
     // and a start() made meanwhile is cancelled, as one meeting any stop() under way is (#251).
     m_stopping = true;
     lock.unlock();
-    thread_join(thread);
-    lock.lock();
-    m_stopping = false;
-    m_stopDone.notify_all();
+    auto release = sg::make_scope_guard(
+        [this, &lock]()
+        {
+            lock.lock();
+            m_stopping = false;
+            m_stopDone.notify_all();
+        });
+    if (thread)
+    {
+        thread_join(thread);
+    }
+    if (connection)
+    {
+        // Run from a thread other than the one left, onStop() joins it and closes its socket.
+        onStop();
+    }
+}
+
+void Acceptor::setConnectionThreadLeftByStop()
+{
+    std::lock_guard<std::mutex> lock(m_stopMutex);
+    m_connectionThreadLeftByStop = true;
 }
 
 void Acceptor::endThread()

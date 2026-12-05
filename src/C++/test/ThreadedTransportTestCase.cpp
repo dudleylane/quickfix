@@ -49,6 +49,7 @@
 #include <sys/resource.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 
@@ -2560,6 +2561,156 @@ void checkAStopAfterACallbackStoppedItsReactorTransport(const std::string &trans
     transport.reset();
     peerStop.join();
 }
+
+// A connection's socket on this side, found by its addresses -- on an acceptor the accepted socket, bound to port; on
+// an initiator the one connected to it -- with the inode it refers to, so that a number closed and reused for another
+// socket is told apart from it.
+struct OwnSocket
+{
+    int fd = -1;
+    ino_t inode = 0;
+};
+
+OwnSocket ownSocket(int port, bool accepted)
+{
+    OwnSocket own;
+    for (int fd = 3; fd < 4096; ++fd)
+    {
+        sockaddr_in local{};
+        sockaddr_in peer{};
+        socklen_t localLength = sizeof(local);
+        socklen_t peerLength = sizeof(peer);
+        struct stat status{};
+        if (::getsockname(fd, reinterpret_cast<sockaddr *>(&local), &localLength) == 0 && local.sin_family == AF_INET &&
+            ::getpeername(fd, reinterpret_cast<sockaddr *>(&peer), &peerLength) == 0 &&
+            ntohs(accepted ? local.sin_port : peer.sin_port) == port && ::fstat(fd, &status) == 0)
+        {
+            own.fd = fd;
+            own.inode = status.st_ino;
+            break;
+        }
+    }
+    return own;
+}
+
+bool stillOpen(const OwnSocket &own)
+{
+    struct stat status{};
+    return own.fd >= 0 && ::fstat(own.fd, &status) == 0 && status.st_ino == own.inode;
+}
+
+// #255, the threaded transports: a callback on one of a threaded transport's connection threads stops the transport.
+// That stop() cannot join its own thread, which goes on -- in the callback, then in its read loop -- so it must leave
+// the thread's socket open and the thread recorded: a later stop() from another thread joins it (laterStop), and
+// without one the thread retires itself as it ends, closing its socket. Before, onStop() joined every connection
+// thread, its caller's included (EDEADLK), closed each one's socket, the caller's under it, and forgot the thread: a
+// later stop() returned at once, and the transport was destroyed under the thread (ASan: heap-use-after-free in
+// Session::next), and without one the thread was never joined or detached (TSan: thread leak). The stop is made from
+// onLogout, once the peer has logged out: made while this side's session is still logged on, as from onLogon, the
+// stop()'s onStop() would first spin for 5 s waiting for a logout only this thread could process.
+template <class Transport, class Peer>
+void checkACallbackStopOnAConnectionThread(const std::string &transportID, const std::string &peerID, bool ssl,
+                                           bool laterStop)
+{
+    struct OwnStopApplication : NullApplication
+    {
+        Transport *transport = nullptr;
+        int port = 0;
+        int goOnMs = 0;
+        OwnSocket own;
+        std::atomic<bool> loggedOn{false};
+        std::atomic<bool> stopping{false};
+        std::atomic<bool> socketOpenAfterStop{false};
+        std::atomic<bool> stopReturned{false};
+        std::atomic<bool> callbackDone{false};
+        void onLogon(const SessionID &) override
+        {
+            own = ownSocket(port, std::is_base_of_v<Acceptor, Transport>);
+            loggedOn = true;
+        }
+        void onLogout(const SessionID &) override
+        {
+            if (!loggedOn || stopping.exchange(true))
+            {
+                return;
+            }
+            transport->stop(true);
+            socketOpenAfterStop = stillOpen(own);
+            stopReturned = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(goOnMs));
+            callbackDone = true;
+        }
+    };
+    constexpr bool accepts = std::is_base_of_v<Acceptor, Transport>;
+    OwnStopApplication application;
+    NullApplication peerApplication;
+    MemoryStoreFactory factory;
+    const int port = freePort();
+    auto transport = std::make_unique<Transport>(
+        application, factory, stopSettings(accepts ? "acceptor" : "initiator", port, transportID, peerID, ssl));
+    application.transport = transport.get();
+    application.port = port;
+    application.goOnMs = laterStop ? 300 : 0;
+    Peer peer(peerApplication, factory,
+              stopSettings(accepts ? "initiator" : "acceptor", port, peerID, transportID, ssl));
+    // Both stopped before they are destroyed, however the case ends.
+    auto stopBoth = sg::make_scope_guard(
+        [&transport, &peer]()
+        {
+            if (transport)
+            {
+                transport->stop();
+            }
+            peer.stop();
+        });
+    if (accepts)
+    {
+        transport->start();
+        peer.start();
+    }
+    else
+    {
+        peer.start();
+        transport->start();
+    }
+    const bool loggedOnBoth =
+        waitUntil([&application]() { return application.loggedOn.load(); }, std::chrono::milliseconds(10000));
+
+    // The peer's Logout reaches the transport's connection thread, whose onLogout stops the transport.
+    std::thread peerStop([&peer]() { peer.stop(); });
+    const bool stopReturned =
+        waitUntil([&application]() { return application.stopReturned.load(); }, std::chrono::milliseconds(10000));
+    bool doneAtReturn = true;
+    if (stopReturned && laterStop)
+    {
+        // Made at once, while the callback still runs: it goes on for 300 ms once its own stop() has returned.
+        transport->stop();
+        doneAtReturn = application.callbackDone;
+    }
+    peerStop.join();
+    REQUIRE(loggedOnBoth);
+    REQUIRE(application.own.fd >= 0);
+    REQUIRE(stopReturned);
+    CHECK(application.socketOpenAfterStop);
+
+    if (laterStop)
+    {
+        CHECK(doneAtReturn);
+        if (!doneAtReturn)
+        {
+            // Not destroyed under the thread, however the case failed.
+            waitUntil([&application]() { return application.callbackDone.load(); }, std::chrono::milliseconds(10000));
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+    }
+    else
+    {
+        // No stop() comes: the thread retires itself as it ends, and closes its socket.
+        CHECK(waitUntil([&application]() { return !stillOpen(application.own); }, std::chrono::milliseconds(10000)));
+    }
+    transport->stop();
+    transport.reset();
+}
 } // namespace
 
 // Acceptor::stop and Initiator::stop with more than one caller (#174): a second caller waits for the stop
@@ -2853,6 +3004,31 @@ TEST_CASE("ConcurrentStopTests")
                                                                                                   true);
         checkAStopAfterACallbackStoppedItsReactorTransport<SSLSocketInitiator, SSLSocketAcceptor>("OWNI4", "OWNA4",
                                                                                                   true);
+#endif
+    }
+
+    SECTION("aStopAfterACallbackStoppedItsThreadedTransportWaitsForThatThread")
+    {
+        checkACallbackStopOnAConnectionThread<ThreadedSocketAcceptor, SocketInitiator>("OWNTA", "OWNTI", false, true);
+        checkACallbackStopOnAConnectionThread<ThreadedSocketInitiator, SocketAcceptor>("OWNTI2", "OWNTA2", false, true);
+#if (HAVE_SSL > 0)
+        checkACallbackStopOnAConnectionThread<ThreadedSSLSocketAcceptor, SSLSocketInitiator>("OWNTA3", "OWNTI3", true,
+                                                                                             true);
+        checkACallbackStopOnAConnectionThread<ThreadedSSLSocketInitiator, SSLSocketAcceptor>("OWNTI4", "OWNTA4", true,
+                                                                                             true);
+#endif
+    }
+
+    SECTION("aConnectionThreadItsOwnStopLeftRetiresItself")
+    {
+        checkACallbackStopOnAConnectionThread<ThreadedSocketAcceptor, SocketInitiator>("OWNRA", "OWNRI", false, false);
+        checkACallbackStopOnAConnectionThread<ThreadedSocketInitiator, SocketAcceptor>("OWNRI2", "OWNRA2", false,
+                                                                                       false);
+#if (HAVE_SSL > 0)
+        checkACallbackStopOnAConnectionThread<ThreadedSSLSocketAcceptor, SSLSocketInitiator>("OWNRA3", "OWNRI3", true,
+                                                                                             false);
+        checkACallbackStopOnAConnectionThread<ThreadedSSLSocketInitiator, SSLSocketAcceptor>("OWNRI4", "OWNRA4", true,
+                                                                                             false);
 #endif
     }
 }
