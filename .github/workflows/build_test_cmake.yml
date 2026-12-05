@@ -140,12 +140,15 @@ jobs:
           fi
 
       - name: Configure
+        # The Python module in both legs, so the Release leg builds the one an
+        # install ships, at -O3 -DNDEBUG, and tests it below (#242). Ruby and
+        # Java stay Debug-only.
         shell: bash
         run: |
           cmake -B build -S . -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ matrix.configuration }} \
             -DHAVE_SSL=ON \
-            -DHAVE_PYTHON3=${{ matrix.configuration == 'Debug' && 'ON' || 'OFF' }} \
+            -DHAVE_PYTHON3=ON \
             -DHAVE_RUBY=${{ matrix.configuration == 'Debug' && 'ON' || 'OFF' }} \
             -DHAVE_JAVA=${{ matrix.configuration == 'Debug' && 'ON' || 'OFF' }}
 
@@ -357,13 +360,17 @@ jobs:
         # automatic, which is the same gap that left the wrappers broken for 33
         # commits, one level up.
         #
-        # Debug-only because lib/_quickfix.so exists only there: HAVE_PYTHON3 is
-        # ON in Debug and OFF in Release. test-python3.sh *prepends* lib/ to
+        # Both legs (#242): the Release leg tests the module an install ships,
+        # built at -O3 -DNDEBUG. Some of the binding's behaviour depends on how
+        # the compiler encodes exception handling, which optimization changes --
+        # #226's GIL guard, whose destructor runs while CPython's thread exit
+        # unwinds through it -- so a Debug-only run cannot see a module that
+        # fails only optimized. test-python3.sh *prepends* lib/ to
         # LD_LIBRARY_PATH rather than assigning it -- the job env already points
         # it at gcc-toolset-15's lib64, which libquickfix.so needs at load
-        # time as well. CI runs the script rather than inline commands so that
-        # the documented way to run these tests cannot rot unnoticed again (#23).
-        if: matrix.configuration == 'Debug'
+        # time as well -- so each leg tests its own build. CI runs the script
+        # rather than inline commands so that the documented way to run these
+        # tests cannot rot unnoticed again (#23).
         working-directory: ./src/python
         shell: bash
         run: ../../test/isolate.sh ./test-python3.sh
@@ -373,7 +380,7 @@ jobs:
         # traffic over all four transports through a Java Application; a Java LogFactory; the FIX exceptions
         # a callback may throw reaching the engine, and anything else ending the process (child JVMs); and
         # inline arguments surviving the GC under a running engine. test-java.sh runs the JVM with
-        # -Xcheck:jni and fails on any JNI warning. Debug-only, like the Python tests: HAVE_JAVA is ON there.
+        # -Xcheck:jni and fails on any JNI warning. Debug-only: HAVE_JAVA is ON there alone.
         if: matrix.configuration == 'Debug'
         working-directory: ./src/java
         shell: bash
