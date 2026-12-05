@@ -678,6 +678,15 @@ thread_id thread_self()
 #endif
 }
 
+bool thread_is_self(thread_id thread)
+{
+#ifdef _MSC_VER
+    return GetThreadId(thread) == GetCurrentThreadId();
+#else
+    return thread != 0 && pthread_equal(thread, pthread_self()) != 0;
+#endif
+}
+
 namespace
 {
 thread_local const void *t_transport = nullptr;

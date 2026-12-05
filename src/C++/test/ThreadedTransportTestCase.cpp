@@ -2488,6 +2488,78 @@ bool listening(int port)
     ::close(s);
     return !bound;
 }
+
+// #255: a callback stops its own reactor transport, on the thread start() spawned, and goes on for a while; a stop()
+// from another thread is then made. That stop() must return only once the thread has ended, so that the transport may
+// be destroyed. It returned at once, and the transport was destroyed under the thread: ASan reported a
+// heap-use-after-free in Session::next as the callback returned. Forced, so that the callback's stop() does not wait
+// for a Logout its own thread would have to read. The peer logs out once the callback has finished, which ends
+// onStart()'s tail at once; with the session still logged on, the tail would wait 5 s first.
+template <class Transport, class Peer>
+void checkAStopAfterACallbackStoppedItsReactorTransport(const std::string &transportID, const std::string &peerID,
+                                                        bool ssl)
+{
+    struct OwnStopApplication : NullApplication
+    {
+        Transport *transport = nullptr;
+        std::atomic<bool> stopReturned{false};
+        std::atomic<bool> callbackDone{false};
+        void onLogon(const SessionID &) override
+        {
+            transport->stop(true);
+            stopReturned = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            callbackDone = true;
+        }
+    };
+    constexpr bool accepts = std::is_base_of_v<Acceptor, Transport>;
+    OwnStopApplication application;
+    NullApplication peerApplication;
+    MemoryStoreFactory factory;
+    const int port = freePort();
+    auto transport = std::make_unique<Transport>(
+        application, factory, stopSettings(accepts ? "acceptor" : "initiator", port, transportID, peerID, ssl));
+    application.transport = transport.get();
+    Peer peer(peerApplication, factory,
+              stopSettings(accepts ? "initiator" : "acceptor", port, peerID, transportID, ssl));
+    if (accepts)
+    {
+        transport->start();
+        peer.start();
+    }
+    else
+    {
+        peer.start();
+        transport->start();
+    }
+    for (int i = 0; i < 1000 && !application.stopReturned; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(application.stopReturned);
+
+    std::thread peerStop(
+        [&]()
+        {
+            for (int i = 0; i < 500 && !application.callbackDone; ++i)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            peer.stop();
+        });
+    transport->stop();
+    const bool doneAtReturn = application.callbackDone;
+    CHECK(doneAtReturn);
+    if (!doneAtReturn)
+    {
+        // Not destroyed under the thread, however the case failed: its tail lasts 5 s at most.
+        std::this_thread::sleep_for(std::chrono::seconds(6));
+    }
+    // Closes what connections the transport still holds -- an initiator's tail ends at once, its sessions marked
+    // disconnected, and leaves the peer's Logout unanswered -- which ends the peer's wait for that answer.
+    transport.reset();
+    peerStop.join();
+}
 } // namespace
 
 // Acceptor::stop and Initiator::stop with more than one caller (#174): a second caller waits for the stop
@@ -2770,6 +2842,18 @@ TEST_CASE("ConcurrentStopTests")
             FAIL("the stops deadlocked");
         }
         acceptor.stop();
+    }
+
+    SECTION("aStopAfterACallbackStoppedItsReactorTransportWaitsForThatThread")
+    {
+        checkAStopAfterACallbackStoppedItsReactorTransport<SocketAcceptor, SocketInitiator>("OWNA", "OWNI", false);
+        checkAStopAfterACallbackStoppedItsReactorTransport<SocketInitiator, SocketAcceptor>("OWNI2", "OWNA2", false);
+#if (HAVE_SSL > 0)
+        checkAStopAfterACallbackStoppedItsReactorTransport<SSLSocketAcceptor, SSLSocketInitiator>("OWNA3", "OWNI3",
+                                                                                                  true);
+        checkAStopAfterACallbackStoppedItsReactorTransport<SSLSocketInitiator, SSLSocketAcceptor>("OWNI4", "OWNA4",
+                                                                                                  true);
+#endif
     }
 }
 

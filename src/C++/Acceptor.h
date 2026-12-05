@@ -124,6 +124,13 @@ private:
     /// wakes a stop() waiting on it. Returns whether a stop() from a thread the acceptor owns cancelled the start
     /// meanwhile, in which case the caller stops the acceptor (#233).
     bool endStart(thread_id thread);
+    /// Joins the thread start() spawned when a stop() made on it has left it recorded (#255), claiming a stop meanwhile
+    /// so that another caller waits for the join too. Does nothing if no thread is left, or on that thread itself.
+    /// Called with m_stopMutex held through lock, and returns with it held.
+    void joinThreadLeftByStop(std::unique_lock<std::mutex> &lock);
+    /// The last thing the thread running onStart() does: let go of processing, and, if a stop() made on it left it
+    /// recorded and no stop() has taken it since, detach itself, since nothing will join it (#255).
+    void endThread();
 
     typedef std::set<SessionID> SessionIDs;
     typedef std::map<SessionID, Session *> Sessions;
@@ -154,6 +161,10 @@ private:
     std::mutex m_stopMutex;
     std::condition_variable m_stopDone;
     bool m_stopping = false;
+    // #255: a stop() made on the thread start() spawned, from a callback it runs, cannot join its own thread, and
+    // leaves it recorded in m_threadid. A stop() from another thread joins it, or, if none comes first, it detaches
+    // itself as it ends. Guarded by m_stopMutex. Placed in m_stopping's padding: the layout is unchanged.
+    bool m_threadLeftByStop = false;
     // #203: on the poll() path stop() leaves these enabled sessions disabled and
     // hands the logout drain to onPoll(); completePollStop() re-enables them when
     // the drain ends. Guarded by m_stopMutex.

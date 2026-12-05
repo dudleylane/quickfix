@@ -31,6 +31,12 @@
 // transport beside onStop(), and the stop() returned with the new run going on a thread it had not joined. Now the
 // start loses, as it does to a stop() that overlaps it any other way: it returns without starting, and the transport is
 // stopped once both have returned. The stand-ins' onStop() holds on after waking onStart(), to keep that teardown open.
+//
+// #255: a stop() made on the thread start() spawned -- from a callback it runs -- cannot join that thread, which runs
+// on after it: in the callback, then in the rest of onStart(). That stop() forgot it: a stop() from another thread
+// found the transport stopped and returned at once, while the thread ran on in the transport its caller could now
+// destroy, and nothing ever joined it. The stand-ins' onStart() runs duringStart, which stops the transport and goes on
+// a while.
 
 #include "config.h"
 
@@ -101,6 +107,8 @@ class Probe
 {
 public:
     std::function<void()> duringInitialize;
+    // Run first in onStart(), on the thread that runs the transport: as a callback a reactor's pass delivers.
+    std::function<void()> duringStart;
     std::atomic<bool> initializing{false};
     std::atomic<bool> stopOverlappedInitialize{false};
     std::atomic<int> startsEntered{0};
@@ -139,6 +147,10 @@ public:
     template <class Transport> void start(const Transport &transport)
     {
         ++startsEntered;
+        if (duringStart)
+        {
+            duringStart();
+        }
         if (startReturnsAtOnce)
         {
             thread_local LingerAtThreadEnd linger;
@@ -607,6 +619,110 @@ template <class Transport> void checkAFailedStartOnARunningTransportKeepsItsThre
     CHECK(transport.isStopped());
 }
 
+// What a stop() made on the running thread does, step by step (#255).
+struct OwnStop
+{
+    std::atomic<bool> started{false};      // start() has returned, so the thread it spawned is recorded
+    std::atomic<bool> stopReturned{false}; // the stop() made on the running thread has returned
+    std::atomic<bool> threadDone{false};   // duringStart has finished: the thread is leaving onStart()
+};
+
+// duringStart for these cases: once start() has recorded the thread -- a stop() before that cancels the start (#233)
+// -- stop the transport on it, as a callback would, then go on for goOnMs, as the callback and onStart()'s tail do.
+template <class Transport>
+std::function<void()> stopOnTheRunningThread(Transport *self, const std::shared_ptr<OwnStop> &own, int goOnMs)
+{
+    return [self, own, goOnMs]()
+    {
+        waitFor([own]() { return own->started.load(); });
+        self->stop();
+        own->stopReturned = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(goOnMs));
+        own->threadDone = true;
+    };
+}
+
+// A stop() from another thread, made once the running thread's own stop() has returned, returns only once that thread
+// has ended: joined, so that the transport may be destroyed. It returned at once, the thread still running.
+template <class Transport> void checkALaterStopJoinsTheThreadAStopOnItLeft()
+{
+    std::shared_ptr<Rig<Transport>> rig = std::make_shared<Rig<Transport>>();
+    Transport &transport = rig->transport;
+    std::shared_ptr<OwnStop> own = std::make_shared<OwnStop>();
+    transport.probe.duringStart = stopOnTheRunningThread(&transport, own, 300);
+    transport.start();
+    own->started = true;
+    REQUIRE(waitFor([own]() { return own->stopReturned.load(); }));
+    REQUIRE(transport.isStopped());
+
+    transport.stop();
+    CHECK(own->threadDone);
+    // Not freed under that thread if the case failed.
+    REQUIRE(waitFor([own]() { return own->threadDone.load(); }));
+    settle(*rig);
+}
+
+// A stop() from another thread made while the running thread's own stop() is still under way waits for that stop(), as
+// any does (#174) -- and then for the thread, which that stop() could not join. It returned once the stop() had.
+template <class Transport> void checkAStopWaitingForAStopOnTheRunningThreadJoinsIt()
+{
+    std::shared_ptr<Rig<Transport>> rig = std::make_shared<Rig<Transport>>();
+    Transport &transport = rig->transport;
+    Probe &probe = transport.probe;
+    std::shared_ptr<OwnStop> own = std::make_shared<OwnStop>();
+    probe.holdAfterStopMs = 300; // the running thread's stop() stays under way in onStop()
+    probe.duringStart = stopOnTheRunningThread(&transport, own, 300);
+    transport.start();
+    own->started = true;
+    REQUIRE(waitFor([&probe]() { return probe.inStop.load(); }));
+
+    transport.stop();
+    CHECK(own->stopReturned);
+    CHECK(own->threadDone);
+    REQUIRE(waitFor([own]() { return own->threadDone.load(); }));
+    probe.holdAfterStopMs = 0;
+    settle(*rig);
+}
+
+// A thread a stop() on it left, and which no stop() from another thread has taken by the time it ends, detaches itself,
+// since nothing else would join it. ThreadSanitizer reports a thread that ends neither joined nor detached -- a thread
+// leak, as every such stop() left one -- so under it that is this case's check. Everywhere, the transport then starts
+// again, and stops with the new run's thread joined.
+template <class Transport> void checkAThreadAStopOnItLeftLetsItselfGo()
+{
+    std::shared_ptr<Rig<Transport>> rig = std::make_shared<Rig<Transport>>();
+    Transport &transport = rig->transport;
+    Probe &probe = transport.probe;
+    std::shared_ptr<OwnStop> own = std::make_shared<OwnStop>();
+    probe.duringStart = stopOnTheRunningThread(&transport, own, 0);
+    transport.start();
+    own->started = true;
+    REQUIRE(waitFor([own]() { return own->threadDone.load(); }));
+    REQUIRE(waitFor([&probe]() { return probe.startsReturned.load() == 1; }));
+
+    // start() is refused while the thread still processes, until it lets go as it ends.
+    probe.duringStart = nullptr;
+    bool restarted = false;
+    for (int attempt = 0; attempt < 200 && !restarted; ++attempt)
+    {
+        try
+        {
+            transport.start();
+            restarted = true;
+        }
+        catch (const RuntimeError &)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+    REQUIRE(restarted);
+    REQUIRE(waitFor([&probe]() { return probe.startsEntered.load() == 2; }));
+    transport.stop();
+    CHECK(probe.startsReturned == 2);
+    CHECK(transport.isStopped());
+    settle(*rig);
+}
+
 // Joins a thread once it has set done, or, if it has not within 15 s, leaves it running with what it keeps.
 struct JoinOnceDone
 {
@@ -999,6 +1115,26 @@ TEST_CASE("InitiatorStopDuringStartTests")
         checkAFailedStartOnARunningTransportKeepsItsThread<ProbeInitiator>(false);
         checkAFailedStartOnARunningTransportKeepsItsThread<ProbeInitiator>(true);
     }
+}
+
+TEST_CASE("AcceptorStopOnItsRunningThreadTests")
+{
+    SECTION("aLaterStopJoinsTheThreadAStopOnItLeft") { checkALaterStopJoinsTheThreadAStopOnItLeft<ProbeAcceptor>(); }
+    SECTION("aStopWaitingForAStopOnTheRunningThreadJoinsIt")
+    {
+        checkAStopWaitingForAStopOnTheRunningThreadJoinsIt<ProbeAcceptor>();
+    }
+    SECTION("aThreadAStopOnItLeftLetsItselfGo") { checkAThreadAStopOnItLeftLetsItselfGo<ProbeAcceptor>(); }
+}
+
+TEST_CASE("InitiatorStopOnItsRunningThreadTests")
+{
+    SECTION("aLaterStopJoinsTheThreadAStopOnItLeft") { checkALaterStopJoinsTheThreadAStopOnItLeft<ProbeInitiator>(); }
+    SECTION("aStopWaitingForAStopOnTheRunningThreadJoinsIt")
+    {
+        checkAStopWaitingForAStopOnTheRunningThreadJoinsIt<ProbeInitiator>();
+    }
+    SECTION("aThreadAStopOnItLeftLetsItselfGo") { checkAThreadAStopOnItLeftLetsItselfGo<ProbeInitiator>(); }
 }
 
 TEST_CASE("AcceptorStartDuringStopTests")

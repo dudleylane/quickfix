@@ -436,6 +436,8 @@ void Acceptor::stop(bool force)
             if (!TransportThread::isOwnedBy(this))
             {
                 m_stopDone.wait(lock, [this]() { return !m_stopping; });
+                // That stop() may have been made on the thread start() spawned, which it could not join (#255).
+                joinThreadLeftByStop(lock);
             }
             return;
         }
@@ -448,6 +450,10 @@ void Acceptor::stop(bool force)
             {
                 m_startCancelled = true;
             }
+            // A stop() made on the thread start() spawned, from one of its callbacks, stopped the acceptor but could
+            // not join that thread, which runs on -- in the callback, then in onStart()'s tail -- and uses the
+            // acceptor until it ends. Returned at once, this let its caller destroy the acceptor under it (#255).
+            joinThreadLeftByStop(lock);
             return;
         }
         // A start() or block() past beginStart()'s first hold, which found no stop() under way, and not yet past its
@@ -531,8 +537,20 @@ void Acceptor::stop(bool force)
     {
         std::lock_guard<std::mutex> lock(m_stopMutex);
         thread = m_threadid;
-        m_threadid = 0;
         m_stop = true;
+        if (thread_is_self(thread))
+        {
+            // Made on the thread start() spawned, from one of its callbacks: that thread cannot join itself --
+            // pthread_join fails with EDEADLK -- and goes on running once this returns. Taken here, it was forgotten:
+            // never joined, and a later stop() found the acceptor stopped and returned at once (#255). Left recorded
+            // instead, for a stop() from another thread to join, or for the thread to let go of as it ends.
+            m_threadLeftByStop = true;
+            thread = 0;
+        }
+        else
+        {
+            m_threadid = 0;
+        }
     }
     onStop();
     if (thread)
@@ -544,6 +562,41 @@ void Acceptor::stop(bool force)
     {
         session->logon();
     }
+}
+
+void Acceptor::joinThreadLeftByStop(std::unique_lock<std::mutex> &lock)
+{
+    if (!m_threadLeftByStop || thread_is_self(m_threadid))
+    {
+        return;
+    }
+    const thread_id thread = m_threadid;
+    m_threadid = 0;
+    m_threadLeftByStop = false;
+    // Claimed as a stop under way, until the thread is joined: another stop() waits for this one, as for any (#174),
+    // and a start() made meanwhile is cancelled, as one meeting any stop() under way is (#251).
+    m_stopping = true;
+    lock.unlock();
+    thread_join(thread);
+    lock.lock();
+    m_stopping = false;
+    m_stopDone.notify_all();
+}
+
+void Acceptor::endThread()
+{
+    std::lock_guard<std::mutex> lock(m_stopMutex);
+    if (m_threadLeftByStop && thread_is_self(m_threadid))
+    {
+        // A stop() made on this thread left it recorded, and no stop() from another thread has taken it to join. None
+        // can once this hold is released, which is this thread's last use of the acceptor: it lets itself go instead.
+        m_threadid = 0;
+        m_threadLeftByStop = false;
+        thread_detach(thread_self());
+    }
+    // In the same hold, so that a start(), block() or poll() -- refused until this clears -- never finds the thread
+    // still recorded.
+    m_processing = false;
 }
 
 void Acceptor::completePollStop()
@@ -572,7 +625,7 @@ bool Acceptor::isLoggedOn() const
 THREAD_PROC Acceptor::startThread(void *p)
 {
     Acceptor *pAcceptor = static_cast<Acceptor *>(p);
-    auto guard = sg::make_scope_guard([pAcceptor]() { pAcceptor->m_processing = false; });
+    auto guard = sg::make_scope_guard([pAcceptor]() { pAcceptor->endThread(); });
     TransportThread own(pAcceptor);
     pAcceptor->onStart();
     return 0;

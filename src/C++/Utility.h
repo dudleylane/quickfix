@@ -211,6 +211,8 @@ bool thread_spawn(THREAD_START_ROUTINE func, void *var);
 void thread_join(thread_id thread);
 void thread_detach(thread_id thread);
 thread_id thread_self();
+/// Whether thread is the calling thread. A thread cannot join itself: pthread_join fails with EDEADLK (#255).
+bool thread_is_self(thread_id thread);
 
 /// Marks the calling thread, while it lives, as one of a transport's own threads: its start() thread or a
 /// threaded transport's accept or connection thread. Acceptor::stop and Initiator::stop do not wait for a
