@@ -32,6 +32,21 @@
 
 namespace FIX
 {
+namespace
+{
+// #264: a connect() pass this thread is in, linked to the one it runs within, if any, and whether a stop() of its
+// initiator was made from one of the pass's callbacks -- a session's Log event -- with its force: the pass makes that
+// stop() once it has released the initiator's lock.
+struct ConnectPass
+{
+    const Initiator *initiator;
+    ConnectPass *outer;
+    bool stop;
+    bool force;
+};
+thread_local ConnectPass *t_connectPasses = nullptr;
+} // namespace
+
 Initiator::Initiator(Application &application, MessageStoreFactory &messageStoreFactory,
                      const SessionSettings &settings) EXCEPT(ConfigError)
     : m_threadid(0), m_application(application), m_messageStoreFactory(messageStoreFactory), m_settings(settings),
@@ -152,30 +167,62 @@ const Dictionary *const Initiator::getSessionSettings(const SessionID &sessionID
 
 void Initiator::connect()
 {
-    Locker l(m_mutex);
-
-    // Steady seconds, so a wall-clock step neither stalls nor rushes a retry.
-    const int now = static_cast<int>(
-        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-
-    SessionIDs disconnected = m_disconnected;
-    SessionIDs::iterator i = disconnected.begin();
-    for (; i != disconnected.end(); ++i)
+    // A stop() made from one of the callbacks this pass makes -- a session's Log event, on this thread, under m_mutex
+    // -- joined a threaded initiator's connection threads, each of which takes m_mutex as it starts and as it ends: the
+    // join never returned. With none yet to join it returned, and the pass went on starting sessions, whose threads
+    // nothing joined (#264). Such a stop() is recorded instead: the pass starts no further session, and the stop() is
+    // made here once m_mutex is released -- on the thread start() spawned, or block()'s or poll()'s caller, as one made
+    // from any other callback there is.
+    ConnectPass pass{this, t_connectPasses, false, false};
+    t_connectPasses = &pass;
+    try
     {
-        Session *pSession = Session::lookupSession(*i);
-        if (pSession && pSession->isEnabled() && pSession->isSessionTime(UtcTimeStamp::now()))
+        auto leave = sg::make_scope_guard([&pass]() { t_connectPasses = pass.outer; });
+        Locker l(m_mutex);
+
+        // Steady seconds, so a wall-clock step neither stalls nor rushes a retry.
+        const int now = static_cast<int>(
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+
+        SessionIDs disconnected = m_disconnected;
+        SessionIDs::iterator i = disconnected.begin();
+        for (; i != disconnected.end(); ++i)
         {
-            const Dictionary &settings = m_settings.get(*i);
-            // Each session waits its own interval. The transports used to keep one
-            // interval for all of them, set by whichever session connected last (#125).
-            ConnectAttempts::const_iterator last = m_lastConnectAttempt.find(*i);
-            if (last != m_lastConnectAttempt.end() && now - last->second < reconnectInterval(settings))
+            // No session is started once a stop() is recorded, or one from another thread has set m_stop.
+            if (pass.stop || isStopped())
             {
-                continue;
+                break;
             }
-            m_lastConnectAttempt[*i] = now;
-            doConnect(*i, settings);
+            Session *pSession = Session::lookupSession(*i);
+            if (pSession && pSession->isEnabled() && pSession->isSessionTime(UtcTimeStamp::now()))
+            {
+                const Dictionary &settings = m_settings.get(*i);
+                // Each session waits its own interval. The transports used to keep one
+                // interval for all of them, set by whichever session connected last (#125).
+                ConnectAttempts::const_iterator last = m_lastConnectAttempt.find(*i);
+                if (last != m_lastConnectAttempt.end() && now - last->second < reconnectInterval(settings))
+                {
+                    continue;
+                }
+                m_lastConnectAttempt[*i] = now;
+                doConnect(*i, settings);
+            }
         }
+    }
+    catch (...)
+    {
+        if (pass.stop)
+        {
+            stop(pass.force);
+        }
+        throw;
+    }
+    // Made here, with m_mutex released -- or recorded again by an outer pass of this initiator on this thread, which
+    // still holds it, and makes it in turn.
+    if (pass.stop)
+    {
+        stop(pass.force);
     }
 }
 
@@ -341,6 +388,17 @@ bool Initiator::poll() EXCEPT(ConfigError, RuntimeError)
 
 void Initiator::stop(bool force)
 {
+    // Made from a callback of a connect() pass of this initiator on this thread, which holds m_mutex: recorded, for the
+    // pass to make once it has released m_mutex (#264).
+    for (ConnectPass *pass = t_connectPasses; pass; pass = pass->outer)
+    {
+        if (pass->initiator == this)
+        {
+            pass->stop = true;
+            pass->force = pass->force || force;
+            return;
+        }
+    }
     // One stop at a time (#174). A caller that finds one running waits for it to finish, so that when stop()
     // returns the transport's threads are joined and it may be destroyed; before, the second caller returned
     // at once, and two that arrived together both logged out and both joined the same threads. A transport's

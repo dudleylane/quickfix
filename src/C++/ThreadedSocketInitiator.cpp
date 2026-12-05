@@ -75,17 +75,14 @@ void ThreadedSocketInitiator::onStart()
 {
     while (!isStopped())
     {
-        // connect() starts only the sessions whose own ReconnectInterval has passed (#125).
+        // connect() starts only the sessions whose own ReconnectInterval has passed (#125). Not under m_mutex, which
+        // each connection thread takes as it starts and as it ends: a stop() made from one of connect()'s callbacks is
+        // made once connect() is done, and joins them (#264). A stop() from another thread that comes between the
+        // loop's check and a thread's spawn is met where doConnect() spawns it (#113).
+        connect();
+        if (isStopped())
         {
-            Locker l(m_mutex);
-            // stop() can come between the loop's check and this lock. It sets m_stop
-            // before onStop() takes m_threads under this lock, and a connection thread
-            // made after that would never be joined (#113).
-            if (isStopped())
-            {
-                break;
-            }
-            connect();
+            break;
         }
 
         process_sleep(1);
@@ -100,20 +97,22 @@ void ThreadedSocketInitiator::onStop()
     SocketToThread::iterator i;
     bool leftCaller = false;
 
+    // The logouts are waited for before m_mutex is taken: isLoggedOn() takes the initiator's lock, which connect()
+    // holds when doConnect() takes this one (#264).
+    time_t start = 0;
+    time_t now = 0;
+
+    ::time(&start);
+    while (isLoggedOn())
+    {
+        if (::time(&now) - 5 >= start)
+        {
+            break;
+        }
+    }
+
     {
         Locker l(m_mutex);
-
-        time_t start = 0;
-        time_t now = 0;
-
-        ::time(&start);
-        while (isLoggedOn())
-        {
-            if (::time(&now) - 5 >= start)
-            {
-                break;
-            }
-        }
 
         threads = m_threads;
         m_threads.clear();
@@ -205,7 +204,10 @@ void ThreadedSocketInitiator::doConnect(const SessionID &s, const Dictionary &d)
             // The thread waits for this lock before it reports anything, so the session is pending before then.
             Locker l(m_mutex);
             thread_id thread;
-            if (thread_spawn(&socketThread, pair, thread))
+            // Not once stopped: stop() sets m_stop before onStop() takes m_threads under this lock, and a thread
+            // spawned after that would never be joined (#113). Checked here, in the hold that records the thread, since
+            // connect() no longer runs under this lock (#264).
+            if (!isStopped() && thread_spawn(&socketThread, pair, thread))
             {
                 addThread(socket, thread);
                 setPending(s);

@@ -3350,3 +3350,344 @@ TEST_CASE("ThreadedSignalTests")
     }
 #endif
 }
+
+// #264: a stop() made from a Log callback during Initiator::connect() -- a session's "Connecting to" event, on the
+// thread inside connect(), which held the initiator's lock and, on a threaded initiator's start() or block() path, the
+// transport's own. Its onStop() joined connection threads that take those locks as they start and as they end, and
+// never returned; with none yet to join, it returned, and connect() went on starting sessions whose threads nothing
+// joined. A Log whose nth "Connecting to" makes the stop(), on two sessions connecting to a listener that accepts and
+// holds every connection -- or, with the second refused, retrying it each second while the first's connection runs.
+namespace
+{
+struct ConnectStop
+{
+    std::atomic<Initiator *> initiator{nullptr};
+    int nth = 1;
+    std::atomic<int> connecting{0};
+    std::atomic<int> connectingAfterStop{0};
+    std::atomic<bool> stopMade{false};
+    std::atomic<bool> stopReturned{false};
+};
+
+class ConnectStopLog : public Log
+{
+public:
+    explicit ConnectStopLog(ConnectStop &stop) : m_stop(stop) {}
+    void clear() override {}
+    void backup() override {}
+    void onIncoming(const std::string &) override {}
+    void onOutgoing(const std::string &) override {}
+    void onEvent(const std::string &text) override
+    {
+        if (text.rfind("Connecting to", 0) != 0)
+        {
+            return;
+        }
+        const int n = ++m_stop.connecting;
+        if (m_stop.stopReturned)
+        {
+            ++m_stop.connectingAfterStop;
+        }
+        if (n == m_stop.nth && !m_stop.stopMade.exchange(true))
+        {
+            m_stop.initiator.load()->stop(true);
+            m_stop.stopReturned = true;
+        }
+    }
+
+private:
+    ConnectStop &m_stop;
+};
+
+class ConnectStopLogFactory : public LogFactory
+{
+public:
+    explicit ConnectStopLogFactory(ConnectStop &stop) : m_stop(stop) {}
+    Log *create() override { return new ConnectStopLog(m_stop); }
+    Log *create(const SessionID &) override { return new ConnectStopLog(m_stop); }
+    void destroy(Log *log) override { delete log; }
+
+private:
+    ConnectStop &m_stop;
+};
+
+// Accepts every connection on a loopback port and holds it, unanswered.
+class HoldingListener
+{
+public:
+    HoldingListener()
+    {
+        m_listener = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ::bind(m_listener, reinterpret_cast<sockaddr *>(&address), sizeof(address));
+        ::listen(m_listener, 16);
+        socklen_t length = sizeof(address);
+        ::getsockname(m_listener, reinterpret_cast<sockaddr *>(&address), &length);
+        m_port = ntohs(address.sin_port);
+        m_thread = std::thread(
+            [this]()
+            {
+                while (!m_done)
+                {
+                    pollfd ready{m_listener, POLLIN, 0};
+                    if (::poll(&ready, 1, 20) == 1)
+                    {
+                        const int peer = ::accept(m_listener, nullptr, nullptr);
+                        if (peer >= 0)
+                        {
+                            std::lock_guard<std::mutex> lock(m_mutex);
+                            m_peers.push_back(peer);
+                        }
+                    }
+                }
+            });
+    }
+    ~HoldingListener()
+    {
+        m_done = true;
+        m_thread.join();
+        for (int peer : m_peers)
+        {
+            ::close(peer);
+        }
+        ::close(m_listener);
+    }
+    HoldingListener(const HoldingListener &) = delete;
+    HoldingListener &operator=(const HoldingListener &) = delete;
+
+    int port() const { return m_port; }
+
+    // Whether every connection accepted so far reads to end-of-file within the limit: closed by the initiator.
+    bool allClosedWithin(std::chrono::milliseconds limit)
+    {
+        std::vector<int> peers;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            peers = m_peers;
+        }
+        const auto deadline = std::chrono::steady_clock::now() + limit;
+        for (int peer : peers)
+        {
+            for (;;)
+            {
+                const auto left =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+                if (left.count() <= 0)
+                {
+                    return false;
+                }
+                pollfd ready{peer, POLLIN, 0};
+                if (::poll(&ready, 1, static_cast<int>(left.count())) != 1)
+                {
+                    continue;
+                }
+                char bytes[4096];
+                const ssize_t n = ::recv(peer, bytes, sizeof(bytes), MSG_DONTWAIT);
+                if (n == 0 || (n < 0 && errno == ECONNRESET))
+                {
+                    break;
+                }
+            }
+        }
+        return true;
+    }
+
+private:
+    int m_listener = -1;
+    int m_port = 0;
+    std::atomic<bool> m_done{false};
+    std::mutex m_mutex;
+    std::vector<int> m_peers;
+    std::thread m_thread;
+};
+
+// Runs a call on a thread of its own and waits up to the limit for it to return. One that does not is deadlocked: its
+// thread is let go, never joined.
+bool returnsWithin(const std::function<void()> &call, std::chrono::seconds limit)
+{
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    std::thread runner(
+        [call, done]()
+        {
+            try
+            {
+                call();
+            }
+            catch (...)
+            {
+            }
+            *done = true;
+        });
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    while (!*done && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (!*done)
+    {
+        runner.detach();
+        return false;
+    }
+    runner.join();
+    return true;
+}
+
+enum class ConnectDrive
+{
+    block,
+    start,
+    poll
+};
+
+// Everything the initiator and its threads use, heap-held: leaked if a call deadlocks or a thread may still run, so
+// that nothing is destroyed under them.
+template <class Transport> struct ConnectStopRig
+{
+    NullApplication application;
+    MemoryStoreFactory factory;
+    ConnectStop stop;
+    ConnectStopLogFactory logs{stop};
+    HoldingListener listener;
+    std::unique_ptr<SessionSettings> settings;
+    std::unique_ptr<Transport> initiator;
+};
+
+// checkConnects: whether every connection reaching the listener is closed once the call has returned. The reactor
+// initiators leave the connection of the session whose event made the stop() open until a restart or the initiator's
+// end (#250), so they check only that no session is started after the stop().
+template <class Transport>
+void checkAStopFromConnectsLogEventReturns(const std::string &tag, ConnectDrive drive, int nth, bool refusedSecond,
+                                           bool ssl, bool checkConnects)
+{
+    auto rig = std::make_unique<ConnectStopRig<Transport>>();
+    std::stringstream config;
+    config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort="
+           << rig->listener.port() << "\nReconnectInterval=" << (refusedSecond ? 1 : 30)
+           << "\nHeartBtInt=30\nNonStopSession=Y\nUseDataDictionary=N\n";
+#if (HAVE_SSL > 0)
+    if (ssl)
+    {
+        config << "ServerCertificateFile=" << certPath("127_0_0_1_server.crt") << "\n"
+               << "ServerCertificateKeyFile=" << certPath("127_0_0_1_server.key") << "\n"
+               << "CertificationAuthoritiesFile=" << certPath("certs/cacert.pem") << "\n"
+               << "ClientCertificateFile=" << certPath("127_0_0_1_client.crt") << "\n"
+               << "ClientCertificateKeyFile=" << certPath("127_0_0_1_client.key") << "\nCertificateVerifyLevel=0\n";
+    }
+#else
+    (void)ssl;
+#endif
+    config << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=" << tag << "1\nTargetCompID=CSTOP\n"
+           << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=" << tag << "2\nTargetCompID=CSTOP\n";
+    if (refusedSecond)
+    {
+        config << "SocketConnectPort=" << freePort() << "\n";
+    }
+    rig->settings = std::make_unique<SessionSettings>(config);
+    rig->initiator = std::make_unique<Transport>(rig->application, rig->factory, *rig->settings, rig->logs);
+    rig->stop.nth = nth;
+    rig->stop.initiator = rig->initiator.get();
+    Transport &initiator = *rig->initiator;
+
+    bool returned = false;
+    switch (drive)
+    {
+    case ConnectDrive::block:
+        returned = returnsWithin([&initiator]() { initiator.block(); }, std::chrono::seconds(20));
+        break;
+    case ConnectDrive::poll:
+        returned = returnsWithin([&initiator]() { initiator.poll(); }, std::chrono::seconds(20));
+        break;
+    case ConnectDrive::start:
+    {
+        initiator.start();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!rig->stop.stopMade && std::chrono::steady_clock::now() < deadline)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        // A stop() from this thread returns once the run's threads are joined, whichever stop() joined them.
+        returned = returnsWithin([&initiator]() { initiator.stop(true); }, std::chrono::seconds(20));
+        break;
+    }
+    }
+    const bool stopMade = rig->stop.stopMade;
+    INFO(tag << ": stop() at \"Connecting to\" " << nth << ", " << rig->stop.connecting.load() << " made");
+    if (!returned)
+    {
+        (void)rig.release(); // its threads may be deadlocked on it
+        if (stopMade)
+        {
+            FAIL("the call did not return: the stop() made from connect()'s Log event deadlocked (#264)");
+        }
+        FAIL("the call did not return, and the Log made no stop()");
+    }
+    if (!stopMade)
+    {
+        // The event never came, and the initiator runs on: stopped here before it is destroyed.
+        if (!returnsWithin([&initiator]() { initiator.stop(true); }, std::chrono::seconds(20)))
+        {
+            (void)rig.release();
+        }
+        FAIL("the Log made no stop(): its \"Connecting to\" never came");
+    }
+    CHECK(initiator.isStopped());
+    const int startedAfter = rig->stop.connectingAfterStop;
+    const bool closed = !checkConnects || rig->listener.allClosedWithin(std::chrono::seconds(2));
+    // No session started after the stop(), and every connection made closed: no connection thread runs on.
+    CHECK(startedAfter == 0);
+    CHECK(closed);
+    if (startedAfter != 0 || !closed)
+    {
+        (void)rig.release(); // a connection thread may still run on it
+    }
+}
+} // namespace
+
+TEST_CASE("InitiatorStopFromConnectTests")
+{
+    // The first session's event: no connection thread to join yet; before, connect() went on to start the second.
+    SECTION("aStopFromTheFirstSessionsEventStartsNothingAfterIt")
+    {
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSA", ConnectDrive::block, 1, false, false,
+                                                                       true);
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSB", ConnectDrive::start, 1, false, false,
+                                                                       true);
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSC", ConnectDrive::poll, 1, false, false,
+                                                                       true);
+    }
+    // The second session's event, the first session's connection thread started: before, the stop() joined it under
+    // the lock it waits for, and block(), poll() and a later stop() never returned.
+    SECTION("aStopAfterAConnectionThreadStartedReturns")
+    {
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSD", ConnectDrive::block, 2, false, false,
+                                                                       true);
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSE", ConnectDrive::start, 2, false, false,
+                                                                       true);
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSF", ConnectDrive::poll, 2, false, false,
+                                                                       true);
+    }
+    // A refused session's retry while the other session's connection runs: the shape a Log that gives up after
+    // repeated failures meets.
+    SECTION("aStopAtARetryWhileAnotherConnectionRunsReturns")
+    {
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSG", ConnectDrive::block, 3, true, false,
+                                                                       true);
+    }
+#if (HAVE_SSL > 0)
+    SECTION("aTlsInitiatorsStopFromItsEventsReturnsAndStartsNothingAfterIt")
+    {
+        checkAStopFromConnectsLogEventReturns<ThreadedSSLSocketInitiator>("CSH", ConnectDrive::block, 1, false, true,
+                                                                          true);
+        checkAStopFromConnectsLogEventReturns<ThreadedSSLSocketInitiator>("CSI", ConnectDrive::block, 2, false, true,
+                                                                          true);
+    }
+#endif
+    // The reactor initiator never deadlocked (its onStop() joins nothing), but connect() went on starting sessions
+    // after the stop() too.
+    SECTION("aReactorInitiatorStartsNoSessionAfterAStopFromItsEvent")
+    {
+        checkAStopFromConnectsLogEventReturns<SocketInitiator>("CSJ", ConnectDrive::block, 1, false, false, false);
+    }
+}
