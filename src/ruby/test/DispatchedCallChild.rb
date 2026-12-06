@@ -1,4 +1,4 @@
-# Run by DispatchedCallTestCase in a process of its own. A ThreadedSocketAcceptor's callbacks run on the "quickfix
+# Run by DispatchedCallTestCase in a process of its own. A ThreadedSocketAcceptor's callbacks run on a "quickfix
 # callbacks" thread while the connection thread that made them waits, holding the engine's locks: a
 # SynchronizedApplication's around its callbacks, and the session's around a Log's. An engine call a callback makes
 # -- a reply sent from fromApp -- runs on that waiting thread, which can take them again, as in C++; made on the
@@ -32,7 +32,7 @@ end
 
 # The acceptor's application. Each callback runs the block set for it, if any.
 class App < Quickfix::Application
-	attr_accessor :on_fromapp, :on_toapp
+	attr_accessor :on_fromapp, :on_toapp, :on_fromadmin
 	attr_reader :creates
 
 	def initialize
@@ -44,7 +44,9 @@ class App < Quickfix::Application
 	def onLogon(sessionID); end
 	def onLogout(sessionID); end
 	def toAdmin(message, sessionID); end
-	def fromAdmin(message, sessionID); end
+	def fromAdmin(message, sessionID)
+		@on_fromadmin&.call(sessionID.getTargetCompID.getValue, message.getHeader.getField(35))
+	end
 	def toApp(message, sessionID); @on_toapp&.call(clOrdID(message)); end
 	def fromApp(message, sessionID); @on_fromapp&.call(clOrdID(message)); end
 end
@@ -120,15 +122,16 @@ logs = HookLogFactory.new
 quiet = Quickfix::ScreenLogFactory.new(false, false, false)
 # reply, nested, exceptions, skips and construct serve the application through the wrapper, whose mutex the
 # connection thread holds around each callback. log, kill and killqueued serve it as itself: log so that only the
-# session's lock is held, killqueued so that a second connection's callback queues for the callbacks thread instead of
-# waiting for the wrapper's mutex. killqueued also logs in C++, so that fromApp is the one callback each connection makes.
+# session's lock is held, killqueued so that a connection's first callback waits for the spawner instead of for the
+# wrapper's mutex. killqueued also logs in C++, so that fromAdmin is each connection's first callback.
 sync = Quickfix::SynchronizedApplication.new(app)
 served = %w[log kill killqueued].include?(mode) ? app : sync
 second = mode == 'killqueued'
 port = free_port
 acceptor = Quickfix::ThreadedSocketAcceptor.new(served, Quickfix::MemoryStoreFactory.new, settings(dir, 'acceptor',
 	"ConnectionType=acceptor\nSocketAcceptPort=#{port}\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC\n" \
-	"TargetCompID=INI\n" + (second ? "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC\nTargetCompID=INI2\n" : '')),
+	"TargetCompID=INI\n" + (second ? "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC\nTargetCompID=INI2\n" \
+		"[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC\nTargetCompID=INI3\n" : '')),
 	second ? quiet : logs)
 peer = Quickfix::SocketInitiator.new(peerApp, Quickfix::MemoryStoreFactory.new,
 	settings(dir, 'peer', initiator_body(port, 'INI', 'ACC')), quiet)
@@ -225,58 +228,62 @@ when 'construct'
 	puts result
 	puts result
 when 'kill'
-	# A Thread#kill landing in the reply's toApp, on the callbacks thread while the reply is handed to the connection
-	# thread: the reply is sent, no callback runs after it on that thread -- the reply's onOutgoing among them -- and
-	# the kill ends the thread once the callback that made the reply has returned (#147).
+	# A Thread#kill landing in the reply's toApp, on the connection's callbacks thread while the reply is handed to the
+	# connection thread: the reply is sent, no callback runs after it on that thread -- the reply's onOutgoing among
+	# them -- and the kill ends the thread once the callback that made the reply has returned (#147).
 	entered = Queue.new
 	outgoing = 0
 	app.on_fromapp = lambda { |id| reply("re-#{id}") }
 	app.on_toapp = lambda do |id|
 		next unless id == 're-K1'
+		$callbackThread = Thread.current
 		entered << true
 		sleep 5
 	end
 	logs.hooks[:outgoing] = lambda { |s| outgoing += 1 if s.include?("\x0111=re-K1\x01") }
 	Quickfix::Session.sendToTarget(order('K1'), PEER)
 	puts "in_callback=#{!entered.pop(timeout: 20).nil?}"
-	dispatcher = Quickfix._callbackThread
-	dispatcher.kill
-	puts "killed=#{!dispatcher.join(15).nil?}"
-	puts "status=#{dispatcher.status.inspect}"
+	$callbackThread.kill
+	puts "killed=#{!$callbackThread.join(15).nil?}"
+	puts "status=#{$callbackThread.status.inspect}"
 	puts "outgoing=#{outgoing}"
 	puts "received=#{received(peerApp)}"
 when 'killqueued'
-	# The callbacks thread ends -- here by a kill landing in a callback (#147) -- while a second connection's callback
-	# waits in the queue behind that callback: the queued one is skipped, and its connection thread released, so the
-	# acceptor stops. Each waiting connection thread is woken on its own (#266), so this one has to be woken by name.
-	secondID = Quickfix::SessionID.new('FIX.4.2', 'ACC', 'INI2')
-	peer2 = Quickfix::SocketInitiator.new(Peer.new, Quickfix::MemoryStoreFactory.new,
-		settings(dir, 'peer2', initiator_body(port, 'INI2', 'ACC')), quiet)
-	peer2Thread = peer2.start
-	deadline = Time.now + 20
-	sleep 0.05 until Quickfix::Session.lookupSession(secondID).isLoggedOn || Time.now > deadline
-	puts "second_logged_on=#{Quickfix::Session.lookupSession(secondID).isLoggedOn}"
-	entered = Queue.new
+	# The thread that runs a connection's first callback ends while another connection's first callback waits for it:
+	# the waiting one is skipped, and its connection thread released, so the acceptor stops. That thread is the spawner,
+	# which runs a callback itself when it cannot make the connection a thread of its own, and a kill landing in that
+	# callback ends it (#147). Each waiting connection thread is woken on its own (#266), so this one has to be woken by
+	# name.
 	ran = Queue.new
-	app.on_fromapp = lambda do |id|
-		ran << id
-		next unless id == 'Q1'
+	entered = Queue.new
+	app.on_fromadmin = lambda do |target, type|
+		next unless type == 'A'
+		ran << target
+		next unless target == 'INI2'
+		$callbackThread = Thread.current
 		entered << true
 		sleep 5
 	end
-	Quickfix::Session.sendToTarget(order('Q1'), PEER)
+	Quickfix._forceNextSpawnFailure
+	peer2 = Quickfix::SocketInitiator.new(Peer.new, Quickfix::MemoryStoreFactory.new,
+		settings(dir, 'peer2', initiator_body(port, 'INI2', 'ACC')), quiet)
+	peer2Thread = peer2.start
 	puts "in_callback=#{!entered.pop(timeout: 20).nil?}"
-	# Q2's fromApp queues behind Q1's, which sleeps; a second is ample for its connection thread to read it.
-	Quickfix::Session.sendToTarget(order('Q2'), Quickfix::SessionID.new('FIX.4.2', 'INI2', 'ACC'))
+	puts "on_spawner=#{$callbackThread.name == 'quickfix spawner'}"
+	# INI3's Logon waits for the spawner, which runs INI2's; a second is ample for its connection thread to read it.
+	peer3 = Quickfix::SocketInitiator.new(Peer.new, Quickfix::MemoryStoreFactory.new,
+		settings(dir, 'peer3', initiator_body(port, 'INI3', 'ACC')), quiet)
+	peer3Thread = peer3.start
 	sleep 1
-	dispatcher = Quickfix._callbackThread
-	dispatcher.kill
-	puts "killed=#{!dispatcher.join(15).nil?}"
+	$callbackThread.kill
+	puts "killed=#{!$callbackThread.join(15).nil?}"
 	ids = []
 	ids << ran.pop until ran.empty?
 	puts "ran=#{ids.join(',')}"
 	peer2.stop
 	peer2Thread.join(15)
+	peer3.stop
+	peer3Thread.join(15)
 end
 
 peer.stop

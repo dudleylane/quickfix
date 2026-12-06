@@ -1,7 +1,7 @@
 # Run by GvlSkipTestCase in a process of its own. A Session, Initiator or Acceptor method releases the GVL
 # through rb_thread_call_without_gvl2, which skips the call when an interrupt is already pending on the
 # thread. A skipped call used to run with the GVL held, and one that then waited for a lock a callback held
-# -- the callback waiting on the "quickfix callbacks" dispatcher for the GVL -- never returned (#228).
+# -- the callback waiting on a "quickfix callbacks" thread for the GVL -- never returned (#228).
 # Quickfix._forceNextGvlSkip forces the skip, which no test can arrange by itself; each mode prints
 # key=value lines, and a hang is killed by the parent.
 require 'quickfix_ruby'
@@ -86,7 +86,7 @@ parked = Queue.new
 acceptorApp = App.new
 initiatorApp = App.new
 port = free_port
-# The acceptor's first onLogon parks for 3 s on the dispatcher, where the connection thread that called it
+# The acceptor's first onLogon parks for 3 s on its callbacks thread, where the connection thread that called it
 # holds the SynchronizedApplication's mutex until it returns.
 acceptorApp.on_logon = lambda do |sessionID|
 	next unless first && sessionID.getSenderCompID.getValue == 'ACC'
@@ -98,7 +98,7 @@ end
 case mode
 when 'send_to_target', 'disconnect'
 	# The #228 cycle: a skipped call run with the GVL held waits for the SynchronizedApplication's mutex, which a
-	# connection thread holds while the dispatcher runs its callback, and the callback waits for the GVL. send and
+	# connection thread holds while its callbacks thread runs its callback, and the callback waits for the GVL. send and
 	# sendToTarget have a wrapper of their own (QUICKFIX_VIEWS_SESSION_EXCEPTION); disconnect, which calls
 	# onLogout on the calling thread, has the generic one.
 	acceptor = Quickfix::ThreadedSocketAcceptor.new(Quickfix::SynchronizedApplication.new(acceptorApp), store.call,

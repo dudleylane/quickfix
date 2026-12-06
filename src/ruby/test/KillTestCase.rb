@@ -12,7 +12,7 @@ class KillTestCase < Test::Unit::TestCase
 		checkKill('reactor')
 	end
 
-	# Ruby kills the "quickfix callbacks" thread at exit, perhaps in a callback.
+	# Ruby kills the "quickfix callbacks" threads at exit, perhaps in a callback.
 	def test_kill_inside_a_dispatched_callback
 		checkKill('dispatcher')
 	end

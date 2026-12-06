@@ -74,7 +74,7 @@ module Quickfix
 	# receiver, so a transport deleted between attempts raises rather than running
 	# through a freed pointer.
 	# stop() shares that skip: the generic without-GVL wrapper would run a skipped stop() with the GVL
-	# held, which on a threaded transport deadlocks the join against the "quickfix callbacks" dispatcher
+	# held, which on a threaded transport deadlocks the join against the "quickfix callbacks" threads
 	# (#220). The wrapped stop() returns false on a skip too, so the same retry runs it GVL-released -- the
 	# VM delivers a pending kill/raise (ending the thread) or clears a benign interrupt at the loop edge.
 	# It passes stop()'s optional force argument through, and is defined on both transport base classes,
@@ -302,18 +302,21 @@ module Quickfix
 		failure || :destroyed
 	end
 
-	# The threaded transports' callbacks run on the "quickfix callbacks" thread
-	# while the connection thread that made them waits (#104), and stop joins the
+	# The threaded transports' callbacks run on Ruby threads of the binding's while
+	# the engine thread that made each waits (#104), and stop joins the
 	# transport's threads. A call a callback makes runs on the thread waiting for
 	# it (#266), and stop leaves that thread for later if it is one of the
-	# transport's, as in C++ and Python, but joins the rest: a callback one of
-	# them waits to have run queues behind the one that called stop, which would
-	# never return (#111). So refuse it.
+	# transport's, as in C++ and Python, but joins the rest. When one Ruby thread
+	# ran every connection's callbacks, a callback one of the rest waited to have
+	# run queued behind the one that called stop, which never returned (#111), so
+	# stop refuses to run on a thread that runs callbacks. Each engine thread now
+	# has a Ruby thread of its own, where that callback would run; stop still
+	# refuses until that is tested.
 	module StopsOutsideCallbacks
 		def stop(*args)
-			if Thread.current.equal?(Quickfix._callbackThread)
-				raise ThreadError, "#{self.class}#stop cannot be called from a callback: it would wait for the " \
-					"callback to return. Stop it from another thread, e.g. Thread.new { transport.stop }"
+			if Quickfix._onCallbackThread
+				raise ThreadError, "#{self.class}#stop cannot be called from a threaded transport's callback. Stop it " \
+					"from another thread, e.g. Thread.new { transport.stop }"
 			end
 			super
 		end

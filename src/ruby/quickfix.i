@@ -166,14 +166,14 @@ QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromApp)
   redeliverKill();
 }
 
-// stop() on a threaded transport joins the connection threads, whose callbacks run on the "quickfix
-// callbacks" dispatcher, which needs the GVL. rb_thread_call_without_gvl2 skips the call when an
+// stop() on a threaded transport joins the connection threads, whose callbacks run on "quickfix
+// callbacks" threads, which need the GVL. rb_thread_call_without_gvl2 skips the call when an
 // interrupt is already pending (the #219 condition), and the generic wrapper would then run stop() with
-// the GVL HELD, so the join waits on the dispatcher that waits for the GVL the join holds -- a deadlock
+// the GVL HELD, so the join waits on a callbacks thread that waits for the GVL the join holds -- a deadlock
 // (#220). So stop() returns false when withoutGvl skips it, for
 // Quickfix::Initiator#stop / Acceptor#stop to retry like block(): the Ruby VM delivers a pending kill or
 // raise, or clears a benign interrupt, at the loop edge, and the next attempt runs GVL-released, where
-// the dispatcher runs and the join completes. Not block()'s unblock path -- stop() needs no stopper
+// the callbacks threads run and the join completes. Not block()'s unblock path -- stop() needs no stopper
 // thread and must not set WithoutGvl::unblocked, which withGvl reads to drop callbacks on the thread.
 // A stop() that ran releases the pin of a transport it left stopped (#256, #263), with the GVL held since it returned.
 %exception FIX::Initiator::stop
@@ -366,7 +366,7 @@ struct WithoutGvl
 // The call this thread made without the GVL, if any.
 thread_local WithoutGvl *t_withoutGvl = nullptr;
 
-// A threaded transport's callback runs on the "quickfix callbacks" thread while the thread that made it waits, holding
+// A threaded transport's callback runs on a "quickfix callbacks" thread while the thread that made it waits, holding
 // the engine's locks (#104, below). On the callbacks thread, the dispatch whose callback it is running, innermost
 // first; on the waiting thread, the dispatch whose handed-back call it is running (#266).
 struct Dispatch;
@@ -424,8 +424,8 @@ void unblockWithoutGvl(void *p)
 // try again, where the Ruby VM delivers the interrupt; every other wrapper
 // delivers it and calls itself again (deliverSkippedInterrupt). t_forcedGvlSkips
 // reproduces the skip for the tests: leave the call unrun, as a pending interrupt
-// would. A call made from a callback the dispatcher runs for a threaded transport
-// runs on the thread that made the callback, not here (#266, handOffWithoutGvl).
+// would. A call made from a callback a worker runs for a threaded transport runs
+// on the thread that made the callback, not here (#266, handOffWithoutGvl).
 VALUE withoutGvl(std::function<VALUE()> call, std::function<void()> unblock = {})
 {
   WithoutGvl w{&call, &unblock};
@@ -459,7 +459,7 @@ VALUE withoutGvl(std::function<VALUE()> call, std::function<void()> unblock = {}
 // Ruby's unblock function would have stopped it, no further callback runs on the
 // thread, and the kill goes on once the thread is out of the engine -- where the
 // wrapper of the method Ruby called would raise (QUICKFIX_RUBY_EXCEPTION), or
-// after the dispatcher's callback. Ruby marks a thread when a kill first lands
+// after a worker's callback. Ruby marks a thread when a kill first lands
 // and ignores a second Thread#kill, and unwinding a killed thread needs $! to
 // hold the tag, which rb_set_errinfo refuses to set; so the kill is never
 // cleared, and goes on with rb_jump_tag.
@@ -471,10 +471,10 @@ thread_local bool t_deferredKill = false;
 }
 
 // A per-thread depth count of the Ruby callbacks running on this thread, bumped
-// around every callback withGvl runs and the one the dispatcher runs.
+// around every callback withGvl runs and each one a worker runs.
 // quickfix_ruby.rb's #close reads it through _inCallback and refuses when it is
 // nonzero: deleting a transport under a callback's own stack is a use-after-free
-// (#207). Each guard is destroyed before dispatcherLoop's rb_jump_tag and before
+// (#207). Each guard is destroyed before workerLoop's rb_jump_tag and before
 // withGvl rethrows a C++ exception, so a raise or a Thread#kill cannot leave the
 // count stuck -- a stuck count would make #close raise for ever on the thread.
 thread_local int t_inCallback = 0;
@@ -762,20 +762,22 @@ VALUE isAcceptorBlocking(VALUE, VALUE object)
              : Qfalse;
 }
 
-// A thread Ruby did not create -- a connection thread of a threaded transport --
-// cannot enter Ruby at all, so its callbacks run on a Ruby thread made for them,
-// the dispatcher, while it waits (#104). The dispatcher starts with the first
-// adapter and waits for callbacks without the GVL; once it has ended, which
-// happens when Ruby ends its threads at exit, callbacks from such threads are
-// skipped, as a stopped transport thread's are.
-// The waiting thread keeps the engine's locks it holds: a SynchronizedApplication's
-// around its callbacks, and the session's around a Log's. Both are recursive, and in
-// C++, where the callback runs on that thread, an engine call the callback makes --
-// a reply sent from fromApp -- takes them again. Made on the dispatcher, the call
-// waited for them while their owner waited for the callback, and the process hung
-// (#266). So the dispatcher hands such a call back to the waiting thread, which runs
-// it (handOffWithoutGvl), and a callback the call makes there comes back to the
-// dispatcher, which runs it as one of its own while it waits.
+// A thread Ruby did not create -- a threaded transport's connection thread, or its acceptor's or initiator's own --
+// cannot enter Ruby at all, so its callbacks run on a Ruby thread made for them, "quickfix callbacks", while it waits
+// (#104). Each such engine thread has one of its own, its worker, made at the thread's first callback and ended once
+// the thread has ended. Callbacks from different engine threads therefore run on different Ruby threads, and may
+// overlap, as they do in C++ and Python, where each runs on the thread that made it; one SynchronizedApplication
+// serving every transport still runs an Application's callbacks one at a time. Only a Ruby thread can make a Ruby
+// thread, so one more, "quickfix spawner", started with the first adapter, makes each worker. When none can be made, it
+// runs the callback itself rather than skip it. Once a worker has ended -- killed, or ended by Ruby at exit -- its
+// engine thread's later callbacks are skipped, and once the spawner has ended, so are those of an engine thread with
+// no worker, as a stopped transport thread's are.
+// The waiting thread keeps the engine's locks it holds: a SynchronizedApplication's around its callbacks, and the
+// session's around a Log's. Both are recursive, and in C++, where the callback runs on that thread, an engine call the
+// callback makes -- a reply sent from fromApp -- takes them again. Made on the Ruby thread, the call waited for them
+// while their owner waited for the callback, and the process hung (#266). So the worker hands such a call back to the
+// waiting thread, which runs it (handOffWithoutGvl), and a callback the call makes there comes back to the worker,
+// which runs it as one of its own while it waits.
 namespace
 {
 struct Dispatch
@@ -786,133 +788,347 @@ struct Dispatch
   // A call the callback made, handed to the waiting thread, and whether that thread has run it (#266).
   WithoutGvl *call = nullptr;
   bool callDone = false;
-  // A callback the call made on the waiting thread, sent back for the dispatcher to run while it waits for the call.
+  // A callback the call made on the waiting thread, sent back for the worker to run while it waits for the call.
   Dispatch *nested = nullptr;
   // Notified, under g_dispatchMutex, of each change above. Only the two threads this dispatch concerns wait on it --
-  // the one waiting for the callback, and the dispatcher waiting for a call it handed over -- where one variable for
-  // every dispatch woke every waiting connection thread at each step, and each reply takes several (#266). The waiter
+  // the one waiting for the callback, and the worker waiting for a call it handed over -- where one variable for every
+  // dispatch woke every waiting connection thread at each step, and each reply takes several (#266). The waiter
   // destroys it on return, which it can only reach once the notifying thread has let go of g_dispatchMutex.
   std::condition_variable changed;
 };
 
-std::mutex g_dispatchMutex;
-std::condition_variable g_dispatchQueued;
-std::deque<Dispatch *> g_dispatchQueue;
-Dispatch *g_dispatching = nullptr;
-bool g_dispatcherRunning = false;
-bool g_dispatcherWoken = false;
-
-// Without the GVL: takes the next callback, or returns none when Ruby wakes the
-// dispatcher to deliver an interrupt.
-void *waitForDispatch(void *)
+// An engine thread's worker. The engine thread holds it through its WorkerHandle, and so does the spawner's queue
+// until the worker's Ruby thread is made, and then that thread until it ends; the last to let go frees it. All of it
+// is under g_dispatchMutex.
+struct Worker
 {
-  std::unique_lock<std::mutex> lock(g_dispatchMutex);
-  g_dispatchQueued.wait(lock, []() { return !g_dispatchQueue.empty() || g_dispatcherWoken; });
-  g_dispatcherWoken = false;
-  if (g_dispatchQueue.empty())
+  enum State
   {
-    return nullptr;
+    Unstarted, // no Ruby thread: none asked for yet, or the spawner could not make one
+    Queued,    // in the spawner's queue
+    Running,   // its Ruby thread runs
+    Ended      // its Ruby thread has ended
+  } state = Unstarted;
+  // The callback its engine thread waits to have run, until the Ruby thread takes it, and then the one it has taken.
+  Dispatch *pending = nullptr;
+  Dispatch *running = nullptr;
+  // The engine thread has ended, so the Ruby thread ends.
+  bool closed = false;
+  // Ruby woke the Ruby thread to deliver an interrupt.
+  bool woken = false;
+  // The engine thread's, and the queue's or the Ruby thread's.
+  int refs = 1;
+  // Notified of each change above, for the Ruby thread waiting for one.
+  std::condition_variable changed;
+};
+
+std::mutex g_dispatchMutex;
+// The workers waiting for the spawner to make their Ruby threads, and the one it is making.
+std::deque<Worker *> g_spawnQueue;
+Worker *g_spawning = nullptr;
+std::condition_variable g_spawnQueued;
+bool g_spawnerRunning = false;
+bool g_spawnerWoken = false;
+
+// The engine thread's worker, let go of when the thread ends, which ends its Ruby thread.
+struct WorkerHandle
+{
+  Worker *worker = nullptr;
+  WorkerHandle() = default;
+  ~WorkerHandle()
+  {
+    if (!worker)
+    {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(g_dispatchMutex);
+    worker->closed = true;
+    worker->changed.notify_all();
+    if (--worker->refs == 0)
+    {
+      delete worker;
+    }
   }
-  g_dispatching = g_dispatchQueue.front();
-  g_dispatchQueue.pop_front();
-  return g_dispatching;
-}
+  WorkerHandle(const WorkerHandle &) = delete;
+  WorkerHandle &operator=(const WorkerHandle &) = delete;
+};
+thread_local WorkerHandle t_worker;
 
-void wakeDispatcher(void *)
-{
-  std::lock_guard<std::mutex> lock(g_dispatchMutex);
-  g_dispatcherWoken = true;
-  g_dispatchQueued.notify_all();
-}
+// A worker or the spawner: a Ruby thread of the binding's that runs callbacks. quickfix_ruby.rb refuses to stop a
+// threaded transport on one (#111).
+thread_local bool t_callbackThread = false;
+VALUE onCallbackThread(VALUE) { return t_callbackThread ? Qtrue : Qfalse; }
 
-void finishDispatch(Dispatch *dispatch)
+// With the GVL: runs a callback an engine thread waits to have run, as one of this thread's own, and lets the engine
+// thread go on. The guard and the frame are destroyed before the caller's redeliverKill rb_jump_tag; a kill landing
+// in the callback is deferred until then, so it cannot longjmp while they are alive.
+void runDispatch(Dispatch *dispatch, Worker *worker)
 {
+  try
+  {
+    InCallbackGuard inCallbackGuard;
+    CallbackFrame callbackFrame;
+    t_runningDispatch = dispatch;
+    (*dispatch->callback)();
+  }
+  catch (...)
+  {
+    dispatch->error = std::current_exception();
+  }
+  t_runningDispatch = nullptr;
   std::lock_guard<std::mutex> lock(g_dispatchMutex);
   dispatch->done = true;
-  g_dispatching = nullptr;
+  if (worker)
+  {
+    worker->running = nullptr;
+  }
   dispatch->changed.notify_all();
 }
 
-// Nothing with a destructor lives across a longjmp out of this frame:
-// rb_thread_check_ints leaves it that way when the thread is killed, after which
-// dispatcherEnded releases whatever was waiting. The one object with a destructor
-// here, the InCallbackGuard below, is scoped to the callback and destroyed before
-// finishDispatch and the redeliverKill rb_jump_tag; a kill landing in the callback
-// is deferred until then, so it cannot longjmp while the guard is alive.
-VALUE dispatcherLoop(VALUE)
+// Without the GVL, on a worker: takes the callback its engine thread waits to have run, or returns none when Ruby
+// wakes the worker to deliver an interrupt, or when the engine thread has ended.
+void *waitForWork(void *p)
 {
+  Worker *worker = static_cast<Worker *>(p);
+  std::unique_lock<std::mutex> lock(g_dispatchMutex);
+  worker->changed.wait(lock, [worker]() { return worker->pending || worker->closed || worker->woken; });
+  worker->woken = false;
+  worker->running = worker->pending;
+  worker->pending = nullptr;
+  return worker->running;
+}
+
+void wakeWorker(void *p)
+{
+  Worker *worker = static_cast<Worker *>(p);
+  std::lock_guard<std::mutex> lock(g_dispatchMutex);
+  worker->woken = true;
+  worker->changed.notify_all();
+}
+
+bool isClosed(Worker *worker)
+{
+  std::lock_guard<std::mutex> lock(g_dispatchMutex);
+  return worker->closed;
+}
+
+// Nothing with a destructor lives across a longjmp out of this frame: rb_thread_check_ints leaves it that way when the
+// thread is killed, after which workerEnded lets go of whatever was waiting.
+VALUE workerLoop(VALUE p)
+{
+  Worker *worker = reinterpret_cast<Worker *>(p);
+  t_callbackThread = true;
   for (;;)
   {
-    Dispatch *dispatch = static_cast<Dispatch *>(rb_thread_call_without_gvl2(waitForDispatch, 0, wakeDispatcher, 0));
+    Dispatch *dispatch = static_cast<Dispatch *>(rb_thread_call_without_gvl2(waitForWork, worker, wakeWorker, worker));
     rb_thread_check_ints();
     if (dispatch)
     {
-      try
-      {
-        // Destroyed at the end of this scope, before finishDispatch and the
-        // redeliverKill rb_jump_tag below, so a deferred kill cannot skip it.
-        InCallbackGuard inCallbackGuard;
-        CallbackFrame callbackFrame;
-        t_runningDispatch = dispatch;
-        (*dispatch->callback)();
-      }
-      catch (...)
-      {
-        dispatch->error = std::current_exception();
-      }
-      t_runningDispatch = nullptr;
-      finishDispatch(dispatch);
+      runDispatch(dispatch, worker);
+      redeliverKill();
+    }
+    else if (isClosed(worker))
+    {
+      return Qnil;
+    }
+  }
+}
+
+VALUE workerEnded(VALUE p)
+{
+  Worker *worker = reinterpret_cast<Worker *>(p);
+  std::lock_guard<std::mutex> lock(g_dispatchMutex);
+  worker->state = Worker::Ended;
+  for (Dispatch *dispatch : {worker->running, worker->pending})
+  {
+    if (dispatch)
+    {
+      dispatch->done = true;
+      dispatch->changed.notify_all();
+    }
+  }
+  worker->running = nullptr;
+  worker->pending = nullptr;
+  if (--worker->refs == 0)
+  {
+    delete worker;
+  }
+  return Qnil;
+}
+
+VALUE workerMain(void *p)
+{
+  VALUE worker = reinterpret_cast<VALUE>(p);
+  return rb_ensure(workerLoop, worker, workerEnded, worker);
+}
+
+// Without the GVL, on the spawner: takes the next worker to make, or returns none when Ruby wakes the spawner to
+// deliver an interrupt.
+void *waitForSpawn(void *)
+{
+  std::unique_lock<std::mutex> lock(g_dispatchMutex);
+  g_spawnQueued.wait(lock, []() { return !g_spawnQueue.empty() || g_spawnerWoken; });
+  g_spawnerWoken = false;
+  if (g_spawnQueue.empty())
+  {
+    return nullptr;
+  }
+  g_spawning = g_spawnQueue.front();
+  g_spawnQueue.pop_front();
+  return g_spawning;
+}
+
+void wakeSpawner(void *)
+{
+  std::lock_guard<std::mutex> lock(g_dispatchMutex);
+  g_spawnerWoken = true;
+  g_spawnQueued.notify_all();
+}
+
+// A test seam: the spawner fails to make the next s_forcedSpawnFailures workers, as rb_thread_create fails when no
+// thread can be made. Quickfix._forceNextSpawnFailure sets it, and the spawner reads it, both with the GVL. Test-only
+// and inert unless called, like _forceNextGvlSkip.
+unsigned s_forcedSpawnFailures = 0;
+
+VALUE forceNextSpawnFailure(int argc, VALUE *argv, VALUE)
+{
+  VALUE count = Qnil;
+  rb_scan_args(argc, argv, "01", &count);
+  s_forcedSpawnFailures = NIL_P(count) ? 1 : NUM2UINT(count);
+  return Qnil;
+}
+
+struct Spawn
+{
+  Worker *worker;
+  bool made = false;
+};
+
+// Under rb_protect, which catches what it raises: ThreadError when no thread can be made, and whatever naming the
+// thread raises. Once made, the thread holds the queue's reference to the worker, and this touches it no more.
+VALUE makeWorker(VALUE p)
+{
+  Spawn *spawn = reinterpret_cast<Spawn *>(p);
+  if (s_forcedSpawnFailures > 0)
+  {
+    --s_forcedSpawnFailures;
+    rb_raise(rb_eThreadError, "quickfix: a forced failure to make a callbacks thread");
+  }
+  VALUE thread = rb_thread_create(workerMain, spawn->worker);
+  spawn->made = true;
+  rb_funcall(thread, rb_intern("name="), 1, rb_str_new_cstr("quickfix callbacks"));
+  return Qnil;
+}
+
+// With the GVL, on the spawner: makes the worker's Ruby thread, which then runs the callback its engine thread waits
+// to have run. When no thread can be made, this runs the callback itself, so that it is not skipped for want of one,
+// and leaves the worker Unstarted for the engine thread's next callback to try again. Meanwhile the spawner makes no
+// other worker, so an engine thread waiting for one waits for that callback too, as every engine thread waited for
+// every callback when one Ruby thread ran them all. After a kill has landed here, the callback is skipped, as those
+// still queued are when the spawner ends.
+void spawn(Worker *worker)
+{
+  {
+    std::lock_guard<std::mutex> lock(g_dispatchMutex);
+    worker->state = Worker::Running;
+  }
+  Spawn made{worker};
+  int state = 0;
+  rb_protect(makeWorker, reinterpret_cast<VALUE>(&made), &state);
+  if (state && !deferKill(rb_errinfo()))
+  {
+    rb_set_errinfo(Qnil);
+  }
+  Dispatch *dispatch = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(g_dispatchMutex);
+    g_spawning = nullptr;
+    if (made.made)
+    {
+      return;
+    }
+    worker->state = Worker::Unstarted;
+    // The queue's reference: the engine thread, waiting for the callback, still holds its own.
+    --worker->refs;
+    dispatch = worker->pending;
+    worker->pending = nullptr;
+    if (dispatch && t_deferredKill)
+    {
+      dispatch->done = true;
+      dispatch->changed.notify_all();
+      dispatch = nullptr;
+    }
+  }
+  if (dispatch)
+  {
+    runDispatch(dispatch, nullptr);
+  }
+}
+
+// Nothing with a destructor lives across a longjmp out of this frame, as in workerLoop.
+VALUE spawnerLoop(VALUE)
+{
+  t_callbackThread = true;
+  for (;;)
+  {
+    Worker *worker = static_cast<Worker *>(rb_thread_call_without_gvl2(waitForSpawn, 0, wakeSpawner, 0));
+    rb_thread_check_ints();
+    if (worker)
+    {
+      spawn(worker);
       redeliverKill();
     }
   }
   return Qnil;
 }
 
-VALUE dispatcherEnded(VALUE)
+VALUE spawnerEnded(VALUE)
 {
   std::lock_guard<std::mutex> lock(g_dispatchMutex);
-  g_dispatcherRunning = false;
-  if (g_dispatching)
+  g_spawnerRunning = false;
+  if (g_spawning)
   {
-    g_dispatching->done = true;
-    g_dispatching->changed.notify_all();
-    g_dispatching = nullptr;
+    g_spawnQueue.push_front(g_spawning);
+    g_spawning = nullptr;
   }
-  for (Dispatch *dispatch : g_dispatchQueue)
+  for (Worker *worker : g_spawnQueue)
   {
-    dispatch->done = true;
-    dispatch->changed.notify_all();
+    worker->state = Worker::Unstarted;
+    if (Dispatch *dispatch = worker->pending)
+    {
+      dispatch->done = true;
+      dispatch->changed.notify_all();
+    }
+    worker->pending = nullptr;
+    --worker->refs;
   }
-  g_dispatchQueue.clear();
+  g_spawnQueue.clear();
   return Qnil;
 }
 
-VALUE dispatcherMain(void *) { return rb_ensure(dispatcherLoop, Qnil, dispatcherEnded, Qnil); }
+VALUE spawnerMain(void *) { return rb_ensure(spawnerLoop, Qnil, spawnerEnded, Qnil); }
 
-VALUE g_dispatcherThread = Qnil;
+VALUE g_spawnerThread = Qnil;
 
 // Called with the GVL, which serialises it.
-void startDispatcher()
+void startSpawner()
 {
-  if (g_dispatcherThread != Qnil)
+  if (g_spawnerThread != Qnil)
   {
     return;
   }
+  g_spawnerThread = rb_thread_create(spawnerMain, 0);
+  rb_gc_register_address(&g_spawnerThread);
   {
     std::lock_guard<std::mutex> lock(g_dispatchMutex);
-    g_dispatcherRunning = true;
+    g_spawnerRunning = true;
   }
-  g_dispatcherThread = rb_thread_create(dispatcherMain, 0);
-  rb_gc_register_address(&g_dispatcherThread);
-  rb_funcall(g_dispatcherThread, rb_intern("name="), 1, rb_str_new_cstr("quickfix callbacks"));
+  rb_funcall(g_spawnerThread, rb_intern("name="), 1, rb_str_new_cstr("quickfix spawner"));
 }
 
-// quickfix_ruby.rb refuses to stop a threaded transport on this thread (#111).
-VALUE callbackThread(VALUE) { return g_dispatcherThread; }
-
-// On the waiting thread, without the GVL: runs a call the dispatcher handed back (#266). A callback the call makes
-// goes back to the dispatcher through this dispatch, not the queue, which the dispatcher does not read while it waits.
-// What the call throws is handed back with its result, as runWithoutGvl hands it back.
+// On the waiting thread, without the GVL: runs a call the worker handed back (#266). A callback the call makes goes
+// back to the worker through this dispatch, which the worker waits on, never reading its engine thread's next callback
+// meanwhile. What the call throws is handed back with its result, as runWithoutGvl hands it back.
 void runHandedCall(Dispatch &dispatch, WithoutGvl &w)
 {
   Dispatch *outer = t_servingDispatch;
@@ -928,16 +1144,18 @@ void runHandedCall(Dispatch &dispatch, WithoutGvl &w)
   t_servingDispatch = outer;
 }
 
-// Waits for the dispatcher to run the callback, and meanwhile runs each call the callback hands back (#266).
+// Waits for the engine thread's worker to run the callback, asking the spawner to make it first if need be, and
+// meanwhile runs each call the callback hands back (#266). A callback a handed call makes goes to the thread that
+// handed it, which waits for it.
 void dispatch(const std::function<void()> &callback)
 {
   Dispatch dispatch{&callback};
+  if (!t_servingDispatch && !t_worker.worker)
+  {
+    t_worker.worker = new Worker;
+  }
   {
     std::unique_lock<std::mutex> lock(g_dispatchMutex);
-    if (!g_dispatcherRunning)
-    {
-      return;
-    }
     if (t_servingDispatch)
     {
       t_servingDispatch->nested = &dispatch;
@@ -945,8 +1163,23 @@ void dispatch(const std::function<void()> &callback)
     }
     else
     {
-      g_dispatchQueue.push_back(&dispatch);
-      g_dispatchQueued.notify_all();
+      Worker *worker = t_worker.worker;
+      if (worker->state == Worker::Ended || (worker->state == Worker::Unstarted && !g_spawnerRunning))
+      {
+        return;
+      }
+      worker->pending = &dispatch;
+      if (worker->state == Worker::Unstarted)
+      {
+        worker->state = Worker::Queued;
+        ++worker->refs;
+        g_spawnQueue.push_back(worker);
+        g_spawnQueued.notify_all();
+      }
+      else
+      {
+        worker->changed.notify_all();
+      }
     }
     for (;;)
     {
@@ -970,7 +1203,7 @@ void dispatch(const std::function<void()> &callback)
   }
 }
 
-// With the GVL, on the dispatcher, for a callback a handed-back call made (#266): runs it as dispatcherLoop runs one.
+// With the GVL, on the worker, for a callback a handed-back call made (#266): runs it as runDispatch runs one.
 // The waiting thread's withGvl sent it here without the checks withGvl makes on a thread that released the GVL, so
 // they are made here: none runs once a kill has landed in a callback on this thread, or once Ruby has asked the call
 // to stop. A kill that lands in this one stays deferred until the call's wrapper has returned from the call.
@@ -997,7 +1230,7 @@ void *runNestedWithGvl(void *p)
   return nullptr;
 }
 
-// Without the GVL, on the dispatcher, for a call a callback it runs made (#266): hands the call to the thread waiting
+// Without the GVL, on the worker, for a call a callback it runs made (#266): hands the call to the thread waiting
 // for that callback, and waits until it has run, running whatever callback it makes there meanwhile. Like
 // runWithoutGvl, it marks the call run, and is this thread's t_withoutGvl while it waits: Ruby's unblock function and
 // a kill landing in a callback reach the call's own unblock through it.
@@ -1069,7 +1302,7 @@ void *handOffWithoutGvl(void *p)
 // one that released it in withoutGvl takes it back for the call, and skips the
 // call once Ruby has asked that thread to stop, since the Ruby code would raise
 // into director:except, which exits the process. A thread Ruby did not create
-// hands the call to the dispatcher.
+// hands the call to its worker.
 void withGvl(const std::function<void()> &callback)
 {
   if (t_deferredKill)
@@ -1133,7 +1366,7 @@ public:
     {
       return application;
     }
-    startDispatcher();
+    startSpawner();
     static std::map<FIX::Application *, std::unique_ptr<RubyApplication>> adapters;
     std::unique_ptr<RubyApplication> &adapter = adapters[&application];
     if (!adapter)
@@ -1288,7 +1521,7 @@ public:
     {
       return factory;
     }
-    startDispatcher();
+    startSpawner();
     static std::map<FIX::LogFactory *, std::unique_ptr<RubyLogFactory>> adapters;
     std::unique_ptr<RubyLogFactory> &adapter = adapters[&factory];
     if (!adapter)
@@ -1610,8 +1843,8 @@ VALUE quickfixTestEndView(VALUE, VALUE view) { return quickfixEndView(view) ? Qt
 // wrapped method, which would let the GVL go, and changes the Hash before the GVL is let go again, so the steps never
 // interleave: a stop() whose release lands after another thread has polled or blocked the transport again leaves it
 // pinned, and a poll() or block() a stop() has already undone pins nothing -- as Python's #241 does under the GIL. A
-// stop() never runs on a threaded transport's own thread here, whose callbacks run on the dispatcher, where stop()
-// raises (#111), so a stop() that returns has joined the threads. destroyTransport refuses a pinned transport; #close
+// stop() never runs on a threaded transport's own thread here, whose callbacks run on the binding's threads, where
+// stop() raises (#111), so a stop() that returns has joined the threads. destroyTransport refuses a pinned transport; #close
 // and the at_exit hook stop it first, which releases it. Nothing else is left running between calls: a reactor
 // transport's poll() runs only in the call and its block() until it is stopped, a threaded initiator's block() runs
 // until it is stopped too, and a threaded acceptor's poll() binds its listeners and starts no thread.
@@ -2246,7 +2479,8 @@ QUICKFIX_RUBY_EXIT_ON_ERROR(FIX::LogFactory::destroy)
   // The pinned transports (QuickfixRunning): a root before it exists, so no GC can take it in between.
   rb_gc_register_address(&QuickfixRunning::s_pinned);
   QuickfixRunning::s_pinned = rb_hash_new();
-  rb_define_module_function(mQuickfix, "_callbackThread", RUBY_METHOD_FUNC(callbackThread), 0);
+  rb_define_module_function(mQuickfix, "_onCallbackThread", RUBY_METHOD_FUNC(onCallbackThread), 0);
+  rb_define_module_function(mQuickfix, "_forceNextSpawnFailure", RUBY_METHOD_FUNC(forceNextSpawnFailure), -1);
   rb_define_module_function(mQuickfix, "_inCallback", RUBY_METHOD_FUNC(inCallback), 0);
   rb_define_module_function(mQuickfix, "_endView", RUBY_METHOD_FUNC(quickfixTestEndView), 1);
   rb_define_module_function(mQuickfix, "_viewCount", RUBY_METHOD_FUNC(quickfixTestViewCount), 0);

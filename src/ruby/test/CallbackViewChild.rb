@@ -254,7 +254,7 @@ ensure
   Quickfix._destroyInitiator(ini) if ini
 end
 
-# --- kill: a Thread#kill lands in fromApp (on the dispatcher thread) after it kept a view. ---
+# --- kill: a Thread#kill lands in fromApp (on the connection's callbacks thread) after it kept a view. ---
 class KillApp < Quickfix::Application
   def onCreate(s); end
   def onLogon(s); end
@@ -263,7 +263,11 @@ class KillApp < Quickfix::Application
   def toApp(m, s); end
   def fromAdmin(m, s); end
   def fromApp(message, s)
-    $m.synchronize { $kept = { proxy: message, group: message.getGroupRef(1, 453) }; $entered << true }
+    $m.synchronize do
+      $kept = { proxy: message, group: message.getGroupRef(1, 453) }
+      $callbackThread = Thread.current
+      $entered << true
+    end
     sleep 5   # so the kill lands inside the callback, with the view kept
   end
 end
@@ -280,9 +284,9 @@ def run_kill(dir, port)
   return unless ok
   Quickfix::Session.sendToTarget(order('ORDER1'), sid)
   puts "entered=#{!Thread.new { $entered.pop }.join(30).nil?}"
-  dispatcher = Quickfix._callbackThread
-  dispatcher.kill
-  puts "dispatcher_ended=#{!dispatcher.join(15).nil?}"
+  callbackThread = $m.synchronize { $callbackThread }
+  callbackThread.kill
+  puts "callback_thread_ended=#{!callbackThread.join(15).nil?}"
   acc.stop
   sleep 0.2
   puts "group_view_ended=#{ended?($kept[:group])}"

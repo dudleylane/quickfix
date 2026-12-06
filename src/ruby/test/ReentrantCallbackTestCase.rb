@@ -7,22 +7,23 @@ require_relative 'ChildLoadPath'
 # A Ruby callback may raise one of the FIX exceptions the engine expects, and the
 # engine receives it as its own C++ exception, even when the same callback is
 # already running -- on another thread, or nested on the same thread. The process
-# keeps running and the callback dispatcher stays alive. Each case runs in a
-# process of its own (ReentrantCallbackChild.rb).
+# keeps running, and so does the thread the raising callback ran on. Each case
+# runs in a process of its own (ReentrantCallbackChild.rb).
 class ReentrantCallbackTestCase < Test::Unit::TestCase
 
   # Two acceptor sessions -- one reactor, one threaded -- whose fromAdmin bodies
   # are held open at once; the threaded one raises RejectLogon while the reactor
-  # one is still inside. The raise reaches the engine as a C++ throw, the
-  # dispatcher thread stays alive, and the reactor session (which did not raise)
+  # one is still inside. The raise reaches the engine as a C++ throw, the thread
+  # it was raised on survives it, and the reactor session (which did not raise)
   # is let on normally.
   def test_concurrent_reentry
-    out = run_child('concurrent', free_ports(2))
-    assert_equal(0, out[:status].exitstatus, out[:report])
-    assert_match(/^survived=true$/, out[:stdout], out[:report])
-    assert_match(/^overlapped=true$/, out[:stdout], out[:report])       # the bodies really did overlap
-    assert_match(/^dispatcher_alive=true$/, out[:stdout], out[:report]) # and the raise did not kill the dispatcher
-    assert_match(/^reactor_logon=true$/, out[:stdout], out[:report])    # the engine kept working for the other session
+    assert_overlap(run_child('concurrent', free_ports(2)))
+  end
+
+  # The same with two connections of one threaded acceptor, whose callbacks run
+  # on Ruby threads of their own, so that the two fromAdmin bodies overlap.
+  def test_threaded_reentry
+    assert_overlap(run_child('threaded', free_ports(1)))
   end
 
   # One threaded acceptor session; toApp sends from within toApp, so toApp runs
@@ -34,9 +35,18 @@ class ReentrantCallbackTestCase < Test::Unit::TestCase
     assert_equal(0, out[:status].exitstatus, out[:report])
     assert_match(/^survived=true$/, out[:stdout], out[:report])
     assert_match(/^nested_result="inner returned normally"$/, out[:stdout], out[:report])
+    assert_match(/^callback_thread_ok=true$/, out[:stdout], out[:report])
   end
 
   private
+
+  def assert_overlap(out)
+    assert_equal(0, out[:status].exitstatus, out[:report])
+    assert_match(/^survived=true$/, out[:stdout], out[:report])
+    assert_match(/^overlapped=true$/, out[:stdout], out[:report])         # the bodies really did overlap
+    assert_match(/^callback_thread_ok=true$/, out[:stdout], out[:report]) # and the raise did not end the thread
+    assert_match(/^holder_logon=true$/, out[:stdout], out[:report])       # the engine kept working for the other session
+  end
 
   def free_ports(n)
     n.times.map { TCPServer.open('127.0.0.1', 0) { |s| s.addr[1] } }

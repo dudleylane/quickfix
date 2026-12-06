@@ -163,7 +163,7 @@ class CloseTestCase < Test::Unit::TestCase
 	end
 
 	# #220: a stop()/close() whose rb_thread_call_without_gvl2 is skipped (an interrupt already pending) must
-	# not run GVL-held -- on a threaded transport that deadlocks the join against the callback dispatcher.
+	# not run GVL-held -- on a threaded transport that deadlocks the join against the callbacks threads.
 	# _forceNextGvlSkip forces the otherwise-unforceable skip; the operation must return (a full regression
 	# hangs and the parent kills on timeout). The stop tests are the deterministic guard: isStopped is true
 	# only if stop actually ran, and a build without the retry leaves it false. The close tests only confirm

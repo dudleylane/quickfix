@@ -3,8 +3,9 @@
 # handler as a non-exception and the process exited with status 1 (#147); it must
 # end the thread, as a kill outside a callback does (#102), and the program must
 # carry on. "reactor" kills a SocketAcceptor's own thread, which must also stop
-# the acceptor; "dispatcher" kills the thread a ThreadedSocketAcceptor's
-# callbacks run on (#104), as Ruby does to every thread at exit.
+# the acceptor; "dispatcher" kills the Ruby thread a ThreadedSocketAcceptor's
+# connection has its callbacks run on (#104), as Ruby does to every thread at
+# exit.
 require 'quickfix_ruby'
 $stdout.sync = true
 
@@ -36,7 +37,7 @@ initiator = Quickfix::SocketInitiator.new(App.new, Quickfix::MemoryStoreFactory.
 
 entered = Queue.new
 # The callback sleeps, so the kill lands inside it.
-acceptorApp.inCallback = lambda { entered << true; sleep 5 }
+acceptorApp.inCallback = lambda { $callbackThread = Thread.current; entered << true; sleep 5 }
 if kind == 'dispatcher'
 	acceptor.start
 	killedThread = nil
@@ -54,11 +55,11 @@ else
 end
 initiatorThread = initiator.start
 puts "inCallback=#{!Thread.new { entered.pop }.join(20).nil?}"
-killedThread ||= Quickfix._callbackThread
+killedThread ||= $callbackThread
 killedThread.kill
 puts "killed=#{!killedThread.join(15).nil?}"
 puts "status=#{killedThread.status.inspect}"
-# The dispatcher's end releases the connection thread waiting for the callback.
+# With that thread ended, the connection's later callbacks are skipped, and stop ends the connection.
 acceptor.stop if kind == 'dispatcher'
 puts "stopped=#{acceptor.isStopped}"
 initiatorThread.kill

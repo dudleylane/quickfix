@@ -1,5 +1,5 @@
 # Run by HeldMutexTestCase in a process of its own. A ThreadedSocketAcceptor serves a SynchronizedApplication, and
-# its fromApp parks on the "quickfix callbacks" thread while the connection thread that called it holds the
+# its fromApp parks on a "quickfix callbacks" thread while the connection thread that called it holds the
 # wrapper's mutex. A transport's constructor, whose sessions call onCreate through the wrapper, and the wrapper's own
 # methods wait for that mutex. They held the GVL while they waited, and the parked callback needed it to return: the
 # process hung (#239). Each mode prints key=value lines, and a hang is killed by the parent.
@@ -29,7 +29,7 @@ class App < Quickfix::Application
 	def fromAdmin(message, sessionID); @calls[:fromAdmin] += 1; end
 	def toApp(message, sessionID); @calls[:toApp] += 1; end
 
-	# Parks once when asked, on the "quickfix callbacks" thread, while the connection thread that called it holds the
+	# Parks once when asked, on a "quickfix callbacks" thread, while the connection thread that called it holds the
 	# SynchronizedApplication's mutex. The sleep lets the main thread run, and make its call, meanwhile.
 	def fromApp(message, sessionID)
 		@calls[:fromApp] += 1

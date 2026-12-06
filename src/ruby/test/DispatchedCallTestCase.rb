@@ -3,7 +3,7 @@ require 'test/unit'
 require 'tmpdir'
 require_relative 'ChildLoadPath'
 
-# A threaded transport's callback runs on the "quickfix callbacks" thread while the connection thread that made it
+# A threaded transport's callback runs on a "quickfix callbacks" thread while the connection thread that made it
 # waits, holding the engine's locks: a SynchronizedApplication's around its callbacks, and the session's around a
 # Log's. An engine call the callback makes runs on that waiting thread, which can take them again, as in C++; made
 # on the callbacks thread it waited for them, and the process hung (#266). Each child runs in a process of its own,
@@ -70,7 +70,7 @@ class DispatchedCallTestCase < Test::Unit::TestCase
 	end
 
 	# A Thread#kill landing in a callback of a handed call (#147): the call completes, no further callback runs on
-	# the callbacks thread, and the kill ends it once the callback that made the call has returned.
+	# the connection's callbacks thread, and the kill ends it once the callback that made the call has returned.
 	def test_a_kill_landing_in_a_callback_of_a_handed_call_ends_the_callbacks_thread
 		lines, status, output = runChild('kill')
 		assert_equal('true', lines['logged_on'], output)
@@ -83,15 +83,16 @@ class DispatchedCallTestCase < Test::Unit::TestCase
 		assert_ended(lines, status, output)
 	end
 
-	# The callbacks thread ends while a second connection's callback waits in the queue: the queued callback is skipped,
-	# and its connection thread released, so the acceptor stops. Each waiting thread is woken on its own (#266).
-	def test_a_callback_queued_when_the_callbacks_thread_ends_is_skipped
+	# The spawner, running a connection's first callback because it could not make the connection a thread of its own,
+	# ends while another connection's first callback waits for it: the waiting callback is skipped, and its connection
+	# thread released, so the acceptor stops. Each waiting thread is woken on its own (#266).
+	def test_a_callback_waiting_for_the_spawner_when_it_ends_is_skipped
 		lines, status, output = runChild('killqueued')
 		assert_equal('true', lines['logged_on'], output)
-		assert_equal('true', lines['second_logged_on'], output)
 		assert_equal('true', lines['in_callback'], output)
+		assert_equal('true', lines['on_spawner'], output)
 		assert_equal('true', lines['killed'], output)
-		assert_equal('Q1', lines['ran'], output)
+		assert_equal('INI2', lines['ran'], output)
 		assert_not_match(/lost before it could be delivered/, output)
 		assert_ended(lines, status, output)
 	end

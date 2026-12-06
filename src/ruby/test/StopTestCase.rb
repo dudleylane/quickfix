@@ -4,16 +4,16 @@ require 'test/unit'
 require 'tmpdir'
 require_relative 'ChildLoadPath'
 
-# A threaded transport's callbacks run on the "quickfix callbacks" thread while
-# the connection thread waits for them, so stop called from one would wait for
-# itself (#111). It raises ThreadError instead, and stopping from another thread
-# works. The child runs in a process of its own, which a hang cannot take the
-# suite down with.
+# A threaded transport's callbacks run on a Ruby thread of the binding's while
+# the engine thread that made each waits for it. stop called from one raises
+# ThreadError (#111), and stopping from another thread works. The child runs in
+# a process of its own, which a hang cannot take the suite down with.
 class StopTestCase < Test::Unit::TestCase
 
 	def test_stop_from_callback_raises
 		lines, status, output = runChild('rescued')
-		assert_match(/\AThreadError: Quickfix::ThreadedSocketAcceptorBase#stop cannot be called from a callback/,
+		assert_match(
+			/\AThreadError: Quickfix::ThreadedSocketAcceptorBase#stop cannot be called from a threaded transport's callback/,
 			lines['callback'], output)
 		assert_equal('true', lines['stopped'], output)
 		assert(status.success?, "exit status #{status.inspect}\n#{output}")
@@ -31,7 +31,7 @@ class StopTestCase < Test::Unit::TestCase
 	def test_stop_from_callback_unrescued
 		lines, status, output = runChild('unrescued')
 		assert_equal(1, status.exitstatus, "exit status #{status.inspect}\n#{output}")
-		assert_match(/cannot be called from a callback.*\(ThreadError\)/, output)
+		assert_match(/cannot be called from a threaded transport's callback.*\(ThreadError\)/, output)
 		assert_nil(lines['callback'], output)
 	end
 

@@ -502,7 +502,7 @@ when 'stop_skip_acc', 'stop_skip_ini', 'close_skip_acc', 'close_skip_ini', 'stop
 	# #220: a stop()/close() whose rb_thread_call_without_gvl2 is skipped (an interrupt already pending)
 	# would, on master, run with the GVL HELD and deadlock a threaded transport -- onStop joins the
 	# connection threads while holding the GVL, and their graceful-Logout callbacks (toAdmin, onLogout)
-	# wait for the "quickfix callbacks" dispatcher, which needs the GVL. The fix reports the skip and the
+	# wait for their "quickfix callbacks" threads, which need the GVL. The fix reports the skip and the
 	# Ruby stop() retry re-runs it GVL-released. Quickfix._forceNextGvlSkip forces the skip on the next
 	# wrapped call; the stop/close below is that call (no wrapped call between), and it must RETURN -- a
 	# regression hangs GVL-held and the parent kills on timeout. For stop, isStopped afterward proves it

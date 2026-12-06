@@ -64,7 +64,7 @@ class CallbackViewTestCase < Test::Unit::TestCase
     assert_equal(0, out[:status].exitstatus, out[:report])
     assert_match(/^logon=true$/, out[:stdout], out[:report])
     assert_match(/^entered=true$/, out[:stdout], out[:report])
-    assert_match(/^dispatcher_ended=true$/, out[:stdout], out[:report])
+    assert_match(/^callback_thread_ended=true$/, out[:stdout], out[:report])
     assert_match(/^group_view_ended=true$/, out[:stdout], out[:report])
     assert_match(/^proxy_ended=true$/, out[:stdout], out[:report])
     assert_match(/^survived=true$/, out[:stdout], out[:report])
