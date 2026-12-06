@@ -17,14 +17,16 @@ import java.util.concurrent.TimeUnit;
  * closed. Before #225 poll() was not among the calls close() waits for, so close() freed the native transport
  * under the parked poll(), and the poll thread read the freed Session once the callback returned: a
  * heap-use-after-free, the JVM's fatal error on the plain build. A crash is a non-zero exit, which PollCloseTests
- * reads as a failure. Each mode prints key=value lines.
+ * reads as a failure. Each mode prints key=value lines. The self modes close from the parked callback itself, which
+ * close() refuses (#230).
  */
 public final class PollCloseChild {
     static final CountDownLatch parked = new CountDownLatch(1);
     static final CountDownLatch release = new CountDownLatch(1);
     static volatile AutoCloseable transport;
     static volatile boolean closeFromCallback;
-    static volatile boolean inClose;
+    // The parked callback has returned, having printed what it did.
+    static final CountDownLatch returned = new CountDownLatch(1);
 
     static final class App extends Application {
         final String parkIn;
@@ -34,8 +36,8 @@ public final class PollCloseChild {
         }
 
         // Parks the first time the named callback runs, on the poll (or block) thread. With closeFromCallback it
-        // closes its own transport there instead, which a callback must not do: close() waits for the poll() or
-        // block() it is inside.
+        // closes its own transport there instead, which close() refuses (#230): it would wait for the poll() or
+        // block() it is inside, for ever.
         void park(String callback) {
             if (!callback.equals(parkIn) || parked.getCount() == 0) {
                 return;
@@ -43,18 +45,15 @@ public final class PollCloseChild {
             parked.countDown();
             try {
                 if (closeFromCallback) {
-                    inClose = true;
-                    try {
-                        transport.close();
-                        System.out.println("closed_from_callback=true");
-                    } finally {
-                        inClose = false;
-                    }
+                    transport.close();
+                    System.out.println("closed_from_callback=true");
                 } else {
                     release.await(60, TimeUnit.SECONDS);
                 }
             } catch (Exception e) {
                 System.out.println("callback_threw=" + e);
+            } finally {
+                returned.countDown();
             }
         }
 
@@ -146,12 +145,30 @@ public final class PollCloseChild {
         }
         System.out.println("parked=" + parked.await(20, TimeUnit.SECONDS));
         if (mode.startsWith("self")) {
-            // The callback's own close() waits for the poll() or block() it is inside, for ever: once it has waited
-            // this long, say so and end the process, whose shutdown hook would wait for the same callback.
-            Thread.sleep(3000);
-            System.out.println("still_in_close=" + inClose);
+            // The callback's own close() throws at once and changes nothing (#230); it waited for the poll() or block()
+            // it is inside, for ever. The callback returns, the loop runs on, and a close() from this thread ends it.
+            System.out.println("callback_returned=" + returned.await(20, TimeUnit.SECONDS));
+            Thread.sleep(200);
+            System.out.println("still_running=" + poller.isAlive());
+            boolean[] closed = {false};
+            Thread closer = new Thread(() -> {
+                try {
+                    transport.close();
+                    closed[0] = true;
+                } catch (Exception e) {
+                    System.out.println("close_threw=" + e);
+                }
+            }, "closer");
+            closer.start();
+            closer.join(15000);
+            System.out.println("closed=" + closed[0]);
+            poller.join(15000);
+            System.out.println("poller_ended=" + !poller.isAlive());
+            System.out.println("poll_threw=" + pollThrew[0]);
             System.out.println("end=true");
             System.out.flush();
+            // Before #230 the callback stayed in close(), and the poll or block thread with it, for ever: end the
+            // process without the shutdown hook's wait for it.
             Runtime.getRuntime().halt(0);
         }
         // close() from another thread while the poll thread is parked inside the callback poll() delivers.

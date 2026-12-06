@@ -26,9 +26,9 @@ package com.dudleylane.quickfix;
  * printed: the engine cannot continue a callback half done.</li>
  * <li>A callback may {@code stop()} the transport calling it: if another thread is stopping it already, the
  * callback's stop returns at once; if not, a threaded transport's returns once its wait for this callback
- * times out, about 15 s. It must not {@code close()} it, which would free the transport under the callback's
- * own thread, nor call {@code System.exit}: the shutdown hook that stops the running transports would wait for
- * this very callback.</li>
+ * times out, about 15 s. Its {@code close()}, of any transport, throws {@link IllegalStateException} and changes
+ * nothing (#230): it would free the transport under the callback's own thread. Nor may it call
+ * {@code System.exit}: the shutdown hook that stops the running transports would wait for this very callback.</li>
  * </ul>
  */
 public class Application {

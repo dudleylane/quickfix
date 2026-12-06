@@ -50,22 +50,29 @@ public class PollCloseTests {
         closeWaitsForThePoll("initiator");
     }
 
-    // A callback must not close() its own transport. From a callback that poll() or block() delivers, close() waits
-    // for that call -- its own caller -- for ever; before #225 it freed the transport under a poll()-delivered one.
-    // The child ends itself once close() has waited three seconds.
-    static void closeFromTheCallbackWaits(String mode) throws Exception {
+    // A callback's close() of its own transport. From a callback that poll() or block() delivers, close() waited for
+    // that call -- its own caller -- for ever; before #225 it freed the transport under a poll()-delivered one. It
+    // throws IllegalStateException at once now and changes nothing (#230): the callback returns, the poll or block
+    // loop runs on, and a close() from another thread ends it.
+    static void closeFromTheCallbackThrows(String mode) throws Exception {
         Map<String, String> lines = run(mode);
-        Check.isTrue(!lines.containsKey("callback_threw"), mode + ": close() from the callback threw: " + lines.get("callback_threw"));
-        Check.equal("true", lines.get("still_in_close"), mode + ": close() from the callback is still waiting");
+        String threw = lines.getOrDefault("callback_threw", "nothing");
+        Check.isTrue(threw.startsWith("java.lang.IllegalStateException") && threw.contains("inside an engine callback"),
+                     mode + ": close() from the callback was refused: " + threw);
         Check.isTrue(!lines.containsKey("closed_from_callback"), mode + ": close() from the callback did not return");
+        Check.equal("true", lines.get("callback_returned"), mode + ": the callback returned");
+        Check.equal("true", lines.get("still_running"), mode + ": the loop ran on");
+        Check.equal("true", lines.get("closed"), mode + ": close() from another thread returned");
+        Check.equal("true", lines.get("poller_ended"), mode + ": and ended the loop");
+        Check.equal("none", lines.get("poll_threw"), mode + ": which did not throw");
     }
 
-    public void testCloseFromAPollDeliveredCallbackWaitsRatherThanFreeingTheTransport() throws Exception {
-        closeFromTheCallbackWaits("self");
+    public void testCloseFromAPollDeliveredCallbackThrows() throws Exception {
+        closeFromTheCallbackThrows("self");
     }
 
-    public void testCloseFromABlockDeliveredCallbackWaitsForTheBlock() throws Exception {
-        closeFromTheCallbackWaits("self_block");
+    public void testCloseFromABlockDeliveredCallbackThrows() throws Exception {
+        closeFromTheCallbackThrows("self_block");
     }
 
     // close() on another thread while start() or block() finishes a poll()-path stop (#222), parked in the toAdmin of

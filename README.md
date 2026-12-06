@@ -376,9 +376,11 @@ try (var acceptor = new ThreadedSocketAcceptor(new Orders(), new MemoryStoreFact
   callback times out, about 15 s (#261). Either way the thread the callback runs on goes on using the
   transport, which stays held, stopped, until a `stop()` or `close()` made elsewhere, which waits for that
   thread (#255), or the shutdown hook. A reactor transport's `block()` runs the callbacks on its own thread:
-  a `stop()` made in one leaves the transport to `block()`, which lets it go as it returns. A callback must
-  not `close()` its own transport, which would free it under the callback's thread or, from a callback that
-  `block()` or `poll()` delivers, wait for that call for ever.
+  a `stop()` made in one leaves the transport to `block()`, which lets it go as it returns. A callback's
+  `close()`, of any transport, throws `IllegalStateException` and changes nothing (#230). Closing its own
+  transport would free it under the callback's thread -- the transport's reactor or connection thread, or the
+  caller's of a `Session.sendToTarget` whose `toApp` it is -- or, from a callback that `block()` or `poll()`
+  delivers, wait for that call for ever. Stop it there, and close it from another thread.
 - **Engine threads attach to the JVM once**, as daemons, on their first callback, and detach when they end.
 - **Strings cross JNI as modified UTF-8**, which arbitrary bytes do not survive: read and write a data
   field (RawData, SecureData, XmlData) with `getFieldBytes`/`setFieldBytes`, and a whole message holding
@@ -472,9 +474,9 @@ keep past its owner and so read freed memory (#194):
   runs `block()` on a thread of its own, which `close()` joins. Its `stop()` cancels that start, so it frees a stopped
   transport. Its other calls, which in Ruby and Python run without the GIL or
   GVL, still race a concurrent `close()`, as a C++ caller would race a `delete`, so end a poll loop -- stop it and poll to false --
-  before closing from another thread, or close from its own thread. Ruby's and Python's `close()` refuse a call made from inside an engine callback,
-  which would delete the transport under the callback's own stack -- in Python a `toApp` reached through
-  `Session.sendToTarget`, on the caller's own thread, confirmed under AddressSanitizer.
+  before closing from another thread, or close from its own thread. `close()` refuses a call made from inside an engine callback,
+  in all three bindings (Java's since #230), which would delete the transport under the callback's own stack -- in Python and
+  Java a `toApp` reached through `Session.sendToTarget`, on the caller's own thread, confirmed under AddressSanitizer.
 
 `FieldMap.groups()` and `cloneInto()`, `GroupArena`, `DataDictionary.getOrderedFields` and its header,
 trailer and message forms, and `sessionToPort()` are not wrapped: they returned engine internals and opaque

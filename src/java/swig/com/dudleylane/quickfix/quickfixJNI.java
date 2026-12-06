@@ -7013,68 +7013,143 @@ public class quickfixJNI {
   public final static native long NullStore_SWIGUpcast(long jarg1);
 
   public static long SwigDirector_LogFactory_create__SWIG_0(LogFactory jself) {
-    return Log.getCPtr(LogFactory.swigKeep(jself, jself.create()));
+    Callbacks.begin();
+    try {
+      return Log.getCPtr(LogFactory.swigKeep(jself, jself.create()));
+    } finally {
+      Callbacks.end();
+    }
   }
   public static long SwigDirector_LogFactory_create__SWIG_1(LogFactory jself, long arg0) {
-    return Log.getCPtr(LogFactory.swigKeep(jself, jself.create(SessionID.swigShare(arg0))));
+    Callbacks.begin();
+    try {
+      return Log.getCPtr(LogFactory.swigKeep(jself, jself.create(SessionID.swigShare(arg0))));
+    } finally {
+      Callbacks.end();
+    }
   }
   public static void SwigDirector_LogFactory_destroy(LogFactory jself, long arg0) {
-    jself.destroy(LogFactory.swigRelease(jself, arg0));
+    Callbacks.begin();
+    try {
+      jself.destroy(LogFactory.swigRelease(jself, arg0));
+    } finally {
+      Callbacks.end();
+    }
   }
   public static void SwigDirector_Log_clear(Log jself) {
-    jself.clear();
+    Callbacks.begin();
+    try {
+      jself.clear();
+    } finally {
+      Callbacks.end();
+    }
   }
   public static void SwigDirector_Log_backup(Log jself) {
-    jself.backup();
+    Callbacks.begin();
+    try {
+      jself.backup();
+    } finally {
+      Callbacks.end();
+    }
   }
   public static void SwigDirector_Log_onIncoming(Log jself, String arg0) {
-    jself.onIncoming(arg0);
+    Callbacks.begin();
+    try {
+      jself.onIncoming(arg0);
+    } finally {
+      Callbacks.end();
+    }
   }
   public static void SwigDirector_Log_onOutgoing(Log jself, String arg0) {
-    jself.onOutgoing(arg0);
+    Callbacks.begin();
+    try {
+      jself.onOutgoing(arg0);
+    } finally {
+      Callbacks.end();
+    }
   }
   public static void SwigDirector_Log_onEvent(Log jself, String arg0) {
-    jself.onEvent(arg0);
+    Callbacks.begin();
+    try {
+      jself.onEvent(arg0);
+    } finally {
+      Callbacks.end();
+    }
   }
   public static void SwigDirector_Application_onCreate(Application jself, long arg0) {
-    jself.onCreate(SessionID.swigShare(arg0));
+    Callbacks.begin();
+    try {
+      jself.onCreate(SessionID.swigShare(arg0));
+    } finally {
+      Callbacks.end();
+    }
   }
   public static void SwigDirector_Application_onLogon(Application jself, long arg0) {
-    jself.onLogon(SessionID.swigShare(arg0));
+    Callbacks.begin();
+    try {
+      jself.onLogon(SessionID.swigShare(arg0));
+    } finally {
+      Callbacks.end();
+    }
   }
   public static void SwigDirector_Application_onLogout(Application jself, long arg0) {
-    jself.onLogout(SessionID.swigShare(arg0));
+    Callbacks.begin();
+    try {
+      jself.onLogout(SessionID.swigShare(arg0));
+    } finally {
+      Callbacks.end();
+    }
   }
   public static void SwigDirector_Application_toAdmin(Application jself, long arg0, long arg1) {
-    Message swigCallbackMessage = Views.beginCallback(new Message(arg0, false));
+    Callbacks.begin();
     try {
-      jself.toAdmin(swigCallbackMessage, SessionID.swigShare(arg1));
+      Message swigCallbackMessage = Views.beginCallback(new Message(arg0, false));
+      try {
+        jself.toAdmin(swigCallbackMessage, SessionID.swigShare(arg1));
+      } finally {
+        Views.endCallback(swigCallbackMessage);
+      }
     } finally {
-      Views.endCallback(swigCallbackMessage);
+      Callbacks.end();
     }
   }
   public static void SwigDirector_Application_toApp(Application jself, long arg0, long arg1) {
-    Message swigCallbackMessage = Views.beginCallback(new Message(arg0, false));
+    Callbacks.begin();
     try {
-      jself.toApp(swigCallbackMessage, SessionID.swigShare(arg1));
+      Message swigCallbackMessage = Views.beginCallback(new Message(arg0, false));
+      try {
+        jself.toApp(swigCallbackMessage, SessionID.swigShare(arg1));
+      } finally {
+        Views.endCallback(swigCallbackMessage);
+      }
     } finally {
-      Views.endCallback(swigCallbackMessage);
+      Callbacks.end();
     }
   }
   public static void SwigDirector_Application_fromAdmin(Application jself, long arg0, long arg1) {
-    Message swigCallbackMessage = Views.beginCallback(new Message(arg0, false));
+    Callbacks.begin();
     try {
-      jself.fromAdmin(swigCallbackMessage, SessionID.swigShare(arg1));
+      Message swigCallbackMessage = Views.beginCallback(new Message(arg0, false));
+      try {
+        jself.fromAdmin(swigCallbackMessage, SessionID.swigShare(arg1));
+      } finally {
+        Views.endCallback(swigCallbackMessage);
+      }
     } finally {
-      Views.endCallback(swigCallbackMessage);
+      Callbacks.end();
     }
   }
   public static void SwigDirector_Application_fromApp(Application jself, long arg0, long arg1) {
-    Message swigCallbackMessage = Views.beginCallback(new Message(arg0, false));
+    Callbacks.begin();
     try {
-      jself.fromApp(swigCallbackMessage, SessionID.swigShare(arg1));
+      Message swigCallbackMessage = Views.beginCallback(new Message(arg0, false));
+      try {
+        jself.fromApp(swigCallbackMessage, SessionID.swigShare(arg1));
+      } finally {
+        Views.endCallback(swigCallbackMessage);
+      }
     } finally {
-      Views.endCallback(swigCallbackMessage);
+      Callbacks.end();
     }
   }
 

@@ -142,12 +142,13 @@ public class SocketInitiator extends SocketInitiatorBase implements AutoCloseabl
     /**
      * Stops the transport and frees it, once no start(), block(), poll() or stop() is inside it, waiting for those
      * with no timeout; after that they do nothing -- poll() returns false -- or, for start() and block(), throw.
-     * Not from a callback of this transport, which would free it under the callback's own thread or, from a
-     * callback that block() or poll() delivers, wait for that call for ever: stop() it there, and close() it
-     * elsewhere.
+     * From inside an engine callback, of any transport, it throws IllegalStateException and changes nothing (#230):
+     * from this transport's, it would free it under the callback's own thread or, from a callback that block() or
+     * poll() delivers, wait for that call for ever. stop() it there, and close() it from another thread.
      */
     @Override
     public void close() {
+        Callbacks.refuseClose(this);
         stop();
         boolean interrupted = false;
         synchronized (this) {
