@@ -220,15 +220,29 @@ when 'initiator'
 
 when 'running'
 	# A transport still blocking when close's timeout expires is not deleted: close raises rather than free
-	# it under the running block(). block() runs on another thread; a zero-timeout close cannot see it stop
-	# in time, so it reports it still running. A proper close from the main thread then cleans up.
+	# it under the running block(). block() runs on another thread, held inside a callback it delivers -- a
+	# raw peer's Logon reaching fromAdmin, as poll_race holds poll() -- until close(0) has returned: close(0)
+	# stops the acceptor, finds block() still running, and raises. Unheld, block() could return in the
+	# instant after stop() did, and close(0) then found it stopped and deleted it (#265). Released, the
+	# callback returns, the peer's disconnect ends block()'s drain, and a proper close cleans up.
 	port = free_port
-	acceptor = Quickfix::SocketAcceptor.new(App.new, store.call, settings(dir, 'a', acceptor_body(port)), quiet)
+	parked = Queue.new
+	release = Queue.new
+	app = App.new
+	app.on_fromadmin = lambda { parked.push(true); release.pop }
+	acceptor = Quickfix::SocketAcceptor.new(app, store.call, settings(dir, 'a', acceptor_body(port)), quiet)
 	blocker = Thread.new { acceptor.block rescue nil }
 	sleep 0.05 while acceptor.isStopped && blocker.alive?
-	sleep 0.2
+	sock = nil                                # retry: block() binds the listener, and CI runs under load
+	200.times { break if (sock = (TCPSocket.new('127.0.0.1', port) rescue nil)); sleep 0.05 }
+	raise 'no listener' unless sock
+	sock.write(raw_logon('INI', 'ACC', 1))    # a peer Logon -> fromAdmin on block()'s thread, which parks
+	sock.flush
+	raise 'no callback' unless parked.pop(timeout: 30)
 	running = (acceptor.close(0); 'closed') rescue "#{$!.class}:#{$!.message[0, 30]}"
-	blocker.join(10)
+	release.push(true)
+	sock.close rescue nil
+	blocker.join(15)
 	cleaned = (acceptor.close; 'closed') rescue $!.class.name
 	puts "running=#{running}"
 	puts "cleaned=#{cleaned}"
