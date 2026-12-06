@@ -117672,17 +117672,20 @@ _wrap_SynchronizedApplication_onCreate(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      (arg1)->onCreate((FIX::SessionID const &)*arg2);
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        (arg1)->onCreate((FIX::SessionID const &)*arg2);
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_SynchronizedApplication_onCreate(argc, argv, self);
     }
     redeliverKill();
   }
@@ -117721,17 +117724,20 @@ _wrap_SynchronizedApplication_onLogon(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      (arg1)->onLogon((FIX::SessionID const &)*arg2);
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        (arg1)->onLogon((FIX::SessionID const &)*arg2);
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_SynchronizedApplication_onLogon(argc, argv, self);
     }
     redeliverKill();
   }
@@ -117770,17 +117776,20 @@ _wrap_SynchronizedApplication_onLogout(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      (arg1)->onLogout((FIX::SessionID const &)*arg2);
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        (arg1)->onLogout((FIX::SessionID const &)*arg2);
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_SynchronizedApplication_onLogout(argc, argv, self);
     }
     redeliverKill();
   }
@@ -117830,17 +117839,20 @@ _wrap_SynchronizedApplication_toAdmin(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      (arg1)->toAdmin(*arg2,(FIX::SessionID const &)*arg3);
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        (arg1)->toAdmin(*arg2,(FIX::SessionID const &)*arg3);
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_SynchronizedApplication_toAdmin(argc, argv, self);
     }
     redeliverKill();
   }
@@ -117890,17 +117902,20 @@ _wrap_SynchronizedApplication_toApp(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      (arg1)->toApp(*arg2,(FIX::SessionID const &)*arg3);
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        (arg1)->toApp(*arg2,(FIX::SessionID const &)*arg3);
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_SynchronizedApplication_toApp(argc, argv, self);
     }
     redeliverKill();
   }
@@ -117950,17 +117965,20 @@ _wrap_SynchronizedApplication_fromAdmin(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      (arg1)->fromAdmin((FIX::Message const &)*arg2,(FIX::SessionID const &)*arg3);
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        (arg1)->fromAdmin((FIX::Message const &)*arg2,(FIX::SessionID const &)*arg3);
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_SynchronizedApplication_fromAdmin(argc, argv, self);
     }
     redeliverKill();
   }
@@ -118010,17 +118028,20 @@ _wrap_SynchronizedApplication_fromApp(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      (arg1)->fromApp((FIX::Message const &)*arg2,(FIX::SessionID const &)*arg3);
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        (arg1)->fromApp((FIX::Message const &)*arg2,(FIX::SessionID const &)*arg3);
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_SynchronizedApplication_fromApp(argc, argv, self);
     }
     redeliverKill();
   }
@@ -119036,18 +119057,21 @@ _wrap_new_SocketInitiatorBase__SWIG_0(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::SocketInitiator *)new FIX::SocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::SocketInitiator *)new FIX::SocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_SocketInitiatorBase__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -119132,18 +119156,21 @@ _wrap_new_SocketInitiatorBase__SWIG_1(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::SocketInitiator *)new FIX::SocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::SocketInitiator *)new FIX::SocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_SocketInitiatorBase__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }
@@ -120169,18 +120196,21 @@ _wrap_new_SocketAcceptorBase__SWIG_0(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::SocketAcceptor *)new FIX::SocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::SocketAcceptor *)new FIX::SocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_SocketAcceptorBase__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -120265,18 +120295,21 @@ _wrap_new_SocketAcceptorBase__SWIG_1(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::SocketAcceptor *)new FIX::SocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::SocketAcceptor *)new FIX::SocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_SocketAcceptorBase__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }
@@ -123450,18 +123483,21 @@ _wrap_new_SSLSocketAcceptorBase__SWIG_0(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::SSLSocketAcceptor *)new FIX::SSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::SSLSocketAcceptor *)new FIX::SSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_SSLSocketAcceptorBase__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -123546,18 +123582,21 @@ _wrap_new_SSLSocketAcceptorBase__SWIG_1(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::SSLSocketAcceptor *)new FIX::SSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::SSLSocketAcceptor *)new FIX::SSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_SSLSocketAcceptorBase__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }
@@ -123886,18 +123925,21 @@ _wrap_new_SSLSocketInitiatorBase__SWIG_0(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::SSLSocketInitiator *)new FIX::SSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::SSLSocketInitiator *)new FIX::SSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_SSLSocketInitiatorBase__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -123982,18 +124024,21 @@ _wrap_new_SSLSocketInitiatorBase__SWIG_1(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::SSLSocketInitiator *)new FIX::SSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::SSLSocketInitiator *)new FIX::SSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_SSLSocketInitiatorBase__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }
@@ -132418,18 +132463,21 @@ _wrap_new_ThreadedSocketAcceptorBase__SWIG_0(int argc, VALUE *argv, VALUE self) 
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::ThreadedSocketAcceptor *)new FIX::ThreadedSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::ThreadedSocketAcceptor *)new FIX::ThreadedSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_ThreadedSocketAcceptorBase__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -132514,18 +132562,21 @@ _wrap_new_ThreadedSocketAcceptorBase__SWIG_1(int argc, VALUE *argv, VALUE self) 
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::ThreadedSocketAcceptor *)new FIX::ThreadedSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::ThreadedSocketAcceptor *)new FIX::ThreadedSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_ThreadedSocketAcceptorBase__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }
@@ -132653,18 +132704,21 @@ _wrap_new_ThreadedSocketInitiatorBase__SWIG_0(int argc, VALUE *argv, VALUE self)
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::ThreadedSocketInitiator *)new FIX::ThreadedSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::ThreadedSocketInitiator *)new FIX::ThreadedSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_ThreadedSocketInitiatorBase__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -132749,18 +132803,21 @@ _wrap_new_ThreadedSocketInitiatorBase__SWIG_1(int argc, VALUE *argv, VALUE self)
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::ThreadedSocketInitiator *)new FIX::ThreadedSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::ThreadedSocketInitiator *)new FIX::ThreadedSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_ThreadedSocketInitiatorBase__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }
@@ -132888,18 +132945,21 @@ _wrap_new_ThreadedSSLSocketAcceptorBase__SWIG_0(int argc, VALUE *argv, VALUE sel
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::ThreadedSSLSocketAcceptor *)new FIX::ThreadedSSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::ThreadedSSLSocketAcceptor *)new FIX::ThreadedSSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_ThreadedSSLSocketAcceptorBase__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -132984,18 +133044,21 @@ _wrap_new_ThreadedSSLSocketAcceptorBase__SWIG_1(int argc, VALUE *argv, VALUE sel
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::ThreadedSSLSocketAcceptor *)new FIX::ThreadedSSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::ThreadedSSLSocketAcceptor *)new FIX::ThreadedSSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_ThreadedSSLSocketAcceptorBase__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }
@@ -133324,18 +133387,21 @@ _wrap_new_ThreadedSSLSocketInitiatorBase__SWIG_0(int argc, VALUE *argv, VALUE se
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::ThreadedSSLSocketInitiator *)new FIX::ThreadedSSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::ThreadedSSLSocketInitiator *)new FIX::ThreadedSSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_ThreadedSSLSocketInitiatorBase__SWIG_0(argc, argv, self);
     }
     redeliverKill();
   }
@@ -133420,18 +133486,21 @@ _wrap_new_ThreadedSSLSocketInitiatorBase__SWIG_1(int argc, VALUE *argv, VALUE se
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      result = (FIX::ThreadedSSLSocketInitiator *)new FIX::ThreadedSSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
-          DATA_PTR(self) = result;
-          return self;
-        fail:
-          return Qnil;
+      return withoutGvl([&]() mutable -> VALUE
+            {
+        result = (FIX::ThreadedSSLSocketInitiator *)new FIX::ThreadedSSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
+              DATA_PTR(self) = result;
+              return self;
+            });
         }, caught) == Qnil)
     {
       if(caught.caught)
       {
         raiseCaught(caught);
       }
-      SWIG_fail;
+      redeliverKill();
+      deliverSkippedInterrupt();
+      return _wrap_new_ThreadedSSLSocketInitiatorBase__SWIG_1(argc, argv, self);
     }
     redeliverKill();
   }

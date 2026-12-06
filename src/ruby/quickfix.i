@@ -27,16 +27,19 @@
 // Ruby has no counterpart to the -threads option the Python binding is built
 // with, so the calls that can block on the engine or call back into Ruby release
 // the GVL by hand: every method of Session, Initiator and Acceptor (../quickfix.i
-// applies this around their headers), and the callbacks take it back through the
-// adapters below. Without it the thread Initiator#start and Acceptor#start create
-// held the GVL for as long as the transport ran, and no other Ruby thread ran
-// again (#102).
+// applies this around their headers), the transports' constructors and
+// SynchronizedApplication's methods (below, #239), and the callbacks take it back
+// through the adapters below. Without it the thread Initiator#start and
+// Acceptor#start create held the GVL for as long as the transport ran, and no
+// other Ruby thread ran again (#102).
 // With nothing caught, withoutGvl skipped the call: it never ran (#228). The
 // wrapper frees what SWIG made for the arguments, delivers the interrupt that
 // was pending (deliverSkippedInterrupt) and calls itself again ($wrapname), which
 // converts the arguments afresh and tries again without the GVL.
-%define QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL
-%exception
+// QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(decl) applies it to one declaration,
+// and QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL to every declaration that follows.
+%define QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(decl)
+%exception decl
 {
   QuickfixCaught caught;
   if(tryRubyException([&]() mutable
@@ -60,8 +63,41 @@
   redeliverKill();
 }
 %enddef
+%define QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR()
+%enddef
 
 QUICKFIX_RUBY_EXCEPTION
+
+// A transport's constructor makes its sessions, and each calls onCreate through
+// the application; a SynchronizedApplication's callbacks take its mutex. A
+// threaded transport's connection thread holds that mutex while the "quickfix
+// callbacks" thread runs the Ruby callback for it, which needs the GVL, so a
+// constructor or SynchronizedApplication method that waited for the mutex
+// holding the GVL never returned (#239). Their arguments are converted first,
+// with the GVL -- RubyApplication::adapt and RubyLogFactory::adapt run in the
+// typemaps -- and what a constructor calls back retakes it through the
+// adapters. SWIG sets the new object's DATA_PTR inside $action, so without the
+// GVL too. These classes have no mark function, and the GC frees no object this
+// frame holds. The at_exit hook finds transports through ObjectSpace, and sees
+// either no pointer -- its call raises, and it leaves the transport to its
+// second pass (#224) -- or the finished transport, which it deletes as any
+// other: KeepsArguments then finds no sessions, and pins nothing.
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SocketAcceptor::SocketAcceptor)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SocketInitiator::SocketInitiator)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SSLSocketAcceptor::SSLSocketAcceptor)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SSLSocketInitiator::SSLSocketInitiator)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::ThreadedSocketAcceptor::ThreadedSocketAcceptor)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::ThreadedSocketInitiator::ThreadedSocketInitiator)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::ThreadedSSLSocketAcceptor::ThreadedSSLSocketAcceptor)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::ThreadedSSLSocketInitiator::ThreadedSSLSocketInitiator)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::onCreate)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::onLogon)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::onLogout)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::toAdmin)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::toApp)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromAdmin)
+QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromApp)
 
 // block() runs the transport until it is stopped, so Ruby gets a way to end it:
 // Thread#kill, or the threads being terminated at exit, stops the transport.

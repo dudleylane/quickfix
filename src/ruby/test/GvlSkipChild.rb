@@ -130,7 +130,7 @@ when 'poll'
 	# Logon, and calls fromAdmin through it while the threaded acceptor's connection thread holds its mutex. Every
 	# poll() is skipped once, so whichever one reads the Logon would run with the GVL held. The reactor is made,
 	# and polled once to open its listener, before the threaded acceptor parks: its constructor calls onCreate
-	# through the same mutex with the GVL held.
+	# through the same mutex, and would wait for the parked callback (HeldMutexTestCase, #239).
 	sync = Quickfix::SynchronizedApplication.new(acceptorApp)
 	reactorPort = free_port
 	reactor = Quickfix::SocketAcceptor.new(sync, store.call, settings(dir, 'r', acceptor_body(reactorPort, 'RACC', 'PEER')), quiet)
