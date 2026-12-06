@@ -304,10 +304,11 @@ module Quickfix
 
 	# The threaded transports' callbacks run on the "quickfix callbacks" thread
 	# while the connection thread that made them waits (#104), and stop joins the
-	# connection threads. Called from a callback, stop would join the thread
-	# waiting for that very callback and never return (#111). C++ and Python
-	# callbacks run on the connection thread itself, where stop returns after its
-	# own wait times out (10-14 s); here it would never return, so refuse it.
+	# transport's threads. A call a callback makes runs on the thread waiting for
+	# it (#266), and stop leaves that thread for later if it is one of the
+	# transport's, as in C++ and Python, but joins the rest: a callback one of
+	# them waits to have run queues behind the one that called stop, which would
+	# never return (#111). So refuse it.
 	module StopsOutsideCallbacks
 		def stop(*args)
 			if Thread.current.equal?(Quickfix._callbackThread)

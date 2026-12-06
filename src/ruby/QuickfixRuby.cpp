@@ -2581,6 +2581,14 @@ struct WithoutGvl
 // The call this thread made without the GVL, if any.
 thread_local WithoutGvl *t_withoutGvl = nullptr;
 
+// A threaded transport's callback runs on the "quickfix callbacks" thread while the thread that made it waits, holding
+// the engine's locks (#104, below). On the callbacks thread, the dispatch whose callback it is running, innermost
+// first; on the waiting thread, the dispatch whose handed-back call it is running (#266).
+struct Dispatch;
+thread_local Dispatch *t_runningDispatch = nullptr;
+thread_local Dispatch *t_servingDispatch = nullptr;
+void *handOffWithoutGvl(void *p);
+
 // A thread-local test seam (#220, #228): makes the next t_forcedGvlSkips withoutGvl calls on this thread
 // leave their call unrun, exactly as rb_thread_call_without_gvl2 does when an interrupt is already pending
 // on the thread. Quickfix._forceNextGvlSkip sets it; withoutGvl counts it down and acts on it. Test-only
@@ -2631,7 +2639,8 @@ void unblockWithoutGvl(void *p)
 // try again, where the Ruby VM delivers the interrupt; every other wrapper
 // delivers it and calls itself again (deliverSkippedInterrupt). t_forcedGvlSkips
 // reproduces the skip for the tests: leave the call unrun, as a pending interrupt
-// would.
+// would. A call made from a callback the dispatcher runs for a threaded transport
+// runs on the thread that made the callback, not here (#266, handOffWithoutGvl).
 VALUE withoutGvl(std::function<VALUE()> call, std::function<void()> unblock = {})
 {
   WithoutGvl w{&call, &unblock};
@@ -2641,7 +2650,8 @@ VALUE withoutGvl(std::function<VALUE()> call, std::function<void()> unblock = {}
   }
   else
   {
-    rb_thread_call_without_gvl2(runWithoutGvl, &w, unblock ? unblockWithoutGvl : nullptr, &w);
+    rb_thread_call_without_gvl2(t_runningDispatch ? handOffWithoutGvl : runWithoutGvl, &w,
+                                unblock ? unblockWithoutGvl : nullptr, &w);
   }
   if (!w.ran)
   {
@@ -2973,6 +2983,14 @@ VALUE isAcceptorBlocking(VALUE, VALUE object)
 // adapter and waits for callbacks without the GVL; once it has ended, which
 // happens when Ruby ends its threads at exit, callbacks from such threads are
 // skipped, as a stopped transport thread's are.
+// The waiting thread keeps the engine's locks it holds: a SynchronizedApplication's
+// around its callbacks, and the session's around a Log's. Both are recursive, and in
+// C++, where the callback runs on that thread, an engine call the callback makes --
+// a reply sent from fromApp -- takes them again. Made on the dispatcher, the call
+// waited for them while their owner waited for the callback, and the process hung
+// (#266). So the dispatcher hands such a call back to the waiting thread, which runs
+// it (handOffWithoutGvl), and a callback the call makes there comes back to the
+// dispatcher, which runs it as one of its own while it waits.
 namespace
 {
 struct Dispatch
@@ -2980,11 +2998,20 @@ struct Dispatch
   const std::function<void()> *callback;
   std::exception_ptr error;
   bool done = false;
+  // A call the callback made, handed to the waiting thread, and whether that thread has run it (#266).
+  WithoutGvl *call = nullptr;
+  bool callDone = false;
+  // A callback the call made on the waiting thread, sent back for the dispatcher to run while it waits for the call.
+  Dispatch *nested = nullptr;
+  // Notified, under g_dispatchMutex, of each change above. Only the two threads this dispatch concerns wait on it --
+  // the one waiting for the callback, and the dispatcher waiting for a call it handed over -- where one variable for
+  // every dispatch woke every waiting connection thread at each step, and each reply takes several (#266). The waiter
+  // destroys it on return, which it can only reach once the notifying thread has let go of g_dispatchMutex.
+  std::condition_variable changed;
 };
 
 std::mutex g_dispatchMutex;
 std::condition_variable g_dispatchQueued;
-std::condition_variable g_dispatchDone;
 std::deque<Dispatch *> g_dispatchQueue;
 Dispatch *g_dispatching = nullptr;
 bool g_dispatcherRunning = false;
@@ -3018,7 +3045,7 @@ void finishDispatch(Dispatch *dispatch)
   std::lock_guard<std::mutex> lock(g_dispatchMutex);
   dispatch->done = true;
   g_dispatching = nullptr;
-  g_dispatchDone.notify_all();
+  dispatch->changed.notify_all();
 }
 
 // Nothing with a destructor lives across a longjmp out of this frame:
@@ -3041,12 +3068,14 @@ VALUE dispatcherLoop(VALUE)
         // redeliverKill rb_jump_tag below, so a deferred kill cannot skip it.
         InCallbackGuard inCallbackGuard;
         CallbackFrame callbackFrame;
+        t_runningDispatch = dispatch;
         (*dispatch->callback)();
       }
       catch (...)
       {
         dispatch->error = std::current_exception();
       }
+      t_runningDispatch = nullptr;
       finishDispatch(dispatch);
       redeliverKill();
     }
@@ -3061,14 +3090,15 @@ VALUE dispatcherEnded(VALUE)
   if (g_dispatching)
   {
     g_dispatching->done = true;
+    g_dispatching->changed.notify_all();
     g_dispatching = nullptr;
   }
   for (Dispatch *dispatch : g_dispatchQueue)
   {
     dispatch->done = true;
+    dispatch->changed.notify_all();
   }
   g_dispatchQueue.clear();
-  g_dispatchDone.notify_all();
   return Qnil;
 }
 
@@ -3095,6 +3125,25 @@ void startDispatcher()
 // quickfix_ruby.rb refuses to stop a threaded transport on this thread (#111).
 VALUE callbackThread(VALUE) { return g_dispatcherThread; }
 
+// On the waiting thread, without the GVL: runs a call the dispatcher handed back (#266). A callback the call makes
+// goes back to the dispatcher through this dispatch, not the queue, which the dispatcher does not read while it waits.
+// What the call throws is handed back with its result, as runWithoutGvl hands it back.
+void runHandedCall(Dispatch &dispatch, WithoutGvl &w)
+{
+  Dispatch *outer = t_servingDispatch;
+  t_servingDispatch = &dispatch;
+  try
+  {
+    w.result = (*w.call)();
+  }
+  catch (...)
+  {
+    w.error = std::current_exception();
+  }
+  t_servingDispatch = outer;
+}
+
+// Waits for the dispatcher to run the callback, and meanwhile runs each call the callback hands back (#266).
 void dispatch(const std::function<void()> &callback)
 {
   Dispatch dispatch{&callback};
@@ -3104,14 +3153,99 @@ void dispatch(const std::function<void()> &callback)
     {
       return;
     }
-    g_dispatchQueue.push_back(&dispatch);
-    g_dispatchQueued.notify_all();
-    g_dispatchDone.wait(lock, [&]() { return dispatch.done; });
+    if (t_servingDispatch)
+    {
+      t_servingDispatch->nested = &dispatch;
+      t_servingDispatch->changed.notify_all();
+    }
+    else
+    {
+      g_dispatchQueue.push_back(&dispatch);
+      g_dispatchQueued.notify_all();
+    }
+    for (;;)
+    {
+      dispatch.changed.wait(lock, [&]() { return dispatch.done || dispatch.call; });
+      if (dispatch.done)
+      {
+        break;
+      }
+      WithoutGvl *call = dispatch.call;
+      dispatch.call = nullptr;
+      lock.unlock();
+      runHandedCall(dispatch, *call);
+      lock.lock();
+      dispatch.callDone = true;
+      dispatch.changed.notify_all();
+    }
   }
   if (dispatch.error)
   {
     std::rethrow_exception(dispatch.error);
   }
+}
+
+// With the GVL, on the dispatcher, for a callback a handed-back call made (#266): runs it as dispatcherLoop runs one.
+// The waiting thread's withGvl sent it here without the checks withGvl makes on a thread that released the GVL, so
+// they are made here: none runs once a kill has landed in a callback on this thread, or once Ruby has asked the call
+// to stop. A kill that lands in this one stays deferred until the call's wrapper has returned from the call.
+void *runNestedWithGvl(void *p)
+{
+  Dispatch *nested = static_cast<Dispatch *>(p);
+  if (t_deferredKill || (t_withoutGvl && t_withoutGvl->unblocked))
+  {
+    return nullptr;
+  }
+  Dispatch *outer = t_runningDispatch;
+  try
+  {
+    InCallbackGuard inCallbackGuard;
+    CallbackFrame callbackFrame;
+    t_runningDispatch = nested;
+    (*nested->callback)();
+  }
+  catch (...)
+  {
+    nested->error = std::current_exception();
+  }
+  t_runningDispatch = outer;
+  return nullptr;
+}
+
+// Without the GVL, on the dispatcher, for a call a callback it runs made (#266): hands the call to the thread waiting
+// for that callback, and waits until it has run, running whatever callback it makes there meanwhile. Like
+// runWithoutGvl, it marks the call run, and is this thread's t_withoutGvl while it waits: Ruby's unblock function and
+// a kill landing in a callback reach the call's own unblock through it.
+void *handOffWithoutGvl(void *p)
+{
+  WithoutGvl *w = static_cast<WithoutGvl *>(p);
+  WithoutGvl *outer = t_withoutGvl;
+  t_withoutGvl = w;
+  w->ran = true;
+  Dispatch *dispatch = t_runningDispatch;
+  {
+    std::unique_lock<std::mutex> lock(g_dispatchMutex);
+    dispatch->callDone = false;
+    dispatch->call = w;
+    dispatch->changed.notify_all();
+    for (;;)
+    {
+      dispatch->changed.wait(lock, [dispatch]() { return dispatch->callDone || dispatch->nested; });
+      Dispatch *nested = dispatch->nested;
+      if (!nested)
+      {
+        break;
+      }
+      dispatch->nested = nullptr;
+      lock.unlock();
+      rb_thread_call_with_gvl(runNestedWithGvl, nested);
+      lock.lock();
+      nested->done = true;
+      nested->changed.notify_all();
+    }
+  }
+  t_withoutGvl = outer;
+  return nullptr;
 }
 }
 
