@@ -389,9 +389,9 @@ sudo -u postgres psql -d quickfix -c "ALTER TABLE messages ALTER COLUMN message 
   USING convert_to(message, current_setting('server_encoding'))"
 ```
 
-The Debug leg then **runs** both binding suites: the Python bindings' 52 tests
-(`src/python/test/`) and the Ruby bindings' 48 (`src/ruby/test/`, via `TestSuite.rb`), the Ruby
-one on the module CMake built. `src/ruby/make_ruby.sh` builds the same module with mkmf for builds
+The Debug leg then **runs** the Python and Ruby bindings' suites too: the Python one from
+`src/python/test/`, and the Ruby one from `src/ruby/test/`, through `TestSuite.rb`, on the module
+CMake built. `src/ruby/make_ruby.sh` builds the same module with mkmf for builds
 without CMake; CI builds and loads that one too, so the script cannot rot. Running the Ruby suite needs `rubygem-test-unit` on the runner, since Ruby 3.3 no longer bundles
 `test/unit`.
 
