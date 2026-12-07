@@ -98,7 +98,7 @@ when 'reactor', 'threaded'
 
 when 'callback_reactor', 'callback_threaded'
 	# onLogon calls close on the transport calling it: it would delete the transport under its own stack,
-	# so close raises ThreadError, as stop refuses a threaded callback (#111).
+	# so close raises ThreadError (#207).
 	aklass = mode == 'callback_reactor' ? Quickfix::SocketAcceptor : Quickfix::ThreadedSocketAcceptorBase
 	iklass = mode == 'callback_reactor' ? Quickfix::SocketInitiator : Quickfix::ThreadedSocketInitiatorBase
 	port = free_port

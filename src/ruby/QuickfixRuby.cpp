@@ -3069,10 +3069,13 @@ struct WorkerHandle
 };
 thread_local WorkerHandle t_worker;
 
-// A worker or the spawner: a Ruby thread of the binding's that runs callbacks. quickfix_ruby.rb refuses to stop a
-// threaded transport on one (#111).
-thread_local bool t_callbackThread = false;
-VALUE onCallbackThread(VALUE) { return t_callbackThread ? Qtrue : Qfalse; }
+// The spawner, which runs a callback itself when no worker can be made for it (spawn, below). quickfix_ruby.rb refuses
+// to stop a threaded transport there: the stop would wait for the transport's other engine threads, and one of them
+// waiting for the spawner to make its worker would wait for that stop, as every one waited for every callback when one
+// Ruby thread ran them all (#111). A worker's callback may stop a transport (#269): the stop runs on the engine thread
+// waiting for that callback (#266), and the threads it waits for have workers of their own.
+thread_local bool t_spawnerThread = false;
+VALUE onSpawnerThread(VALUE) { return t_spawnerThread ? Qtrue : Qfalse; }
 
 // With the GVL: runs a callback an engine thread waits to have run, as one of this thread's own, and lets the engine
 // thread go on. The guard and the frame are destroyed before the caller's redeliverKill rb_jump_tag; a kill landing
@@ -3132,7 +3135,6 @@ bool isClosed(Worker *worker)
 VALUE workerLoop(VALUE p)
 {
   Worker *worker = reinterpret_cast<Worker *>(p);
-  t_callbackThread = true;
   for (;;)
   {
     Dispatch *dispatch = static_cast<Dispatch *>(rb_thread_call_without_gvl2(waitForWork, worker, wakeWorker, worker));
@@ -3283,7 +3285,7 @@ void spawn(Worker *worker)
 // Nothing with a destructor lives across a longjmp out of this frame, as in workerLoop.
 VALUE spawnerLoop(VALUE)
 {
-  t_callbackThread = true;
+  t_spawnerThread = true;
   for (;;)
   {
     Worker *worker = static_cast<Worker *>(rb_thread_call_without_gvl2(waitForSpawn, 0, wakeSpawner, 0));
@@ -8172,17 +8174,43 @@ void pinIfRunning(VALUE self, FIX::Initiator *initiator)
   rb_hash_aset(s_pinned, key(initiator), self);
 }
 
-// After a stop() that ran: releases the pin once the transport is stopped.
-template <class Transport> void releaseIfStopped(Transport *transport)
+// The transports a stop() made on one of their own threads left running there (#269), until a stop() made elsewhere,
+// which joins that thread. Touched only with the GVL held, as s_pinned is.
+std::set<const void *> s_leftByOwnStop;
+
+// On the thread a stop() runs on, before the engine call: whether it is one of transport's own engine threads,
+// running the stop() for a worker's callback (#266). A block() or poll() thread is one of the transport's own while
+// the call lasts, but it serves no worker, and leaves the transport once the call returns, so it does not count.
+bool isOwnThreadServingCall(const void *transport)
 {
-  if (transport && transport->isStopped())
+  return t_servingDispatch && FIX::TransportThread::isOwnedBy(transport);
+}
+
+// After a stop() that ran. One made on one of the transport's own threads could not join that thread, which runs on,
+// using the transport (#255): it pins the transport, and marks it. Any other that leaves the transport stopped has
+// joined every thread, one an earlier stop() left included (joinThreadsLeftByStop), and releases both.
+template <class Transport> void afterStop(VALUE self, Transport *transport, bool ownStop)
+{
+  if (!transport)
+  {
+    return;
+  }
+  if (ownStop)
+  {
+    rb_hash_aset(s_pinned, key(transport), self);
+    s_leftByOwnStop.insert(transport);
+  }
+  else if (transport->isStopped())
   {
     rb_hash_delete(s_pinned, key(transport));
+    s_leftByOwnStop.erase(transport);
   }
 }
 
 // After a block() that ran: pins the transport if block() left it running -- a threaded acceptor's, which returns
-// once its listeners are started (#263) -- and otherwise releases its pin once stopped.
+// once its listeners are started (#263) -- and otherwise releases its pin once stopped, unless a stop() made on one of
+// its own threads left that thread running (afterStop): a threaded initiator's block() returns as soon as that stop()
+// has stopped it.
 template <class Transport> void settleAfterBlock(VALUE self, Transport *transport)
 {
   if (!transport)
@@ -8191,7 +8219,10 @@ template <class Transport> void settleAfterBlock(VALUE self, Transport *transpor
   }
   if (transport->isStopped())
   {
-    rb_hash_delete(s_pinned, key(transport));
+    if (!s_leftByOwnStop.count(transport))
+    {
+      rb_hash_delete(s_pinned, key(transport));
+    }
   }
   else
   {
@@ -118697,12 +118728,14 @@ _wrap_Initiator_stop__SWIG_0(int argc, VALUE *argv, VALUE self) {
   } 
   arg2 = static_cast< bool >(val2);
   {
+    bool ownStop = false;
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
       return withoutGvl([&]() mutable -> VALUE
             {
-        (arg1)->stop(arg2);
+        ownStop = QuickfixRunning::isOwnThreadServingCall(arg1);
+              (arg1)->stop(arg2);
               return self;
             });
         }, caught) == Qnil)
@@ -118714,7 +118747,7 @@ _wrap_Initiator_stop__SWIG_0(int argc, VALUE *argv, VALUE self) {
       }
       return Qfalse;
     }
-    QuickfixRunning::releaseIfStopped(arg1);
+    QuickfixRunning::afterStop(self, arg1, ownStop);
     redeliverKill();
   }
   return Qnil;
@@ -118738,12 +118771,14 @@ _wrap_Initiator_stop__SWIG_1(int argc, VALUE *argv, VALUE self) {
   }
   arg1 = reinterpret_cast< FIX::Initiator * >(argp1);
   {
+    bool ownStop = false;
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
       return withoutGvl([&]() mutable -> VALUE
             {
-        (arg1)->stop();
+        ownStop = QuickfixRunning::isOwnThreadServingCall(arg1);
+              (arg1)->stop();
               return self;
             });
         }, caught) == Qnil)
@@ -118755,7 +118790,7 @@ _wrap_Initiator_stop__SWIG_1(int argc, VALUE *argv, VALUE self) {
       }
       return Qfalse;
     }
-    QuickfixRunning::releaseIfStopped(arg1);
+    QuickfixRunning::afterStop(self, arg1, ownStop);
     redeliverKill();
   }
   return Qnil;
@@ -119830,12 +119865,14 @@ _wrap_Acceptor_stop__SWIG_0(int argc, VALUE *argv, VALUE self) {
   } 
   arg2 = static_cast< bool >(val2);
   {
+    bool ownStop = false;
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
       return withoutGvl([&]() mutable -> VALUE
             {
-        (arg1)->stop(arg2);
+        ownStop = QuickfixRunning::isOwnThreadServingCall(arg1);
+              (arg1)->stop(arg2);
               return self;
             });
         }, caught) == Qnil)
@@ -119847,7 +119884,7 @@ _wrap_Acceptor_stop__SWIG_0(int argc, VALUE *argv, VALUE self) {
       }
       return Qfalse;
     }
-    QuickfixRunning::releaseIfStopped(arg1);
+    QuickfixRunning::afterStop(self, arg1, ownStop);
     redeliverKill();
   }
   return Qnil;
@@ -119871,12 +119908,14 @@ _wrap_Acceptor_stop__SWIG_1(int argc, VALUE *argv, VALUE self) {
   }
   arg1 = reinterpret_cast< FIX::Acceptor * >(argp1);
   {
+    bool ownStop = false;
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
       return withoutGvl([&]() mutable -> VALUE
             {
-        (arg1)->stop();
+        ownStop = QuickfixRunning::isOwnThreadServingCall(arg1);
+              (arg1)->stop();
               return self;
             });
         }, caught) == Qnil)
@@ -119888,7 +119927,7 @@ _wrap_Acceptor_stop__SWIG_1(int argc, VALUE *argv, VALUE self) {
       }
       return Qfalse;
     }
-    QuickfixRunning::releaseIfStopped(arg1);
+    QuickfixRunning::afterStop(self, arg1, ownStop);
     redeliverKill();
   }
   return Qnil;
@@ -144223,7 +144262,7 @@ SWIGEXPORT void Init_quickfix(void) {
   // The pinned transports (QuickfixRunning): a root before it exists, so no GC can take it in between.
   rb_gc_register_address(&QuickfixRunning::s_pinned);
   QuickfixRunning::s_pinned = rb_hash_new();
-  rb_define_module_function(mQuickfix, "_onCallbackThread", RUBY_METHOD_FUNC(onCallbackThread), 0);
+  rb_define_module_function(mQuickfix, "_onSpawnerThread", RUBY_METHOD_FUNC(onSpawnerThread), 0);
   rb_define_module_function(mQuickfix, "_forceNextSpawnFailure", RUBY_METHOD_FUNC(forceNextSpawnFailure), -1);
   rb_define_module_function(mQuickfix, "_inCallback", RUBY_METHOD_FUNC(inCallback), 0);
   rb_define_module_function(mQuickfix, "_endView", RUBY_METHOD_FUNC(quickfixTestEndView), 1);

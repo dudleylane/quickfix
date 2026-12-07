@@ -78,7 +78,7 @@ module Quickfix
 	# (#220). The wrapped stop() returns false on a skip too, so the same retry runs it GVL-released -- the
 	# VM delivers a pending kill/raise (ending the thread) or clears a benign interrupt at the loop edge.
 	# It passes stop()'s optional force argument through, and is defined on both transport base classes,
-	# below StopsOutsideCallbacks#stop (which super-calls it) for the threaded transports.
+	# below RefusesStopOnSpawner#stop (which super-calls it) for the threaded transports.
 	class Initiator
 		def start
 			@quickfixThread = Thread.new { block() }
@@ -306,31 +306,32 @@ module Quickfix
 	# the engine thread that made each waits (#104), and stop joins the
 	# transport's threads. A call a callback makes runs on the thread waiting for
 	# it (#266), and stop leaves that thread for later if it is one of the
-	# transport's, as in C++ and Python, but joins the rest. When one Ruby thread
-	# ran every connection's callbacks, a callback one of the rest waited to have
-	# run queued behind the one that called stop, which never returned (#111), so
-	# stop refuses to run on a thread that runs callbacks. Each engine thread now
-	# has a Ruby thread of its own, where that callback would run; stop still
-	# refuses until that is tested.
-	module StopsOutsideCallbacks
+	# transport's, as in C++ and Python, but joins the rest, whose callbacks run on
+	# Ruby threads of their own. So a callback may stop a transport (#269), its own
+	# included. When no thread can be made for an engine thread's callbacks, the
+	# binding's "quickfix spawner" runs the callback itself, and the engine
+	# threads waiting for it to make theirs wait for that callback too: a stop
+	# there would wait for them, and they for it, as when one Ruby thread ran every
+	# connection's callbacks (#111). There stop raises.
+	module RefusesStopOnSpawner
 		def stop(*args)
-			if Quickfix._onCallbackThread
-				raise ThreadError, "#{self.class}#stop cannot be called from a threaded transport's callback. Stop it " \
-					"from another thread, e.g. Thread.new { transport.stop }"
+			if Quickfix._onSpawnerThread
+				raise ThreadError, "#{self.class}#stop cannot be called from a callback the binding runs without a " \
+					"thread of its own, as when no thread could be made for it. Stop it from another thread."
 			end
 			super
 		end
 	end
 
 	[ThreadedSocketInitiatorBase, ThreadedSocketAcceptorBase,
-	 ThreadedSSLSocketInitiatorBase, ThreadedSSLSocketAcceptorBase].each { |klass| klass.prepend(StopsOutsideCallbacks) }
+	 ThreadedSSLSocketInitiatorBase, ThreadedSSLSocketAcceptorBase].each { |klass| klass.prepend(RefusesStopOnSpawner) }
 
 	# A script that keeps a transport reachable from its factory or application -- the #201 pin keeps the
 	# transport while such a reference stands -- can end it deterministically with #close, rather than wait
 	# for the GC or the at_exit hook (#207). close stops the transport, waits for the thread #start made and
 	# for block() to finish, then deletes it: its sessions are unregistered, its factories let go, its views
 	# ended. It raises if called from inside an engine callback -- it would delete the transport under the
-	# callback's own stack, as stop refuses a threaded callback (#111) -- and if the transport is still
+	# callback's own stack -- and if the transport is still
 	# running after timeout seconds. close is the delete. It waits for an in-flight block() or poll() to return
 	# before freeing the transport, so it never frees one under a running reactor pass, or under a callback one
 	# is delivering (#214). As when a transport is destroyed in C++, it must still not race the transport's other
@@ -379,7 +380,8 @@ module Quickfix
 	# between it runs every finalizer proc, while every object is still alive. The
 	# proc on EXIT_PASS runs the pass again there, and deletes in order what the hook
 	# left, and any transport made after the hook ran (#224). A threaded transport's
-	# parked callback still hangs the hook's stop() (#240).
+	# parked callback still hangs the hook's stop() (#240). One whose callback is
+	# stopping it waits for that stop(), and then for the thread it left (#269).
 	@exitTimeout = 15
 
 	# How long each exit pass waits for a transport: _closeTransport's timeout, in
