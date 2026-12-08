@@ -1247,8 +1247,8 @@ void wrapperMade(FIX::SynchronizedApplication *wrapper)
   }
 }
 
-// What a transport's pin counts: a use of the application it was made with, until destroyThenRelease. A second pin of
-// one transport replaces the first, whose use is let go.
+// What a transport's pin counts: a use of the application it was made with, until its delete lets it go (letGo). A
+// second pin of one transport replaces the first, whose use is let go.
 void useApplication(const void *transport, FIX::Application &application)
 {
   FIX::Application *used = usable(application);
@@ -1279,28 +1279,61 @@ void useApplication(const void *transport, FIX::Application &application)
   }
 }
 
-// Deletes a transport, as destroy() does, then lets go the application it used.
+// What a transport's delete lets go once it has run: the pin of its factories and the application it used. Both are
+// taken out before the delete, as destroy() takes its entry, so that a transport made at the same address in the
+// meantime keeps its own. Taking them out uses this registry's mutex alone, so it needs no GVL; letting them go does.
+struct Taken
+{
+  std::unique_ptr<Held> held;
+  FIX::Application *used = nullptr;
+};
+
+template <class Transport> Taken take(Transport *transport)
+{
+  Taken taken;
+  std::lock_guard<std::mutex> lock(mutex());
+  auto pinned = registry().find(static_cast<const void *>(transport));
+  if (pinned != registry().end())
+  {
+    taken.held = std::move(pinned->second);
+    registry().erase(pinned);
+  }
+  auto used = transportUses().find(static_cast<const void *>(transport));
+  if (used != transportUses().end())
+  {
+    taken.used = used->second;
+    transportUses().erase(used);
+  }
+  return taken;
+}
+
+// With the GVL, once the delete has run: the factories first, then the application (#201, #223).
+void letGo(Taken &taken)
+{
+  if (taken.held)
+  {
+    release(*taken.held);
+    taken.held.reset();
+  }
+  if (FIX::Application *used = taken.used)
+  {
+    taken.used = nullptr;
+    releaseApplication(used);
+  }
+}
+
+// Deletes a transport, as destroy() does, then lets go the application it used: the GC's free function, which runs
+// the delete with the GVL held (#273). destroyTransport (ruby/quickfix.i), for close() and the at_exit hook, deletes
+// without it (#267).
 template <class Transport> void destroyThenRelease(Transport *transport)
 {
   if (!transport)
   {
     return;
   }
-  FIX::Application *used = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(mutex());
-    auto entry = transportUses().find(static_cast<const void *>(transport));
-    if (entry != transportUses().end())
-    {
-      used = entry->second;
-      transportUses().erase(entry);
-    }
-  }
-  destroy(transport);
-  if (used)
-  {
-    releaseApplication(used);
-  }
+  Taken taken = take(transport);
+  delete transport;
+  letGo(taken);
 }
 
 // For the tests: what is left here once everything made has been deleted is nothing.

@@ -2,7 +2,9 @@
 # its fromApp parks on a "quickfix callbacks" thread while the connection thread that called it holds the
 # wrapper's mutex. A transport's constructor, whose sessions call onCreate through the wrapper, and the wrapper's own
 # methods wait for that mutex. They held the GVL while they waited, and the parked callback needed it to return: the
-# process hung (#239). Each mode prints key=value lines, and a hang is killed by the parent.
+# process hung (#239). So did close() of a logged-on reactor acceptor made with the wrapper, whose destructor calls
+# onLogout through it (#267). Without the GVL, that delete can meet an interrupt from another thread, and still
+# ends the views it made (delete-interrupted). Each mode prints key=value lines, and a hang is killed by the parent.
 require 'quickfix_ruby'
 require 'socket'
 $stdout.sync = true
@@ -12,8 +14,8 @@ dir, mode = ARGV
 class MyError < StandardError; end
 
 class App < Quickfix::Application
-	attr_accessor :park
-	attr_reader :calls
+	attr_accessor :park, :on_logout
+	attr_reader :calls, :parking
 
 	def initialize(parked)
 		super()
@@ -24,7 +26,12 @@ class App < Quickfix::Application
 
 	def onCreate(sessionID); @calls[:onCreate] += 1; end
 	def onLogon(sessionID); @calls[:onLogon] += 1; end
-	def onLogout(sessionID); @calls[:onLogout] += 1; end
+
+	def onLogout(sessionID)
+		@calls[:onLogout] += 1
+		@on_logout&.call(sessionID)
+	end
+
 	def toAdmin(message, sessionID); @calls[:toAdmin] += 1; end
 	def fromAdmin(message, sessionID); @calls[:fromAdmin] += 1; end
 	def toApp(message, sessionID); @calls[:toApp] += 1; end
@@ -35,8 +42,10 @@ class App < Quickfix::Application
 		@calls[:fromApp] += 1
 		return unless @park
 		@park = false
+		@parking = true
 		@parked.push(true)
 		sleep 2
+		@parking = false
 	end
 end
 
@@ -51,10 +60,10 @@ class EventLog < Quickfix::Log
 end
 
 class EventLogFactory < Quickfix::LogFactory
-	attr_reader :events
-	def initialize; super; @events = []; end
-	def create(*args); EventLog.new(@events); end
-	def destroy(log); end
+	attr_reader :events, :created, :destroyed
+	def initialize; super; @events = []; @created = 0; @destroyed = 0; end
+	def create(*args); @created += 1; EventLog.new(@events); end
+	def destroy(log); @destroyed += 1; end
 end
 
 TRANSPORTS = %w[SocketAcceptor SocketInitiator SSLSocketAcceptor SSLSocketInitiator ThreadedSocketAcceptor
@@ -81,6 +90,35 @@ def initiator_body(port, sender, target)
 		"HeartBtInt=600\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=#{sender}\nTargetCompID=#{target}\n"
 end
 
+# A Logon from PEER to sender, as raw FIX: the peer of a reactor acceptor the script polls.
+def raw_logon(sender, target)
+	message = Quickfix::Message.new
+	header = message.getHeader
+	header.setField(Quickfix::StringField.new(8, 'FIX.4.2'))
+	header.setField(Quickfix::StringField.new(35, 'A'))
+	header.setField(Quickfix::StringField.new(49, sender))
+	header.setField(Quickfix::StringField.new(56, target))
+	header.setField(Quickfix::IntField.new(34, 1))
+	header.setField(Quickfix::StringField.new(52, Time.now.utc.strftime('%Y%m%d-%H:%M:%S')))
+	message.setField(Quickfix::IntField.new(98, 0))
+	message.setField(Quickfix::IntField.new(108, 600))
+	message.toString
+end
+
+# A SocketAcceptor made with application, never started but polled until a raw peer has logged on: its destructor
+# disconnects that session, which calls onLogout. Returns it, logged on, and the peer's socket.
+def logged_on_reactor(application, dir, sender, logs)
+	port = free_port
+	reactor = Quickfix::SocketAcceptor.new(application, Quickfix::MemoryStoreFactory.new,
+	                                       settings(dir, sender, acceptor_body(port, sender, 'PEER')), logs)
+	reactor.poll
+	peer = TCPSocket.new('127.0.0.1', port)
+	peer.write(raw_logon('PEER', sender))
+	deadline = Time.now + 15
+	reactor.poll until reactor.isLoggedOn || Time.now > deadline
+	[reactor, peer]
+end
+
 # A transport of the named class, made with application and a session of its own, never started. Acceptors get a
 # log factory written in Ruby and initiators none, so both constructor overloads run, each on four classes.
 def construct(name, application, dir, logs)
@@ -105,7 +143,7 @@ app = App.new(parked)
 sync = Quickfix::SynchronizedApplication.new(app)
 
 case mode
-when 'constructors', 'methods'
+when 'constructors', 'methods', 'close'
 	port = free_port
 	acceptor = Quickfix::ThreadedSocketAcceptor.new(sync, Quickfix::MemoryStoreFactory.new,
 	                                                settings(dir, 'a', acceptor_body(port, 'ACC', 'INI')), quiet)
@@ -125,7 +163,43 @@ when 'constructors', 'methods'
 		Quickfix::Session.sendToTarget(message, toAcceptor)
 		parked.pop
 	end
-	if mode == 'constructors'
+	if mode == 'close'
+		# close() deletes the reactor while the callback holds the wrapper's mutex, which the destructor's onLogout
+		# waits for (#267). A thread collects garbage throughout, and the reactor's log factory is written in Ruby: the
+		# delete lets other threads run, and its callbacks take the GVL back.
+		logs = EventLogFactory.new
+		reactor, peer = logged_on_reactor(sync, dir, 'RACC', logs)
+		puts "reactor_logged_on=#{reactor.isLoggedOn}"
+		park.call
+		puts "parking_at_close=#{app.parking}"
+		collecting = true
+		collector = Thread.new { GC.start(full_mark: true, immediate_sweep: true) while collecting }
+		before = app.calls[:onLogout]
+		reactor.close
+		collecting = false
+		collector.join
+		puts 'closed=true'
+		puts "onlogout=#{app.calls[:onLogout] - before}"
+		puts "method_after_close=#{(reactor.isStopped; 'ok') rescue $!.class.name}"
+		peer.close
+
+		# The at_exit hook deletes through the same _closeTransport. Its order over transports is ObjectSpace's, and the
+		# threaded pair closed first would wait out the park, so the pair is marked closed for this pass, which leaves it
+		# the second reactor alone, and unmarked again for the hook at exit.
+		reactor, peer = logged_on_reactor(sync, dir, 'HACC', logs)
+		puts "hook_reactor_logged_on=#{reactor.isLoggedOn}"
+		park.call
+		puts "parking_at_hook=#{app.parking}"
+		before = app.calls[:onLogout]
+		[acceptor, initiator].each { |transport| transport.instance_variable_set(:@quickfixClosed, true) }
+		Quickfix._closeAtExit
+		[acceptor, initiator].each { |transport| transport.remove_instance_variable(:@quickfixClosed) }
+		puts "hook_closed=#{reactor.instance_variable_get(:@quickfixClosed) == true}"
+		puts "hook_onlogout=#{app.calls[:onLogout] - before}"
+		puts "logs_created=#{logs.created}"
+		puts "logs_destroyed=#{logs.destroyed}"
+		peer.close
+	elsif mode == 'constructors'
 		TRANSPORTS.each do |name|
 			logs = name.end_with?('Acceptor') ? EventLogFactory.new : nil
 			park.call
@@ -202,5 +276,80 @@ when 'skips'
 	end
 	puts "method_raised=#{raised}"
 	puts "raised_method_calls=#{app.calls[:onLogon] - before}"
+
+when 'delete-skips'
+	# A transport's delete runs without the GVL (#267), so withoutGvl can skip it (#228). Quickfix._destroyAcceptor is
+	# what close() and the at_exit hook delete through, called here directly so that the skip forced lands on the
+	# delete and nothing before it. A skipped delete gives the object its pointer back and is tried again: it runs
+	# once. One skipped with a raise pending delivers the raise and never runs, and leaves the transport as it was.
+	reactor, peer = logged_on_reactor(sync, dir, 'SKIPPED', quiet)
+	puts "reactor_logged_on=#{reactor.isLoggedOn}"
+	before = app.calls[:onLogout]
+	Quickfix._forceNextGvlSkip
+	puts "destroyed=#{Quickfix._destroyAcceptor(reactor)}"
+	puts "destroyed_onlogout=#{app.calls[:onLogout] - before}"
+	puts "method_after_destroy=#{(reactor.isStopped; 'ok') rescue $!.class.name}"
+	reactor.instance_variable_set(:@quickfixClosed, true) # deleted, as close() marks it, so the at_exit hook leaves it
+	peer.close
+
+	reactor, peer = logged_on_reactor(sync, dir, 'RAISED', quiet)
+	puts "raised_reactor_logged_on=#{reactor.isLoggedOn}"
+	before = app.calls[:onLogout]
+	raised = nil
+	begin
+		Quickfix._forceNextGvlSkip { raise MyError }
+		Quickfix._destroyAcceptor(reactor)
+	rescue MyError => error
+		raised = error.class.name
+	end
+	puts "delete_raised=#{raised}"
+	puts "raised_onlogout=#{app.calls[:onLogout] - before}"
+	puts "kept_logged_on=#{(reactor.isLoggedOn) rescue $!.class.name}"
+	puts "kept_registered=#{!Quickfix::Session.lookupSession(Quickfix::SessionID.new('FIX.4.2', 'RAISED', 'PEER')).nil?}"
+	reactor.close
+	puts "closed_onlogout=#{app.calls[:onLogout] - before}"
+	peer.close
+when 'delete-interrupted'
+	# Since the delete runs without the GVL (#267), another thread's Thread#raise or Thread#kill can arrive while it
+	# runs, and Ruby delivers it as the delete returns. onLogout, which the delete calls, keeps a view of its session
+	# and wakes the interrupter, which can run only once onLogout has returned and the GVL is free: during the rest of
+	# the delete. The view is ended all the same (#197), the session's owner let go, and a second close() returns.
+	# The view is called only if ended: one left alive points at the freed session.
+	%w[raise kill].each do |how|
+		woke = Queue.new
+		view = nil
+		address = nil
+		app.on_logout = lambda do |sessionID|
+			view = Quickfix::Session.lookupSession(sessionID)
+			address = Quickfix._viewAddress(view)
+			woke.push(true)
+		end
+		reactor, peer = logged_on_reactor(sync, dir, "INTERRUPTED#{how.upcase}", quiet)
+		puts "#{how}_reactor_logged_on=#{reactor.isLoggedOn}"
+		closer = Thread.new do
+			reactor.close
+			:closed
+		rescue MyError
+			:raised
+		end
+		# Once the closer is off the GVL again ("sleep"): a thread switch before onLogout had returned would land the
+		# interrupt in the callback instead.
+		interrupter = Thread.new do
+			woke.pop
+			Thread.pass until closer.status == 'sleep' || !closer.alive?
+			how == 'kill' ? closer.kill : closer.raise(MyError)
+		end
+		interrupter.join
+		closer.join
+		app.on_logout = nil
+		puts "#{how}_closer=#{closer.value.inspect}"
+		puts "#{how}_view_made=#{!address.nil?}"
+		ended = Quickfix._viewAddress(view).nil?
+		puts "#{how}_view_ended=#{ended}"
+		puts "#{how}_owner_cleared=#{!Quickfix::TransportViews::OWNERS[address].equal?(reactor)}"
+		puts "#{how}_view_call=#{ended ? ((view.getExpectedSenderNum; 'ok') rescue $!.class.name) : 'not-called'}"
+		puts "#{how}_second_close=#{(reactor.close.inspect) rescue $!.class.name}"
+		peer.close
+	end
 end
 puts 'end=true'

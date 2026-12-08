@@ -5,8 +5,10 @@ require_relative 'ChildLoadPath'
 
 # A transport's constructor, whose sessions call onCreate through the application, and a SynchronizedApplication's
 # own methods wait for the wrapper's mutex while a callback a threaded transport dispatches holds it, and they wait
-# without the GVL (#239). They held it, and the dispatched callback needed it to return: the process hung. Each
-# child runs in a process of its own, and one that hangs is killed: before #239 the first two did.
+# without the GVL (#239). They held it, and the dispatched callback needed it to return: the process hung. So did a
+# transport's delete, whose destructor calls onLogout for each session still logged on (#267); without the GVL, an
+# interrupt from another thread can arrive during it, and the views it made are ended all the same. Each child runs
+# in a process of its own, and one that hangs is killed: before #239 the first two did, and before #267 the close.
 class HeldMutexTestCase < Test::Unit::TestCase
 	TRANSPORTS = %w[SocketAcceptor SocketInitiator SSLSocketAcceptor SSLSocketInitiator ThreadedSocketAcceptor
 	                ThreadedSocketInitiator ThreadedSSLSocketAcceptor ThreadedSSLSocketInitiator].freeze
@@ -53,6 +55,63 @@ class HeldMutexTestCase < Test::Unit::TestCase
 		assert_equal('1', lines['method_calls'], output)
 		assert_equal('MyError', lines['method_raised'], output)
 		assert_equal('0', lines['raised_method_calls'], output)
+		assert_equal('true', lines['end'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	# close() of a reactor acceptor logged on through the wrapper, while a callback holds the wrapper's mutex, returns
+	# once the callback has, its destructor having called onLogout once; a thread collected garbage throughout the
+	# delete (#201, #223). The at_exit hook's pass deletes a second one the same way. Their destructors destroyed every
+	# log their Ruby factory made.
+	def test_close_and_the_exit_hook_delete_without_the_gvl
+		lines, status, output = runChild('close')
+		assert_equal('true', lines['logged_on'], output)
+		assert_equal('true', lines['reactor_logged_on'], output)
+		assert_equal('true', lines['parking_at_close'], output)
+		assert_equal('true', lines['closed'], output)
+		assert_equal('1', lines['onlogout'], output)
+		assert_equal('ObjectPreviouslyDeleted', lines['method_after_close'], output)
+		assert_equal('true', lines['hook_reactor_logged_on'], output)
+		assert_equal('true', lines['parking_at_hook'], output)
+		assert_equal('true', lines['hook_closed'], output)
+		assert_equal('1', lines['hook_onlogout'], output)
+		assert_operator(lines['logs_created'].to_i, :>, 0, output)
+		assert_equal(lines['logs_created'], lines['logs_destroyed'], output)
+		assert_equal('true', lines['end'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	# A delete whose call is skipped (#228) is tried again and runs once; with a raise pending, the raise is delivered
+	# and the transport left as it was -- logged on, registered and owned by its object, whose close() deletes it.
+	def test_a_skipped_delete_runs_once_or_not_at_all
+		lines, status, output = runChild('delete-skips')
+		assert_equal('true', lines['reactor_logged_on'], output)
+		assert_equal('true', lines['destroyed'], output)
+		assert_equal('1', lines['destroyed_onlogout'], output)
+		assert_equal('ObjectPreviouslyDeleted', lines['method_after_destroy'], output)
+		assert_equal('true', lines['raised_reactor_logged_on'], output)
+		assert_equal('MyError', lines['delete_raised'], output)
+		assert_equal('0', lines['raised_onlogout'], output)
+		assert_equal('true', lines['kept_logged_on'], output)
+		assert_equal('true', lines['kept_registered'], output)
+		assert_equal('1', lines['closed_onlogout'], output)
+		assert_equal('true', lines['end'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	# Each interrupt must land in close(): a raise is rescued there, and a kill leaves no value. Then the view onLogout
+	# kept is checked without being called, and called only once ended.
+	def test_an_interrupt_during_the_delete_still_ends_its_views
+		lines, status, output = runChild('delete-interrupted')
+		{ 'raise' => ':raised', 'kill' => 'nil' }.each do |how, closer|
+			assert_equal('true', lines["#{how}_reactor_logged_on"], output)
+			assert_equal(closer, lines["#{how}_closer"], output)
+			assert_equal('true', lines["#{how}_view_made"], output)
+			assert_equal('true', lines["#{how}_view_ended"], output)
+			assert_equal('true', lines["#{how}_owner_cleared"], output)
+			assert_equal('ObjectPreviouslyDeleted', lines["#{how}_view_call"], output)
+			assert_equal('nil', lines["#{how}_second_close"], output)
+		end
 		assert_equal('true', lines['end'], output)
 		assert(status.success?, "exit status #{status.inspect}\n#{output}")
 	end

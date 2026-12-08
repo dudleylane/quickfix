@@ -262,19 +262,40 @@ module Quickfix
 	# Deletes transport, as at exit, unless its block() or poll() is still running:
 	# false then. The views of what its destructor frees are ended before it runs, and
 	# again after, since a Ruby store or log factory runs inside it (#197).
+	#
+	# The delete runs without the GVL (#267), so another thread's Thread#raise or
+	# Thread#kill can arrive while it runs, and Ruby delivers it as _destroyAcceptor
+	# returns, before destroyed is set. So the second end is in an ensure, which reads
+	# the mark a delete made leaves (@quickfixDeleted), and masks itself against a
+	# further interrupt. A deleted transport is closed: a second close() returns. The
+	# delete itself is not masked: its callbacks keep the caller's mask, as under
+	# poll(), so one that never returns can still be killed, at exit too.
 	def self._destroyTransport(transport)
 		initiator = transport.is_a?(Initiator)
 		return false if Quickfix.send(initiator ? :_initiatorBlocking : :_acceptorBlocking, transport)
 		addresses = Quickfix._transportAddresses(transport)
 		sessions = Quickfix._sessionAddresses(transport)
 		TransportViews.endAt(addresses)
-		destroyed = Quickfix.send(initiator ? :_destroyInitiator : :_destroyAcceptor, transport)
-		TransportViews.endAt(addresses)
-		sessions.each do |address|
-			TransportViews::OWNERS[address] = nil if TransportViews::OWNERS[address].equal?(transport)
+		destroyed = nil
+		begin
+			destroyed = Quickfix.send(initiator ? :_destroyInitiator : :_destroyAcceptor, transport)
+		ensure
+			Thread.handle_interrupt(UNINTERRUPTED) do
+				deleted = transport.instance_variable_get(:@quickfixDeleted)
+				if deleted || !destroyed.nil?
+					TransportViews.endAt(addresses)
+					sessions.each do |address|
+						TransportViews::OWNERS[address] = nil if TransportViews::OWNERS[address].equal?(transport)
+					end
+				end
+				transport.instance_variable_set(:@quickfixClosed, true) if deleted
+			end
 		end
 		destroyed
 	end
+
+	# Every interrupt deferred, Thread#kill's included (#267).
+	UNINTERRUPTED = { Object => :never }.freeze
 
 	# Stops transport, waits up to timeout seconds for the thread #start made and for block() to
 	# finish, then deletes it (_destroyTransport: unregisters its sessions, lets its factories go

@@ -28,7 +28,8 @@
 // with, so the calls that can block on the engine or call back into Ruby release
 // the GVL by hand: every method of Session, Initiator and Acceptor (../quickfix.i
 // applies this around their headers), the transports' constructors and
-// SynchronizedApplication's methods (below, #239), and the callbacks take it back
+// SynchronizedApplication's methods (below, #239), and the delete close() and the
+// at_exit hook make (destroyTransport, below, #267); the callbacks take it back
 // through the adapters below. Without it the thread Initiator#start and
 // Acceptor#start create held the GVL for as long as the transport ran, and no
 // other Ruby thread ran again (#102).
@@ -715,44 +716,6 @@ VALUE blockWithoutGvl(std::function<VALUE()> call, Transport &transport)
                       }
                     });
 }
-
-// At exit Ruby frees every object in no particular order, so an initiator or
-// acceptor freed after its store factory, log factory or application used them
-// from its destructor (#105). quickfix_ruby.rb's at_exit hook, which runs while
-// they are all alive, deletes each one through these instead: the Ruby object
-// gives up the pointer, so its finalizer does nothing, and any later call on it
-// raises ObjectPreviouslyDeleted. One whose block() or poll() is still running
-// is not touched, nor one pinned running (#256, #263). The delete goes through
-// QuickfixPins, as the finalizer's does, so the factories and the application it
-// was made with are let go once it has run (#201, #223).
-namespace QuickfixPins
-{
-template <class Transport> void destroyThenRelease(Transport *transport); // ../quickfix.i
-}
-namespace QuickfixRunning
-{
-bool isPinned(const void *transport); // below, after ../quickfix.i
-}
-
-template <typename Transport>
-VALUE destroyTransport(VALUE object, swig_type_info *type)
-{
-  void *pointer = 0;
-  if (!SWIG_IsOK(SWIG_ConvertPtr(object, &pointer, type, 0)) || !pointer || isBlocking(pointer) ||
-      QuickfixRunning::isPinned(pointer))
-  {
-    return Qfalse;
-  }
-  if (!SWIG_IsOK(SWIG_ConvertPtr(object, &pointer, type, SWIG_POINTER_RELEASE)) || !pointer)
-  {
-    return Qfalse;
-  }
-  QuickfixPins::destroyThenRelease(static_cast<Transport *>(pointer));
-  return Qtrue;
-}
-
-VALUE destroyInitiator(VALUE, VALUE object) { return destroyTransport<FIX::Initiator>(object, SWIGTYPE_p_FIX__Initiator); }
-VALUE destroyAcceptor(VALUE, VALUE object) { return destroyTransport<FIX::Acceptor>(object, SWIGTYPE_p_FIX__Acceptor); }
 
 VALUE isInitiatorBlocking(VALUE, VALUE object)
 {
@@ -1956,6 +1919,109 @@ VALUE isRunning(VALUE, VALUE object)
              : Qfalse;
 }
 } // namespace QuickfixRunning
+%}
+
+%{
+// At exit Ruby frees every object in no particular order, so an initiator or acceptor freed after its store factory,
+// log factory or application used them from its destructor (#105). quickfix_ruby.rb's at_exit hook, which runs while
+// they are all alive, deletes each one through these instead, as #close does: the Ruby object gives up the pointer,
+// so its finalizer does nothing, and any later call on it raises ObjectPreviouslyDeleted. One whose block() or poll()
+// is still running is not touched, nor one pinned running (#256, #263). The delete goes through QuickfixPins, as the
+// finalizer's does, so the factories and the application it was made with are let go once it has run (#201, #223).
+//
+// The delete runs without the GVL (#267), as stop() does. A reactor acceptor's destructor disconnects each session
+// still logged on, and that session's onLogout, through a SynchronizedApplication, waits for the wrapper's mutex,
+// which a threaded transport's connection thread holds while a worker runs its callback; the worker needs the GVL, so
+// a delete holding it never returned, as the constructors did before #239. The destructor's callbacks take the GVL
+// back through the adapters. Other threads run meanwhile, as during stop() and as in Python: the object has given up
+// the pointer first, so a call on it raises, and what close() asks of a script -- not to race the transport's other
+// calls on another thread -- covers the rest. QuickfixPins' entries are taken out with the delete and let go once the
+// GVL is back. A callback that never returns still holds the delete, as it holds stop() (#240).
+template <typename Transport> VALUE deleteWithoutGvl(Transport *transport, QuickfixCaught &caught)
+{
+  QuickfixPins::Taken taken;
+  const VALUE result = tryRubyException(
+      [&]() mutable
+      {
+        return withoutGvl(
+            [&]() mutable -> VALUE
+            {
+              taken = QuickfixPins::take(transport);
+              delete transport;
+              return Qtrue;
+            });
+      },
+      caught);
+  QuickfixPins::letGo(taken);
+  return result;
+}
+
+// Qtrue once deleted, Qfalse if refused, Qnil if not deleted after all: withoutGvl skipped the delete (#228), or
+// something was thrown before it began (parked in caught). Either way nothing ran since the object gave up the
+// pointer, so that is undone exactly -- SWIG 4.3.0's release changes DATA_PTR and dfree and nothing else -- and the
+// object owns the transport again.
+template <typename Transport> VALUE destroyTransport(VALUE object, swig_type_info *type, QuickfixCaught &caught)
+{
+  void *pointer = 0;
+  if (!SWIG_IsOK(SWIG_ConvertPtr(object, &pointer, type, 0)) || !pointer || isBlocking(pointer) ||
+      QuickfixRunning::isPinned(pointer))
+  {
+    return Qfalse;
+  }
+  void *const ownedPointer = DATA_PTR(object);
+  const RUBY_DATA_FUNC ownedFree = RDATA(object)->dfree;
+  const auto restore = [&]()
+  {
+    DATA_PTR(object) = ownedPointer;
+    RDATA(object)->dfree = ownedFree;
+  };
+  if (!SWIG_IsOK(SWIG_ConvertPtr(object, &pointer, type, SWIG_POINTER_RELEASE)) || !pointer)
+  {
+    restore();
+    return Qfalse;
+  }
+  if (deleteWithoutGvl(static_cast<Transport *>(pointer), caught) == Qnil)
+  {
+    restore();
+    return Qnil;
+  }
+  rb_ivar_set(object, rb_intern("@quickfixDeleted"), Qtrue);
+  return Qtrue;
+}
+
+// A delete not made is tried again once the interrupt is delivered, as a wrapper's call is (#228), from the top: what
+// runs meanwhile may have closed the transport or set it running. A raise there leaves the transport undeleted and
+// owned by its object, as any call a raise ends. No object with a destructor lives in these frames across a raise.
+// A delete made marks its object (@quickfixDeleted) before these return. Another thread's Thread#raise or Thread#kill
+// can arrive while the delete runs without the GVL, and Ruby delivers it as the C method returns, before its caller
+// sees the result; _destroyTransport ends the views made meanwhile in an ensure, reading the mark. Unlike a wrapper,
+// these deliver no Thread#kill held from a callback (#147): one that lands in the destructor's goes on at the
+// thread's next wrapped call, as it did when the delete held the GVL.
+VALUE destroyInitiator(VALUE self, VALUE object)
+{
+  QuickfixCaught caught;
+  const VALUE result = destroyTransport<FIX::Initiator>(object, SWIGTYPE_p_FIX__Initiator, caught);
+  if (result == Qnil)
+  {
+    raiseCaught(caught);
+    deliverSkippedInterrupt();
+    return destroyInitiator(self, object);
+  }
+  return result;
+}
+
+VALUE destroyAcceptor(VALUE self, VALUE object)
+{
+  QuickfixCaught caught;
+  const VALUE result = destroyTransport<FIX::Acceptor>(object, SWIGTYPE_p_FIX__Acceptor, caught);
+  if (result == Qnil)
+  {
+    raiseCaught(caught);
+    deliverSkippedInterrupt();
+    return destroyAcceptor(self, object);
+  }
+  return result;
+}
 %}
 
 %{
