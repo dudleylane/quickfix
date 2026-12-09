@@ -1922,6 +1922,36 @@ VALUE isRunning(VALUE, VALUE object)
 %}
 
 %{
+#include <unordered_set>
+// What quickfix_ruby.rb's TransportViews checks a session's view against (#197): the sessions of each transport
+// made (TransportViews.constructed, through Quickfix._made) and not yet freed by the GC or deleted by
+// destroyTransport, and how many times sessions were freed. Touched only with the GVL held: the GC's free function
+// holds it, as the Ruby calls do.
+namespace QuickfixOwned
+{
+std::unordered_set<const void *> s_made;
+unsigned long long s_frees = 0;
+
+// Before the GC's free function deletes transport (the unref in ../quickfix.i): its sessions are no longer made, and
+// sessions were freed. Runs no Ruby code.
+template <class Transport> void freeing(Transport *transport)
+{
+  if (!transport)
+    return;
+  ++s_frees;
+  try
+  {
+    for (const void *session : QuickfixTransportViews::sessionsOf(*transport))
+      s_made.erase(session);
+  }
+  catch (...)
+  {
+  }
+}
+} // namespace QuickfixOwned
+%}
+
+%{
 // At exit Ruby frees every object in no particular order, so an initiator or acceptor freed after its store factory,
 // log factory or application used them from its destructor (#105). quickfix_ruby.rb's at_exit hook, which runs while
 // they are all alive, deletes each one through these instead, as #close does: the Ruby object gives up the pointer,
@@ -1980,10 +2010,31 @@ template <typename Transport> VALUE destroyTransport(VALUE object, swig_type_inf
     restore();
     return Qfalse;
   }
-  if (deleteWithoutGvl(static_cast<Transport *>(pointer), caught) == Qnil)
+  // Its sessions are no longer made (QuickfixOwned) from before the delete, and are again if the delete was skipped.
+  // The vector is gone before anything below can raise.
   {
-    restore();
-    return Qnil;
+    QuickfixTransportViews::Addresses sessions;
+    try
+    {
+      sessions = QuickfixTransportViews::sessionsOf(*static_cast<Transport *>(pointer));
+    }
+    catch (...)
+    {
+    }
+    for (const void *session : sessions)
+      QuickfixOwned::s_made.erase(session);
+    if (deleteWithoutGvl(static_cast<Transport *>(pointer), caught) == Qnil)
+    {
+      restore();
+      try
+      {
+        QuickfixOwned::s_made.insert(sessions.begin(), sessions.end());
+      }
+      catch (...)
+      {
+      }
+      return Qnil;
+    }
   }
   rb_ivar_set(object, rb_intern("@quickfixDeleted"), Qtrue);
   return Qtrue;
@@ -2349,6 +2400,47 @@ VALUE quickfixSessionAddresses(VALUE, VALUE transport)
   return QuickfixTransportViews::ofTransport(transport, [](auto &t) { return QuickfixTransportViews::sessionsOf(t); });
 }
 
+static const void *sessionAt(VALUE address)
+{
+  return reinterpret_cast<const void *>(static_cast<uintptr_t>(NUM2ULL(address)));
+}
+
+// Quickfix._made(addresses): the sessions at addresses, Integers as _sessionAddresses gives them, are made
+// (QuickfixOwned), for TransportViews.constructed.
+VALUE quickfixMade(VALUE, VALUE addresses)
+{
+  Check_Type(addresses, T_ARRAY);
+  for (long i = 0; i < RARRAY_LEN(addresses); ++i)
+  {
+    const void *session = sessionAt(RARRAY_AREF(addresses, i));
+    bool failed = false;
+    try
+    {
+      QuickfixOwned::s_made.insert(session);
+    }
+    catch (...)
+    {
+      failed = true;
+    }
+    if (failed)
+      rb_memerror();
+  }
+  return Qnil;
+}
+
+// Quickfix._madeSession(address): whether the session at address is made (QuickfixOwned).
+VALUE quickfixMadeSession(VALUE, VALUE address) { return QuickfixOwned::s_made.count(sessionAt(address)) ? Qtrue : Qfalse; }
+
+// Quickfix._frees: how many times sessions were freed (QuickfixOwned), and Quickfix._sessionsFreed counts one more,
+// for TransportViews.
+VALUE quickfixFrees(VALUE) { return ULL2NUM(QuickfixOwned::s_frees); }
+
+VALUE quickfixSessionsFreed(VALUE)
+{
+  ++QuickfixOwned::s_frees;
+  return Qnil;
+}
+
 // Quickfix._liveSessions: the sessions that exist.
 VALUE quickfixLiveSessions(VALUE)
 {
@@ -2609,6 +2701,10 @@ QUICKFIX_RUBY_EXIT_ON_ERROR(FIX::LogFactory::destroy)
   rb_define_module_function(mQuickfix, "_viewsLanded", RUBY_METHOD_FUNC(quickfixTestViewsLanded), 0);
   rb_define_module_function(mQuickfix, "_transportAddresses", RUBY_METHOD_FUNC(quickfixTransportAddresses), 1);
   rb_define_module_function(mQuickfix, "_sessionAddresses", RUBY_METHOD_FUNC(quickfixSessionAddresses), 1);
+  rb_define_module_function(mQuickfix, "_made", RUBY_METHOD_FUNC(quickfixMade), 1);
+  rb_define_module_function(mQuickfix, "_madeSession", RUBY_METHOD_FUNC(quickfixMadeSession), 1);
+  rb_define_module_function(mQuickfix, "_frees", RUBY_METHOD_FUNC(quickfixFrees), 0);
+  rb_define_module_function(mQuickfix, "_sessionsFreed", RUBY_METHOD_FUNC(quickfixSessionsFreed), 0);
   rb_define_module_function(mQuickfix, "_liveSessions", RUBY_METHOD_FUNC(quickfixLiveSessions), 0);
   rb_define_module_function(mQuickfix, "_viewAddress", RUBY_METHOD_FUNC(quickfixViewAddress), 1);
   rb_define_module_function(mQuickfix, "_viewNumber", RUBY_METHOD_FUNC(quickfixViewNumber), 0);

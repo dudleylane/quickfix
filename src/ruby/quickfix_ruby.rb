@@ -142,38 +142,48 @@ module Quickfix
 	# view's address is what it points at until it is ended. The maps are weak,
 	# so a view the GC collects leaves them, and an owner too; their keys,
 	# numbers and addresses, are never collected. Nothing deletes from them but
-	# the GC. All of it runs here rather than in C++, where a raise or a kill
-	# landing in a call into Ruby would skip C++ destructors.
+	# the GC. Which sessions are made, and how many times sessions were freed,
+	# are kept in C++ (QuickfixOwned in quickfix.i), where the GC's free function
+	# can change them as it frees a transport. The rest runs here rather than in
+	# C++, where a raise or a kill landing in a call into Ruby would skip C++
+	# destructors.
 	module TransportViews
 		SESSIONS = ObjectSpace::WeakMap.new # a number => a session's view
 		LOGS = ObjectSpace::WeakMap.new # a number => a transport's log's view
 		OWNERS = ObjectSpace::WeakMap.new # a session's address => its transport
 		# Session.lookupSession as SWIG defines it, before the prepend below.
 		LOOKUP = Session.singleton_class.instance_method(:lookupSession)
-		# How many times sessions were freed, by a delete or by a constructor that
-		# raised (sessionsFreed).
-		@frees = 0
 
 		# A view of a session (into SESSIONS) or a log (LOGS), owned by owner, or by
 		# the session's transport if none is given. A proxy that owns its object,
-		# such as a script's own Log, is not a view.
+		# such as a script's own Log, is not a view. With no owner given, the view
+		# of a session made (Quickfix._made) whose transport OWNERS then does not
+		# have is ended, and nil returned. In this order: the view is kept first,
+		# and whether its session is made is read before OWNERS, as constructed
+		# writes OWNERS, then Quickfix._made, then walks SESSIONS.
 		def self.keep(view, owner, views)
 			address = view && Quickfix._viewAddress(view)
 			return view unless address
-			owner ||= OWNERS[address]
-			view.instance_variable_set(:@quickfixOwner, owner) if owner
 			views[Quickfix._viewNumber] = view
+			made = owner.nil? && Quickfix._madeSession(address)
+			owner ||= OWNERS[address]
+			if owner
+				view.instance_variable_set(:@quickfixOwner, owner)
+			elsif made
+				Quickfix._endView(view)
+				return nil
+			end
 			view
 		end
 
 		# The view of a session that Session.lookupSession or registerSession found
 		# (the block's), kept, and checked if sessions were freed meanwhile
-		# (sessionsFreed): unless Session.lookupSession(*lookup) then finds the same
-		# session, the view is ended and nil returned.
+		# (Quickfix._frees): unless Session.lookupSession(*lookup) then finds the
+		# same session, the view is ended and nil returned.
 		def self.found(lookup)
-			frees = @frees
+			frees = Quickfix._frees
 			view = keep(yield, nil, SESSIONS)
-			address = frees != @frees && view && Quickfix._viewAddress(view)
+			address = frees != Quickfix._frees && view && Quickfix._viewAddress(view)
 			return view unless address
 			now = LOOKUP.bind_call(Session, *lookup)
 			return view if now && Quickfix._viewAddress(now) == address
@@ -181,9 +191,11 @@ module Quickfix
 			nil
 		end
 
-		# Sessions were freed: called after they were, before their views are ended.
+		# Sessions were freed, by a delete or by a constructor that raised: called
+		# after they were, before their views are ended. The GC's free function
+		# counts its own (QuickfixOwned in quickfix.i).
 		def self.sessionsFreed
-			@frees += 1
+			Quickfix._sessionsFreed
 		end
 
 		def self.endAt(addresses)
@@ -204,10 +216,12 @@ module Quickfix
 		end
 
 		# A transport made: its sessions' views keep it from now on, and so do the
-		# ones onCreate handed out before it existed.
+		# ones onCreate handed out before it existed. Its sessions are made
+		# (Quickfix._made) once OWNERS has them.
 		def self.constructed(transport, sessions)
 			mine = sessions.to_h { |address| [address, true] }
 			sessions.each { |address| OWNERS[address] = transport }
+			Quickfix._made(sessions)
 			SESSIONS.each_value do |view|
 				if mine[Quickfix._viewAddress(view)] && !view.instance_variable_get(:@quickfixOwner)
 					view.instance_variable_set(:@quickfixOwner, transport)

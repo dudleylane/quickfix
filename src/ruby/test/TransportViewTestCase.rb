@@ -153,6 +153,35 @@ class TransportViewTestCase < Test::Unit::TestCase
 		views.each { |view| assert_ended(view) }
 	end
 
+	def test_a_transports_sessions_are_made_until_it_is_deleted
+		TRANSPORTS.each_with_index do |transport, i|
+			made = transport.new(App.new, Quickfix::MemoryStoreFactory.new, settings(transport, "VMADE#{i}"))
+			sessions = Quickfix._sessionAddresses(made)
+			assert_equal(1, sessions.size, short(transport))
+			assert(sessions.all? { |address| Quickfix._madeSession(address) }, short(transport))
+			frees = Quickfix._frees
+			assert(Quickfix._destroyTransport(made))
+			assert(sessions.none? { |address| Quickfix._madeSession(address) }, short(transport))
+			assert_operator(Quickfix._frees, :>, frees, short(transport))
+		end
+	end
+
+	def test_a_collected_transports_sessions_are_no_longer_made
+		# Made on a thread of its own, whose stack is gone once it ends, so that nothing holds the transport.
+		sessions = Thread.new do
+			made = Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
+			                                    settings(Quickfix::SocketAcceptor, 'VFREE'))
+			Quickfix._sessionAddresses(made)
+		end.value
+		assert_equal(1, sessions.size)
+		assert(sessions.all? { |address| Quickfix._madeSession(address) })
+		frees = Quickfix._frees
+		3.times { GC.start(full_mark: true, immediate_sweep: true) }
+		assert_nil(Quickfix::Session.lookupSession(sessionID('VFREE')))
+		assert(sessions.none? { |address| Quickfix._madeSession(address) })
+		assert_operator(Quickfix._frees, :>, frees)
+	end
+
 	def test_a_view_holds_its_transport
 		# Made on a thread of its own, whose stack is gone once it ends, so that only the view can hold the transport.
 		view, weak = Thread.new do

@@ -1344,8 +1344,14 @@ size_t applicationCount()
 }
 } // namespace QuickfixPins
 %}
+#ifdef SWIGRUBY
+// Ruby's: the transport's sessions stop counting as made first (QuickfixOwned, ruby/quickfix.i).
+%feature("unref") FIX::Acceptor "QuickfixOwned::freeing(static_cast<FIX::Acceptor *>($this)); QuickfixPins::destroyThenRelease(static_cast<FIX::Acceptor *>($this));"
+%feature("unref") FIX::Initiator "QuickfixOwned::freeing(static_cast<FIX::Initiator *>($this)); QuickfixPins::destroyThenRelease(static_cast<FIX::Initiator *>($this));"
+#else
 %feature("unref") FIX::Acceptor "QuickfixPins::destroyThenRelease(static_cast<FIX::Acceptor *>($this));"
 %feature("unref") FIX::Initiator "QuickfixPins::destroyThenRelease(static_cast<FIX::Initiator *>($this));"
+#endif
 %feature("ref") FIX::SynchronizedApplication "QuickfixPins::wrapperMade($this);"
 %feature("unref") FIX::SynchronizedApplication "QuickfixPins::freeApplication($this);"
 %feature("unref") FIX::NullApplication "QuickfixPins::freeApplication($this);"
