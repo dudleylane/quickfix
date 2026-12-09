@@ -135,17 +135,24 @@ module Quickfix
 	# registerSession or getSession, and the transport's log -- dies with it
 	# (#197; quickfix.i). Each such view keeps its transport, as @quickfixOwner,
 	# so the GC, which frees a transport with no Ruby code running, never frees
-	# one a view can reach. And each is kept here, by the address of what it
-	# views, so that _destroyTransport ends the views of what a transport's
-	# destructor frees, and a constructor that raised those of the sessions it
-	# had made: from then on they raise ObjectPreviouslyDeleted. The maps are
-	# weak, so a view the GC collects leaves them, and an owner too. All of it
-	# runs here rather than in C++, where a raise or a kill landing in a call
-	# into Ruby would skip C++ destructors.
+	# one a view can reach. And each is kept here, under a number of its own
+	# (Quickfix._viewNumber), so that _destroyTransport ends the views of what a
+	# transport's destructor frees, and a constructor that raised those of the
+	# sessions it had made: from then on they raise ObjectPreviouslyDeleted. A
+	# view's address is what it points at until it is ended. The maps are weak,
+	# so a view the GC collects leaves them, and an owner too; their keys,
+	# numbers and addresses, are never collected. Nothing deletes from them but
+	# the GC. All of it runs here rather than in C++, where a raise or a kill
+	# landing in a call into Ruby would skip C++ destructors.
 	module TransportViews
-		SESSIONS = ObjectSpace::WeakMap.new # a session's view => its address
-		LOGS = ObjectSpace::WeakMap.new # a transport's log's view => its address
+		SESSIONS = ObjectSpace::WeakMap.new # a number => a session's view
+		LOGS = ObjectSpace::WeakMap.new # a number => a transport's log's view
 		OWNERS = ObjectSpace::WeakMap.new # a session's address => its transport
+		# Session.lookupSession as SWIG defines it, before the prepend below.
+		LOOKUP = Session.singleton_class.instance_method(:lookupSession)
+		# How many times sessions were freed, by a delete or by a constructor that
+		# raised (sessionsFreed).
+		@frees = 0
 
 		# A view of a session (into SESSIONS) or a log (LOGS), owned by owner, or by
 		# the session's transport if none is given. A proxy that owns its object,
@@ -155,14 +162,34 @@ module Quickfix
 			return view unless address
 			owner ||= OWNERS[address]
 			view.instance_variable_set(:@quickfixOwner, owner) if owner
-			views[view] = address
+			views[Quickfix._viewNumber] = view
 			view
+		end
+
+		# The view of a session that Session.lookupSession or registerSession found
+		# (the block's), kept, and checked if sessions were freed meanwhile
+		# (sessionsFreed): unless Session.lookupSession(*lookup) then finds the same
+		# session, the view is ended and nil returned.
+		def self.found(lookup)
+			frees = @frees
+			view = keep(yield, nil, SESSIONS)
+			address = frees != @frees && view && Quickfix._viewAddress(view)
+			return view unless address
+			now = LOOKUP.bind_call(Session, *lookup)
+			return view if now && Quickfix._viewAddress(now) == address
+			Quickfix._endView(view)
+			nil
+		end
+
+		# Sessions were freed: called after they were, before their views are ended.
+		def self.sessionsFreed
+			@frees += 1
 		end
 
 		def self.endAt(addresses)
 			doomed = addresses.to_h { |address| [address, true] }
 			[SESSIONS, LOGS].each do |views|
-				views.each { |view, address| Quickfix._endView(view) if doomed[address] }
+				views.each_value { |view| Quickfix._endView(view) if doomed[Quickfix._viewAddress(view)] }
 			end
 		end
 
@@ -170,7 +197,10 @@ module Quickfix
 		# can have handed out a view of one.
 		def self.endDangling
 			live = Quickfix._liveSessions.to_h { |address| [address, true] }
-			SESSIONS.each { |view, address| Quickfix._endView(view) unless live[address] }
+			SESSIONS.each_value do |view|
+				address = Quickfix._viewAddress(view)
+				Quickfix._endView(view) if address && !live[address]
+			end
 		end
 
 		# A transport made: its sessions' views keep it from now on, and so do the
@@ -178,8 +208,8 @@ module Quickfix
 		def self.constructed(transport, sessions)
 			mine = sessions.to_h { |address| [address, true] }
 			sessions.each { |address| OWNERS[address] = transport }
-			SESSIONS.each do |view, address|
-				if mine[address] && !view.instance_variable_get(:@quickfixOwner)
+			SESSIONS.each_value do |view|
+				if mine[Quickfix._viewAddress(view)] && !view.instance_variable_get(:@quickfixOwner)
 					view.instance_variable_set(:@quickfixOwner, transport)
 				end
 			end
@@ -202,6 +232,7 @@ module Quickfix
 		ensure
 			sessions = Quickfix._sessionAddresses(self)
 			if sessions.empty?
+				TransportViews.sessionsFreed
 				TransportViews.endDangling
 			else
 				@quickfixArguments = args
@@ -250,11 +281,11 @@ module Quickfix
 	class << Session
 		prepend(Module.new do
 			def lookupSession(*args)
-				TransportViews.keep(super, nil, TransportViews::SESSIONS)
+				TransportViews.found(args) { super }
 			end
 
 			def registerSession(*args)
-				TransportViews.keep(super, nil, TransportViews::SESSIONS)
+				TransportViews.found(args) { super }
 			end
 		end)
 	end
@@ -283,6 +314,7 @@ module Quickfix
 			Thread.handle_interrupt(UNINTERRUPTED) do
 				deleted = transport.instance_variable_get(:@quickfixDeleted)
 				if deleted || !destroyed.nil?
+					TransportViews.sessionsFreed
 					TransportViews.endAt(addresses)
 					sessions.each do |address|
 						TransportViews::OWNERS[address] = nil if TransportViews::OWNERS[address].equal?(transport)

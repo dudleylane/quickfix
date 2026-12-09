@@ -8347,10 +8347,11 @@ VALUE destroyAcceptor(VALUE self, VALUE object)
 #include <unordered_set>
 namespace QuickfixViews
 {
-// The group views handed out (#196; ../quickfix.i). An ObjectSpace::WeakMap holds each view, mapped to the address
-// of its group, so a view still goes when Ruby collects it: Ruby's C API has no weak reference of its own. The
-// counts, by address, serve the fast check and say when the map needs walking: they never miss a view that has not
-// been ended, and may count views collected since the last walk recounted them. A walk ends the views of the
+// The group views handed out (#196; ../quickfix.i). An ObjectSpace::WeakMap holds each view, as the value of a number
+// of its own, which no other entry shares and Ruby never collects, so a view still goes when Ruby collects it: Ruby's
+// C API has no weak reference of its own. A view's address is its pointer until it is ended. The counts, by address,
+// serve the fast check and say when the map needs walking: they never miss a view that has not been ended, and may
+// count views collected since the last walk recounted them. A walk ends the views of the
 // groups a call destroys by nulling their pointers (quickfixEndView), and SWIG raises ObjectPreviouslyDeleted for
 // them from then on.
 //
@@ -8366,6 +8367,8 @@ namespace QuickfixViews
 // for the method's wrapper to deliver once it is out of C++ frames: a kill by deferKill, anything else by protect
 // (redeliverError). While one is held, nothing here calls into Ruby again, where a second could land over it.
 static VALUE s_map = Qnil;
+// The number the last view was kept under, here or in quickfix_ruby.rb's TransportViews (nextNumber).
+static unsigned long long s_numbered = 0;
 static std::unordered_map<const void *, size_t> s_counts;
 static size_t s_total = 0;
 // The map's entries as the last walk found them, and the views registered since: more than it holds once Ruby has
@@ -8426,12 +8429,13 @@ void redeliverError()
   rb_jump_tag(tag);
 }
 
-static const void *addressOf(VALUE value) { return reinterpret_cast<const void *>(NUM2ULL(value)); }
+// A number no view has been kept under, as an Integer: a Fixnum, which allocates nothing.
+static VALUE nextNumber() { return ULL2NUM(++s_numbered); }
 
 struct Walk
 {
   const std::unordered_set<const void *> *doomed;
-  // The views not ended, each followed by its address, when the map is to be replaced: an array made with room for
+  // The views not ended, each after its number, when the map is to be replaced: an array made with room for
   // as many as the counts allow, so that pushing never allocates; Qnil if not, or if they did not fit.
   VALUE kept;
   long room;
@@ -8443,16 +8447,17 @@ struct Walk
 };
 
 // Calls nothing that can raise, allocate or let other Ruby code run, so a walk is never cut short once it has begun.
-static VALUE walkView(RB_BLOCK_CALL_FUNC_ARGLIST(view, data))
+static VALUE walkView(RB_BLOCK_CALL_FUNC_ARGLIST(number, data))
 {
   Walk *walk = reinterpret_cast<Walk *>(data);
   ++walk->entries;
-  if (!DATA_PTR(argv[0]))
+  const VALUE view = argv[1];
+  const void *address = DATA_PTR(view);
+  if (!address)
     return Qnil;
-  const void *address = addressOf(argv[1]);
   if (walk->doomed && walk->doomed->count(address))
   {
-    if (quickfixEndView(argv[0]))
+    if (quickfixEndView(view))
       return Qnil;
     walk->refused = true;
   }
@@ -8470,7 +8475,7 @@ static VALUE walkView(RB_BLOCK_CALL_FUNC_ARGLIST(view, data))
     if (walk->room >= 2)
     {
       rb_ary_push(walk->kept, argv[0]);
-      rb_ary_push(walk->kept, argv[1]);
+      rb_ary_push(walk->kept, view);
       walk->room -= 2;
     }
     else
@@ -8492,9 +8497,9 @@ static void replace(VALUE kept)
     return;
   for (long i = 0; i + 1 < RARRAY_LEN(kept); i += 2)
   {
-    VALUE view = RARRAY_AREF(kept, i);
-    VALUE address = RARRAY_AREF(kept, i + 1);
-    auto store = [&]() { rb_funcall(map, rb_intern("[]="), 2, view, address); };
+    VALUE number = RARRAY_AREF(kept, i);
+    VALUE view = RARRAY_AREF(kept, i + 1);
+    auto store = [&]() { rb_funcall(map, rb_intern("[]="), 2, number, view); };
     if (!protect(store))
       return;
   }
@@ -8561,7 +8566,7 @@ bool registerView(VALUE view, const void *address)
   ++s_total;
   ++s_entries;
   ++s_registrations;
-  auto store = [&]() { rb_funcall(s_map, rb_intern("[]="), 2, view, ULL2NUM(reinterpret_cast<uintptr_t>(address))); };
+  auto store = [&]() { rb_funcall(s_map, rb_intern("[]="), 2, nextNumber(), view); };
   if (!protect(store))
     return false;
   if (s_total >= s_walkAt)
@@ -8608,6 +8613,9 @@ VALUE quickfixTestViewCount(VALUE)
 }
 
 VALUE quickfixTestViewEntries(VALUE) { return rb_funcall(QuickfixViews::s_map, rb_intern("size"), 0); }
+
+// Quickfix._viewKeys, for the tests: the keys of the registry's map, the views of ended groups' among them.
+VALUE quickfixTestViewKeys(VALUE) { return rb_funcall(QuickfixViews::s_map, rb_intern("keys"), 0); }
 
 VALUE quickfixTestViewsLanded(VALUE) { return SIZET2NUM(QuickfixViews::s_landed); }
 
@@ -8676,6 +8684,10 @@ VALUE quickfixLiveSessions(VALUE)
     rb_memerror();
   return QuickfixTransportViews::toRuby(live);
 }
+
+// Quickfix._viewNumber: a number no view has been kept under, for quickfix_ruby.rb's TransportViews, whose maps keep
+// each view under one, as QuickfixViews' does.
+VALUE quickfixViewNumber(VALUE) { return QuickfixViews::nextNumber(); }
 
 // Quickfix._viewAddress(view): what view points at, if it is a view -- a proxy that owns nothing and is not ended,
 // as quickfixEndView would take -- and nil if not.
@@ -144365,11 +144377,13 @@ SWIGEXPORT void Init_quickfix(void) {
   rb_define_module_function(mQuickfix, "_endView", RUBY_METHOD_FUNC(quickfixTestEndView), 1);
   rb_define_module_function(mQuickfix, "_viewCount", RUBY_METHOD_FUNC(quickfixTestViewCount), 0);
   rb_define_module_function(mQuickfix, "_viewEntries", RUBY_METHOD_FUNC(quickfixTestViewEntries), 0);
+  rb_define_module_function(mQuickfix, "_viewKeys", RUBY_METHOD_FUNC(quickfixTestViewKeys), 0);
   rb_define_module_function(mQuickfix, "_viewsLanded", RUBY_METHOD_FUNC(quickfixTestViewsLanded), 0);
   rb_define_module_function(mQuickfix, "_transportAddresses", RUBY_METHOD_FUNC(quickfixTransportAddresses), 1);
   rb_define_module_function(mQuickfix, "_sessionAddresses", RUBY_METHOD_FUNC(quickfixSessionAddresses), 1);
   rb_define_module_function(mQuickfix, "_liveSessions", RUBY_METHOD_FUNC(quickfixLiveSessions), 0);
   rb_define_module_function(mQuickfix, "_viewAddress", RUBY_METHOD_FUNC(quickfixViewAddress), 1);
+  rb_define_module_function(mQuickfix, "_viewNumber", RUBY_METHOD_FUNC(quickfixViewNumber), 0);
   rb_gc_register_address(&s_gvlSkipHook);
   rb_define_module_function(mQuickfix, "_forceNextGvlSkip", RUBY_METHOD_FUNC(forceNextGvlSkip), -1);
   // The group views' map (QuickfixViews): a root before it exists, so no GC can take it in between.

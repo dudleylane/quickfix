@@ -137,6 +137,22 @@ class TransportViewTestCase < Test::Unit::TestCase
 		end
 	end
 
+	# Each view is kept under a number of its own, and the transports' sessions under their addresses.
+	def test_views_are_kept_under_numbers
+		made = Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
+		                                    settings(Quickfix::SocketAcceptor, 'VNUM'))
+		views = [Quickfix::Session.lookupSession(sessionID('VNUM')), made.getSession(sessionID('VNUM')), made.getLog]
+		[Quickfix::TransportViews::SESSIONS, Quickfix::TransportViews::LOGS,
+		 Quickfix::TransportViews::OWNERS].each do |map|
+			keys = map.keys
+			assert(keys.all?(Integer), keys.map(&:class).uniq.inspect)
+		end
+		views.each { |view| assert(Quickfix::TransportViews::SESSIONS.values.include?(view) ||
+		                           Quickfix::TransportViews::LOGS.values.include?(view)) }
+		assert(Quickfix._destroyTransport(made))
+		views.each { |view| assert_ended(view) }
+	end
+
 	def test_a_view_holds_its_transport
 		# Made on a thread of its own, whose stack is gone once it ends, so that only the view can hold the transport.
 		view, weak = Thread.new do

@@ -367,6 +367,16 @@ class EndedViewTestCase < Test::Unit::TestCase
 		assert_equal(before, Quickfix._viewCount)
 	end
 
+	# Each view is kept under a number of its own.
+	def test_the_registry_keeps_views_under_numbers
+		m = message
+		views = Array.new(3) { m.getGroupRef(1, 453) }
+		keys = Quickfix._viewKeys
+		assert(keys.all?(Integer), keys.map(&:class).uniq.inspect)
+		assert_equal(keys.size, keys.uniq.size)
+		assert_operator(keys.size, :>=, views.size)
+	end
+
 	# A loop that ends a view on every pass leaves its ended views in the registry's map only until the map is
 	# replaced without them, not until Ruby collects them: with GC off, the map stays small. It is replaced once its
 	# ended views outnumber twice the views not ended, plus 16, and views that earlier tests dropped count as not
