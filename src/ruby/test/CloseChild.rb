@@ -247,6 +247,22 @@ when 'running'
 	puts "running=#{running}"
 	puts "cleaned=#{cleaned}"
 
+when 'refused'
+	# A threaded acceptor's block() returns with its listeners running, which pins it, so a delete is refused: the
+	# transport lives on, its session owned by it, and nothing it would free is left marked. Stopped, it closes.
+	port = free_port
+	t = Quickfix::ThreadedSocketAcceptor.new(App.new, store.call, settings(dir, 'a', acceptor_body(port)), quiet)
+	addresses = Quickfix._transportAddresses(t)
+	t.block
+	puts "running=#{Quickfix._running(t)}"
+	puts "refused=#{Quickfix._destroyTransport(t).inspect}"
+	view = Quickfix::Session.lookupSession(Quickfix::SessionID.new('FIX.4.2', 'ACC', 'INI'))
+	puts "owned=#{!view.nil? && view.instance_variable_get(:@quickfixOwner).equal?(t)}"
+	puts "dying=#{addresses.sum { |address| Quickfix._dyingAt(address) }}"
+	t.stop
+	puts "closed=#{(t.close; 'closed') rescue $!.class.name}"
+	puts "view_after_close=#{(view.getSessionID; 'ran') rescue $!.class.name}"
+
 when 'failed_start'
 	# start() on a port already bound fails in the thread #start made; close joins that thread, re-raises
 	# the failure -- after deleting the transport (#123) -- and the transport is gone afterward.

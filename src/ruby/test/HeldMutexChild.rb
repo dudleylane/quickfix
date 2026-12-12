@@ -347,6 +347,7 @@ when 'delete-interrupted'
 		ended = Quickfix._viewAddress(view).nil?
 		puts "#{how}_view_ended=#{ended}"
 		puts "#{how}_owner_cleared=#{!Quickfix::TransportViews::OWNERS[address].equal?(reactor)}"
+		puts "#{how}_not_dying=#{Quickfix._dyingAt(address).zero?}"
 		puts "#{how}_view_call=#{ended ? ((view.getExpectedSenderNum; 'ok') rescue $!.class.name) : 'not-called'}"
 		puts "#{how}_second_close=#{(reactor.close.inspect) rescue $!.class.name}"
 		peer.close

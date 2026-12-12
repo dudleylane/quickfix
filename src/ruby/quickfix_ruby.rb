@@ -142,15 +142,18 @@ module Quickfix
 	# view's address is what it points at until it is ended. The maps are weak,
 	# so a view the GC collects leaves them, and an owner too; their keys,
 	# numbers and addresses, are never collected. Nothing deletes from them but
-	# the GC. Which sessions are made, and how many times sessions were freed,
-	# are kept in C++ (QuickfixOwned in quickfix.i), where the GC's free function
-	# can change them as it frees a transport. The rest runs here rather than in
-	# C++, where a raise or a kill landing in a call into Ruby would skip C++
-	# destructors.
+	# the GC. Which sessions are made, how many times sessions were freed, and
+	# what the deletes being made will free, are kept in C++ (QuickfixOwned in
+	# quickfix.i), where the GC's free function can change them as it frees a
+	# transport. The rest runs here rather than in C++, where a raise or a kill
+	# landing in a call into Ruby would skip C++ destructors.
 	module TransportViews
 		SESSIONS = ObjectSpace::WeakMap.new # a number => a session's view
 		LOGS = ObjectSpace::WeakMap.new # a number => a transport's log's view
 		OWNERS = ObjectSpace::WeakMap.new # a session's address => its transport
+		# A thread variable: what the deletes the thread is making will free, an
+		# address => how many of them (_destroyTransport).
+		DELETING = :quickfixDeleting
 		# Session.lookupSession as SWIG defines it, before the prepend below.
 		LOOKUP = Session.singleton_class.instance_method(:lookupSession)
 
@@ -158,21 +161,27 @@ module Quickfix
 		# the session's transport if none is given. A proxy that owns its object,
 		# such as a script's own Log, is not a view. With no owner given, the view
 		# of a session made (Quickfix._made) whose transport OWNERS then does not
-		# have is ended, and nil returned. In this order: the view is kept first,
-		# and whether its session is made is read before OWNERS, as constructed
-		# writes OWNERS, then Quickfix._made, then walks SESSIONS.
+		# have is ended, and nil returned. So is the view of what a delete being
+		# made will free (Quickfix._dying), unless this thread is making every
+		# such delete (DELETING): the delete's own callbacks run on it. In this
+		# order: the view is kept first; whether its session is made is read
+		# before OWNERS, as constructed writes OWNERS, then Quickfix._made, then
+		# walks SESSIONS; and whether it will be freed last, as _destroyTransport
+		# marks it, then ends the views.
 		def self.keep(view, owner, views)
 			address = view && Quickfix._viewAddress(view)
 			return view unless address
 			views[Quickfix._viewNumber] = view
 			made = owner.nil? && Quickfix._madeSession(address)
 			owner ||= OWNERS[address]
-			if owner
-				view.instance_variable_set(:@quickfixOwner, owner)
-			elsif made
+			dying = Quickfix._dyingAt(address)
+			mine = dying > 0 && Thread.current.thread_variable_get(DELETING)
+			dying -= mine[address] if mine
+			if dying > 0 || (!owner && made)
 				Quickfix._endView(view)
 				return nil
 			end
+			view.instance_variable_set(:@quickfixOwner, owner) if owner
 			view
 		end
 
@@ -306,35 +315,51 @@ module Quickfix
 
 	# Deletes transport, as at exit, unless its block() or poll() is still running:
 	# false then. The views of what its destructor frees are ended before it runs, and
-	# again after, since a Ruby store or log factory runs inside it (#197).
+	# again after, since a Ruby store or log factory runs inside it (#197). From before
+	# the first end until this returns, what it will free is marked (Quickfix._dying),
+	# and so is it for this thread (TransportViews::DELETING), whose views of it alone
+	# are kept meanwhile (TransportViews.keep).
 	#
 	# The delete runs without the GVL (#267), so another thread's Thread#raise or
 	# Thread#kill can arrive while it runs, and Ruby delivers it as _destroyAcceptor
 	# returns, before destroyed is set. So the second end is in an ensure, which reads
 	# the mark a delete made leaves (@quickfixDeleted), and masks itself against a
-	# further interrupt. A deleted transport is closed: a second close() returns. The
-	# delete itself is not masked: its callbacks keep the caller's mask, as under
-	# poll(), so one that never returns can still be killed, at exit too.
+	# further interrupt. Only a transport deleted lets its sessions' owners go; one
+	# whose delete was refused lives on. The marks are ended however this returns. A
+	# deleted transport is closed: a second close() returns. The delete itself is not
+	# masked: its callbacks keep the caller's mask, as under poll(), so one that never
+	# returns can still be killed, at exit too.
 	def self._destroyTransport(transport)
 		initiator = transport.is_a?(Initiator)
 		return false if Quickfix.send(initiator ? :_initiatorBlocking : :_acceptorBlocking, transport)
 		addresses = Quickfix._transportAddresses(transport)
 		sessions = Quickfix._sessionAddresses(transport)
-		TransportViews.endAt(addresses)
+		mine = Thread.current.thread_variable_get(TransportViews::DELETING) ||
+			Thread.current.thread_variable_set(TransportViews::DELETING, Hash.new(0))
 		destroyed = nil
+		dying = false
 		begin
+			Thread.handle_interrupt(UNINTERRUPTED) do
+				dying = Quickfix._dying(addresses)
+				addresses.each { |address| mine[address] += 1 }
+			end
+			TransportViews.endAt(addresses)
 			destroyed = Quickfix.send(initiator ? :_destroyInitiator : :_destroyAcceptor, transport)
 		ensure
 			Thread.handle_interrupt(UNINTERRUPTED) do
-				deleted = transport.instance_variable_get(:@quickfixDeleted)
-				if deleted || !destroyed.nil?
+				if transport.instance_variable_get(:@quickfixDeleted)
 					TransportViews.sessionsFreed
 					TransportViews.endAt(addresses)
 					sessions.each do |address|
 						TransportViews::OWNERS[address] = nil if TransportViews::OWNERS[address].equal?(transport)
 					end
+					transport.instance_variable_set(:@quickfixClosed, true)
 				end
-				transport.instance_variable_set(:@quickfixClosed, true) if deleted
+			ensure
+				if dying
+					addresses.each { |address| mine.delete(address) if (mine[address] -= 1) <= 0 }
+					Quickfix._dyingOver(addresses)
+				end
 			end
 		end
 		destroyed

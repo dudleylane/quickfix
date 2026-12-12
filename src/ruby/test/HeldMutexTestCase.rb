@@ -109,6 +109,7 @@ class HeldMutexTestCase < Test::Unit::TestCase
 			assert_equal('true', lines["#{how}_view_made"], output)
 			assert_equal('true', lines["#{how}_view_ended"], output)
 			assert_equal('true', lines["#{how}_owner_cleared"], output)
+			assert_equal('true', lines["#{how}_not_dying"], output)
 			assert_equal('ObjectPreviouslyDeleted', lines["#{how}_view_call"], output)
 			assert_equal('nil', lines["#{how}_second_close"], output)
 		end

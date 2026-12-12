@@ -1922,15 +1922,18 @@ VALUE isRunning(VALUE, VALUE object)
 %}
 
 %{
+#include <unordered_map>
 #include <unordered_set>
 // What quickfix_ruby.rb's TransportViews checks a session's view against (#197): the sessions of each transport
 // made (TransportViews.constructed, through Quickfix._made) and not yet freed by the GC or deleted by
-// destroyTransport, and how many times sessions were freed. Touched only with the GVL held: the GC's free function
-// holds it, as the Ruby calls do.
+// destroyTransport; how many times sessions were freed; and what the deletes _destroyTransport is making will free,
+// each address with the number of deletes that marked it (Quickfix._dying). Touched only with the GVL held: the GC's
+// free function holds it, as the Ruby calls do.
 namespace QuickfixOwned
 {
 std::unordered_set<const void *> s_made;
 unsigned long long s_frees = 0;
+std::unordered_map<const void *, unsigned long> s_dying;
 
 // Before the GC's free function deletes transport (the unref in ../quickfix.i): its sessions are no longer made, and
 // sessions were freed. Runs no Ruby code.
@@ -2441,6 +2444,67 @@ VALUE quickfixSessionsFreed(VALUE)
   return Qnil;
 }
 
+// Ends one mark (QuickfixOwned::s_dying) of each of the first count addresses, which are all Integers. Never
+// allocates, so never throws.
+static void endDying(VALUE addresses, long count)
+{
+  for (long i = 0; i < count; ++i)
+  {
+    const auto found = QuickfixOwned::s_dying.find(sessionAt(RARRAY_AREF(addresses, i)));
+    if (found != QuickfixOwned::s_dying.end() && --found->second == 0)
+      QuickfixOwned::s_dying.erase(found);
+  }
+}
+
+// Each of addresses as an address, raising before anything is marked or unmarked if one is not.
+static void checkAddresses(VALUE addresses)
+{
+  Check_Type(addresses, T_ARRAY);
+  for (long i = 0; i < RARRAY_LEN(addresses); ++i)
+    sessionAt(RARRAY_AREF(addresses, i));
+}
+
+// Quickfix._dying(addresses): what is at addresses, Integers as _transportAddresses gives them, is what a delete
+// _destroyTransport is making will free, until Quickfix._dyingOver(addresses); each address is marked once more
+// (QuickfixOwned). All or none: running out of memory raises NoMemoryError with nothing marked. Returns true.
+VALUE quickfixDying(VALUE, VALUE addresses)
+{
+  checkAddresses(addresses);
+  const long count = RARRAY_LEN(addresses);
+  long marked = 0;
+  bool failed = false;
+  try
+  {
+    for (; marked < count; ++marked)
+      ++QuickfixOwned::s_dying[sessionAt(RARRAY_AREF(addresses, marked))];
+  }
+  catch (...)
+  {
+    failed = true;
+  }
+  if (failed)
+  {
+    endDying(addresses, marked);
+    rb_memerror();
+  }
+  return Qtrue;
+}
+
+// Quickfix._dyingOver(addresses): ends the marks Quickfix._dying(addresses) made.
+VALUE quickfixDyingOver(VALUE, VALUE addresses)
+{
+  checkAddresses(addresses);
+  endDying(addresses, RARRAY_LEN(addresses));
+  return Qnil;
+}
+
+// Quickfix._dyingAt(address): how many of the deletes being made marked address (Quickfix._dying), 0 if none.
+VALUE quickfixDyingAt(VALUE, VALUE address)
+{
+  const auto found = QuickfixOwned::s_dying.find(sessionAt(address));
+  return ULONG2NUM(found == QuickfixOwned::s_dying.end() ? 0 : found->second);
+}
+
 // Quickfix._liveSessions: the sessions that exist.
 VALUE quickfixLiveSessions(VALUE)
 {
@@ -2705,6 +2769,9 @@ QUICKFIX_RUBY_EXIT_ON_ERROR(FIX::LogFactory::destroy)
   rb_define_module_function(mQuickfix, "_madeSession", RUBY_METHOD_FUNC(quickfixMadeSession), 1);
   rb_define_module_function(mQuickfix, "_frees", RUBY_METHOD_FUNC(quickfixFrees), 0);
   rb_define_module_function(mQuickfix, "_sessionsFreed", RUBY_METHOD_FUNC(quickfixSessionsFreed), 0);
+  rb_define_module_function(mQuickfix, "_dying", RUBY_METHOD_FUNC(quickfixDying), 1);
+  rb_define_module_function(mQuickfix, "_dyingOver", RUBY_METHOD_FUNC(quickfixDyingOver), 1);
+  rb_define_module_function(mQuickfix, "_dyingAt", RUBY_METHOD_FUNC(quickfixDyingAt), 1);
   rb_define_module_function(mQuickfix, "_liveSessions", RUBY_METHOD_FUNC(quickfixLiveSessions), 0);
   rb_define_module_function(mQuickfix, "_viewAddress", RUBY_METHOD_FUNC(quickfixViewAddress), 1);
   rb_define_module_function(mQuickfix, "_viewNumber", RUBY_METHOD_FUNC(quickfixViewNumber), 0);

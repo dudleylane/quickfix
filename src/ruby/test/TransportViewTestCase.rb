@@ -182,6 +182,93 @@ class TransportViewTestCase < Test::Unit::TestCase
 		assert_operator(Quickfix._frees, :>, frees)
 	end
 
+	# Calls probe from the first destroy, which the delete makes for its first session's log, while its second
+	# session is still made and registered.
+	class ProbingLogFactory < Quickfix::LogFactory
+		attr_accessor :probe
+		attr_reader :seen
+
+		def create(*args); CountingLog.new; end
+
+		def destroy(log)
+			probe, @probe = @probe, nil
+			@seen = probe.call if probe
+		end
+	end
+
+	def test_what_a_delete_will_free_is_dying_until_it_returns
+		TRANSPORTS.each_with_index do |transport, i|
+			second = sessionID("VDB#{i}")
+			factory = ProbingLogFactory.new
+			made = transport.new(App.new, Quickfix::MemoryStoreFactory.new, settings(transport, "VDA#{i}", "VDB#{i}"),
+			                     factory)
+			addresses = Quickfix._transportAddresses(made)
+			address = Quickfix._viewAddress(Quickfix::Session.lookupSession(second))
+			assert(addresses.include?(address), short(transport))
+			assert_equal(0, Quickfix._dyingAt(address), short(transport))
+			factory.probe = lambda do
+				[Quickfix._dyingAt(address), Quickfix::Session.lookupSession(second),
+				 Thread.new { Quickfix::Session.lookupSession(second) }.value]
+			end
+			assert(Quickfix._destroyTransport(made), short(transport))
+			dying, own, other = factory.seen
+			assert_equal(1, dying, short(transport))
+			assert(owner(own).equal?(made), "#{short(transport)}: the deleting thread's")
+			assert_ended(own, short(transport))
+			assert_nil(other, "#{short(transport)}: another thread's")
+			assert(addresses.all? { |each| Quickfix._dyingAt(each).zero? }, short(transport))
+			assert_empty(Thread.current.thread_variable_get(Quickfix::TransportViews::DELETING).to_h, short(transport))
+		end
+	end
+
+	# Raises Raised from the TransportViews.endAt countdown calls from now, once.
+	module RaisingEndAt
+		class Raised < StandardError; end
+
+		class << self
+			attr_accessor :countdown
+		end
+
+		def endAt(addresses)
+			if RaisingEndAt.countdown && (RaisingEndAt.countdown -= 1).zero?
+				RaisingEndAt.countdown = nil
+				raise Raised
+			end
+			super
+		end
+	end
+	Quickfix::TransportViews.singleton_class.prepend(RaisingEndAt)
+
+	def test_nothing_is_left_dying_when_a_delete_raises
+		# The first end comes before the delete, which is then not made: the transport lives on, its session owned.
+		# The second comes after it, in the ensure.
+		[1, 2].each do |countdown|
+			sender = "VR#{countdown}"
+			made = Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
+			                                    settings(Quickfix::SocketAcceptor, sender))
+			addresses = Quickfix._transportAddresses(made)
+			sessions = Quickfix._sessionAddresses(made)
+			RaisingEndAt.countdown = countdown
+			assert_raise(RaisingEndAt::Raised, countdown.to_s) { Quickfix._destroyTransport(made) }
+			assert(addresses.all? { |address| Quickfix._dyingAt(address).zero? }, countdown.to_s)
+			assert_empty(Thread.current.thread_variable_get(Quickfix::TransportViews::DELETING).to_h, countdown.to_s)
+			view = Quickfix::Session.lookupSession(sessionID(sender))
+			if countdown == 1
+				assert(owner(view).equal?(made), countdown.to_s)
+				assert(Quickfix._destroyTransport(made))
+				assert_ended(view)
+			else
+				assert_nil(view, countdown.to_s)
+				# What the ensure would have done after the end that raised.
+				sessions.each do |address|
+					Quickfix::TransportViews::OWNERS[address] = nil if Quickfix::TransportViews::OWNERS[address].equal?(made)
+				end
+			end
+		end
+	ensure
+		RaisingEndAt.countdown = nil
+	end
+
 	def test_a_view_holds_its_transport
 		# Made on a thread of its own, whose stack is gone once it ends, so that only the view can hold the transport.
 		view, weak = Thread.new do

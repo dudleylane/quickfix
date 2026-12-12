@@ -96,6 +96,17 @@ class CloseTestCase < Test::Unit::TestCase
 		assert(status.success?, "exit status #{status.inspect}\n#{output}")
 	end
 
+	def test_a_refused_delete_leaves_the_transport_as_it_was
+		lines, status, output = runChild('refused')
+		assert_equal('true', lines['running'], output)                    # pinned: block() left it running
+		assert_equal('false', lines['refused'], output)
+		assert_equal('true', lines['owned'], output)
+		assert_equal('0', lines['dying'], output)
+		assert_equal('closed', lines['closed'], output)
+		assert_equal('ObjectPreviouslyDeleted', lines['view_after_close'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
 	def test_close_reports_a_failed_start
 		lines, status, output = runChild('failed_start')
 		assert_match(/Error\z/, lines['failed_start'], output)            # the bind failure, re-raised by close
