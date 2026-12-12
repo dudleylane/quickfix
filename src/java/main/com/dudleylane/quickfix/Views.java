@@ -151,6 +151,16 @@ final class Views {
     // views above, by the address of what it views. A transport's delete() -- which close() and its finalizer reach
     // -- ends the views of what its destructor frees, before and after it runs, and a constructor that throws ends
     // those of the sessions it had made. Rare, so a walk of every view kept; registering one is what is frequent.
+    //
+    // A view is handed out only of what is made: the sessions, and the logs, of the transports whose constructors
+    // have returned, until their delete() begins. Java makes a session only in a transport's constructor, and frees
+    // one only in a transport's delete() or in a constructor that throws, so what is made stays there until a
+    // delete()'s first end, which ends its views. A session's store and log are its own state, so their views are
+    // handed out as their session's would be. Two threads are let off: the one a delete() runs on keeps its views of
+    // what that delete() will free (its Marking), since the destructor's own callbacks run on it, and the second end
+    // ends them; and one inside a transport's constructor keeps its views of the sessions that exist, since onCreate
+    // runs on it before its sessions are made, and constructing() ends them if the constructor throws. Anything else
+    // is not handed out: the call returns null, as for what does not exist.
 
     /** A kept view: weak, so a view the GC collects leaves the set. session is its session's address, or 0. */
     private static final class Kept extends WeakReference<Object> {
@@ -164,11 +174,32 @@ final class Views {
         }
     }
 
+    /** How many of the transports made have a session or log at an address. */
+    private static final class Count {
+        int value;
+    }
+
+    /** What a delete() under way will free, sorted -- the very array it ends the views of -- and its thread. */
+    private static final class Marking {
+        final Thread thread = Thread.currentThread();
+        final long[] addresses;
+
+        Marking(long[] addresses) {
+            this.addresses = addresses;
+        }
+    }
+
     private static final Object transportLock = new Object();
     private static final ReferenceQueue<Object> collected = new ReferenceQueue<>();
-    // Guarded by transportLock: the views kept, and each session's transport, by the session's address.
+    // Guarded by transportLock: the views kept, each session's transport by the session's address, the sessions and
+    // the transports' logs made, and the deletes under way.
     private static final HashSet<Kept> kept = new HashSet<>();
     private static final HashMap<Long, WeakReference<Object>> owners = new HashMap<>();
+    private static final HashMap<Long, Count> madeSessions = new HashMap<>();
+    private static final HashMap<Long, Count> madeLogs = new HashMap<>();
+    private static final ArrayList<Marking> markings = new ArrayList<>();
+    // How many transport constructors this thread is inside.
+    private static final ThreadLocal<int[]> constructingDepth = ThreadLocal.withInitial(() -> new int[1]);
 
     private static native long[] addressesOf(long transport, boolean initiator);
 
@@ -184,41 +215,120 @@ final class Views {
     }
 
     /**
-     * A session's view; owner is the transport that made it, or null for a static lookup's, which finds it here --
-     * under the lock constructed() takes, so that one of the two gives a view taken during construction its owner.
+     * Holding transportLock: whether a view of address may be handed out on this thread now (above). session is the
+     * address of the session it belongs to -- its own for a session, its session's for a store or log, by which it
+     * is then judged -- or 0 for a transport's log.
+     */
+    private static boolean mayKeep(long address, long session) {
+        long judged = session != 0 ? session : address;
+        Thread thread = Thread.currentThread();
+        boolean marked = false;
+        for (int i = 0; i < markings.size(); ++i) {
+            Marking marking = markings.get(i);
+            if (Arrays.binarySearch(marking.addresses, judged) >= 0) {
+                if (marking.thread != thread) {
+                    return false;
+                }
+                marked = true;
+            }
+        }
+        if (marked || (session != 0 ? madeSessions : madeLogs).containsKey(judged)) {
+            return true;
+        }
+        if (constructingDepth.get()[0] == 0 || session == 0) {
+            return false;
+        }
+        long[] live = liveSessions();
+        Arrays.sort(live);
+        return Arrays.binarySearch(live, session) >= 0;
+    }
+
+    private static Long[] keys(long[] addresses) {
+        Long[] keys = new Long[addresses.length];
+        for (int i = 0; i < addresses.length; ++i) {
+            keys[i] = addresses[i];
+        }
+        return keys;
+    }
+
+    /** The transport's own log's address: addressesOf gives it last. */
+    private static Long[] logKeys(long[] addresses) {
+        return addresses.length == 0 ? new Long[0] : new Long[] {addresses[addresses.length - 1]};
+    }
+
+    // Holding transportLock.
+    private static void make(HashMap<Long, Count> made, Long[] addresses) {
+        for (Long address : addresses) {
+            if (address != 0) {
+                made.computeIfAbsent(address, unused -> new Count()).value++;
+            }
+        }
+    }
+
+    // Holding transportLock. With the keys boxed already it allocates nothing, so it cannot stop part way.
+    private static void unmake(HashMap<Long, Count> made, Long[] addresses) {
+        for (Long address : addresses) {
+            Count count = made.get(address);
+            if (count != null && --count.value == 0) {
+                made.remove(address);
+            }
+        }
+    }
+
+    /**
+     * A session's view, or null if it may not be handed out; owner is the transport that made it, or null for a
+     * static lookup's, which finds it here -- under the lock constructed() takes, so that one of the two gives a view
+     * taken during construction its owner.
      */
     static Session session(Session view, long cPtr, Object owner) {
         synchronized (transportLock) {
-            if (owner == null) {
-                WeakReference<Object> transport = owners.get(cPtr);
-                owner = transport == null ? null : transport.get();
+            if (mayKeep(cPtr, cPtr)) {
+                if (owner == null) {
+                    WeakReference<Object> transport = owners.get(cPtr);
+                    owner = transport == null ? null : transport.get();
+                }
+                view.swigOwner = owner;
+                drain();
+                kept.add(new Kept(view, cPtr, cPtr));
+                return view;
             }
-            view.swigOwner = owner;
-            drain();
-            kept.add(new Kept(view, cPtr, cPtr));
         }
-        return view;
+        endView(view);
+        return null;
     }
 
-    /** A log's view: of a session's log, owned by the session's view, or of a transport's, owned by the transport. */
+    /**
+     * A log's view, or null if it may not be handed out: of a session's log, owned by the session's view, or of a
+     * transport's, owned by the transport.
+     */
     static Log log(Log view, long cPtr, Object owner) {
-        view.swigOwner = owner;
+        boolean ofSession = owner instanceof Session;
         long session = owner instanceof Session ownerSession ? Session.getCPtr(ownerSession) : 0;
         synchronized (transportLock) {
-            drain();
-            kept.add(new Kept(view, cPtr, session));
+            if ((!ofSession || session != 0) && mayKeep(cPtr, session)) {
+                view.swigOwner = owner;
+                drain();
+                kept.add(new Kept(view, cPtr, session));
+                return view;
+            }
         }
-        return view;
+        endView(view);
+        return null;
     }
 
-    /** A session's store's view, owned by the session's view. */
+    /** A session's store's view, owned by the session's view, or null if it may not be handed out. */
     static MessageStore store(MessageStore view, long cPtr, Session owner) {
-        view.swigOwner = owner;
+        long session = Session.getCPtr(owner);
         synchronized (transportLock) {
-            drain();
-            kept.add(new Kept(view, cPtr, Session.getCPtr(owner)));
+            if (session != 0 && mayKeep(cPtr, session)) {
+                view.swigOwner = owner;
+                drain();
+                kept.add(new Kept(view, cPtr, session));
+                return view;
+            }
         }
-        return view;
+        endView(view);
+        return null;
     }
 
     private static void endView(Object view) {
@@ -234,31 +344,46 @@ final class Views {
         }
     }
 
-    /** Ends the views at addresses, sorted, or of sessions not in live, sorted: views no longer kept. */
+    private static boolean ends(Kept view, long[] addresses, long[] live) {
+        return addresses != null ? Arrays.binarySearch(addresses, view.address) >= 0
+                                 : view.session != 0 && Arrays.binarySearch(live, view.session) < 0;
+    }
+
+    /**
+     * Ends the views at addresses, sorted, or of sessions not in live, sorted: views no longer kept. Each leaves kept
+     * only once it has ended, so an error part way leaves every view not yet ended kept, for a later end.
+     */
     private static void endViews(long[] addresses, long[] live) {
-        ArrayList<Object> ending = new ArrayList<>();
+        ArrayList<Kept> ending = new ArrayList<>();
         synchronized (transportLock) {
-            for (var i = kept.iterator(); i.hasNext();) {
-                Kept view = i.next();
-                boolean ends = addresses != null ? Arrays.binarySearch(addresses, view.address) >= 0
-                                                 : view.session != 0 && Arrays.binarySearch(live, view.session) < 0;
-                if (ends) {
-                    i.remove();
-                    Object object = view.get();
-                    if (object != null) {
-                        ending.add(object);
-                    }
+            for (Kept view : kept) {
+                if (ends(view, addresses, live)) {
+                    ending.add(view);
                 }
             }
         }
         // A view's delete() takes the view's own lock: not under transportLock.
-        for (Object view : ending) {
-            endView(view);
+        int ended = 0;
+        try {
+            for (; ended < ending.size(); ++ended) {
+                Object view = ending.get(ended).get();
+                if (view != null) {
+                    endView(view);
+                }
+            }
+        } finally {
+            synchronized (transportLock) {
+                for (int i = 0; i < ended; ++i) {
+                    kept.remove(ending.get(i));
+                }
+            }
         }
     }
 
     /** A transport's constructor: one that throws has freed the sessions it made, and ends their views. */
     static long constructing(LongSupplier make) {
+        int[] depth = constructingDepth.get();
+        ++depth[0];
         try {
             return make.getAsLong();
         } catch (RuntimeException | Error e) {
@@ -270,21 +395,32 @@ final class Views {
                 e.addSuppressed(suppressed);
             }
             throw e;
+        } finally {
+            --depth[0];
         }
     }
 
-    /** A transport made: its sessions' views hold it from now on, the ones onCreate handed out before it existed too. */
+    /**
+     * A transport made: what it has is made, and its sessions' views hold it from now on, the ones onCreate handed out
+     * before it existed too.
+     */
     static void constructed(Initiator transport) {
-        constructed(transport, sessionsOf(Initiator.getCPtr(transport), true));
+        long cPtr = Initiator.getCPtr(transport);
+        constructed(transport, sessionsOf(cPtr, true), addressesOf(cPtr, true));
     }
 
     static void constructed(Acceptor transport) {
-        constructed(transport, sessionsOf(Acceptor.getCPtr(transport), false));
+        long cPtr = Acceptor.getCPtr(transport);
+        constructed(transport, sessionsOf(cPtr, false), addressesOf(cPtr, false));
     }
 
-    private static void constructed(Object transport, long[] sessions) {
+    private static void constructed(Object transport, long[] sessions, long[] addresses) {
+        Long[] sessionKeys = keys(sessions);
+        Long[] logKeys = logKeys(addresses);
         Arrays.sort(sessions);
         synchronized (transportLock) {
+            make(madeSessions, sessionKeys);
+            make(madeLogs, logKeys);
             for (long session : sessions) {
                 owners.put(session, new WeakReference<>(transport));
             }
@@ -297,19 +433,47 @@ final class Views {
         }
     }
 
-    /** A transport's delete(), before its destructor runs: ends the views of what that frees, and returns them. */
+    /**
+     * A transport's delete(), before its destructor runs: takes what that frees out of what is made, marks it as this
+     * thread's, ends its views, and returns it, for endTransportViews.
+     */
     static long[] teardown(Initiator transport) {
-        return teardown(transport, addressesOf(Initiator.getCPtr(transport), true));
+        long cPtr = Initiator.getCPtr(transport);
+        return teardown(transport, sessionsOf(cPtr, true), addressesOf(cPtr, true));
     }
 
     static long[] teardown(Acceptor transport) {
-        return teardown(transport, addressesOf(Acceptor.getCPtr(transport), false));
+        long cPtr = Acceptor.getCPtr(transport);
+        return teardown(transport, sessionsOf(cPtr, false), addressesOf(cPtr, false));
     }
 
-    private static long[] teardown(Object transport, long[] freed) {
+    private static long[] teardown(Object transport, long[] sessions, long[] freed) {
+        Long[] sessionKeys = keys(sessions);
+        Long[] logKeys = logKeys(freed);
         Arrays.sort(freed);
+        Marking marking = new Marking(freed);
         synchronized (transportLock) {
-            for (long address : freed) {
+            markings.add(marking);
+            unmake(madeSessions, sessionKeys);
+            unmake(madeLogs, logKeys);
+        }
+        try {
+            endViews(freed, null);
+        } catch (RuntimeException | Error e) {
+            // The delete will not happen, so what it would have freed is made again, and no longer marked.
+            try {
+                synchronized (transportLock) {
+                    markings.remove(marking);
+                    make(madeSessions, sessionKeys);
+                    make(madeLogs, logKeys);
+                }
+            } catch (RuntimeException | Error suppressed) {
+                e.addSuppressed(suppressed);
+            }
+            throw e;
+        }
+        synchronized (transportLock) {
+            for (Long address : sessionKeys) {
                 WeakReference<Object> owner = owners.get(address);
                 Object held = owner == null ? null : owner.get();
                 if (owner != null && (held == transport || held == null)) {
@@ -317,20 +481,51 @@ final class Views {
                 }
             }
         }
-        endViews(freed, null);
         return freed;
     }
 
-    /** After the destructor: a script's store or log factory runs inside it, and can hand out another view. */
+    /**
+     * After the destructor: a script's store or log factory runs inside it, and can hand out another view. Then
+     * what it freed is no longer this thread's.
+     */
     static void endTransportViews(long[] freed) {
-        endViews(freed, null);
+        try {
+            endViews(freed, null);
+        } finally {
+            synchronized (transportLock) {
+                for (int i = markings.size() - 1; i >= 0; --i) {
+                    if (markings.get(i).addresses == freed) {
+                        markings.remove(i);
+                        break;
+                    }
+                }
+            }
+        }
     }
 
-    // For the tests, by reflection: how many views of transports are kept, once the GC's are dropped.
+    // For the tests, by reflection: how many views of transports are kept, once the GC's are dropped; whether an
+    // address is made; and whether a delete under way has marked it.
     private static int transportViewCount() {
         synchronized (transportLock) {
             drain();
             return kept.size();
+        }
+    }
+
+    private static boolean isMade(long address) {
+        synchronized (transportLock) {
+            return madeSessions.containsKey(address) || madeLogs.containsKey(address);
+        }
+    }
+
+    private static boolean isMarked(long address) {
+        synchronized (transportLock) {
+            for (Marking marking : markings) {
+                if (Arrays.binarySearch(marking.addresses, address) >= 0) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 }

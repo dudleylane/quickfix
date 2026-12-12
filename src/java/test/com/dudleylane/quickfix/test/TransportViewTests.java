@@ -6,12 +6,15 @@ import com.dudleylane.quickfix.field.MsgType;
 import com.dudleylane.quickfix.field.SenderCompID;
 import com.dudleylane.quickfix.field.TargetCompID;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * What a transport hands out of itself -- a Session from lookupSession, registerSession or getSession, a session's
@@ -52,13 +55,27 @@ public class TransportViewTests {
                  (a, s, t, l) -> l == null ? new ThreadedSSLSocketInitiator(a, s, t)
                                            : new ThreadedSSLSocketInitiator(a, s, t, l)));
 
-    /** With take, keeps a view of each session it is told of, from onCreate. */
+    /**
+     * With take, keeps a view of each session it is told of, from onCreate. With onCreated, calls it with each
+     * session's ID from onCreate, and keeps what it returns in seen.
+     */
     static class App extends Application {
         final boolean take;
         final List<Session> taken = new ArrayList<>();
+        final Function<SessionID, Object> onCreated;
+        final List<Object> seen = new ArrayList<>();
+
+        App(boolean take, Function<SessionID, Object> onCreated) {
+            this.take = take;
+            this.onCreated = onCreated;
+        }
 
         App(boolean take) {
-            this.take = take;
+            this(take, null);
+        }
+
+        App(Function<SessionID, Object> onCreated) {
+            this(false, onCreated);
         }
 
         App() {
@@ -69,6 +86,9 @@ public class TransportViewTests {
             if (take) {
                 taken.add(Session.lookupSession(id));
             }
+            if (onCreated != null) {
+                seen.add(onCreated.apply(id));
+            }
         }
         @Override public void onLogon(SessionID id) {}
         @Override public void onLogout(SessionID id) {}
@@ -76,6 +96,68 @@ public class TransportViewTests {
         @Override public void toApp(Message message, SessionID id) {}
         @Override public void fromAdmin(Message message, SessionID id) {}
         @Override public void fromApp(Message message, SessionID id) {}
+    }
+
+    static final class QuietLog extends Log {
+        @Override public void clear() {}
+        @Override public void backup() {}
+        @Override public void onIncoming(String message) {}
+        @Override public void onOutgoing(String message) {}
+        @Override public void onEvent(String text) {}
+    }
+
+    /**
+     * Runs probe from the first destroy, which a delete makes for its first session's log while its second session is
+     * still there, and keeps what it returned, or threw, for the test to check once the delete is over.
+     */
+    static final class ProbingLogFactory extends LogFactory {
+        Supplier<Object[]> probe;
+        Object[] seen;
+        Throwable thrown;
+
+        @Override public Log create() {
+            return new QuietLog();
+        }
+
+        @Override public Log create(SessionID id) {
+            return new QuietLog();
+        }
+
+        @Override public void destroy(Log log) {
+            Supplier<Object[]> run = probe;
+            probe = null;
+            if (run != null) {
+                try {
+                    seen = run.get();
+                } catch (Throwable e) {
+                    thrown = e;
+                }
+            }
+        }
+    }
+
+    /** What call returns on a thread of its own. */
+    static <T> T elsewhere(Supplier<T> call) {
+        List<T> result = new ArrayList<>();
+        List<Throwable> thrown = new ArrayList<>();
+        Thread thread = new Thread(() -> {
+            try {
+                result.add(call.get());
+            } catch (Throwable e) {
+                thrown.add(e);
+            }
+        }, "elsewhere");
+        thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+        if (!thrown.isEmpty()) {
+            throw new AssertionError("on another thread", thrown.get(0));
+        }
+        return result.get(0);
     }
 
     /** Settings for kind with a session from each sender to TV. */
@@ -148,6 +230,74 @@ public class TransportViewTests {
         } catch (AssertionError e) {
             throw new AssertionError(what + ": " + e.getMessage(), e);
         }
+    }
+
+    /** The address a view points at. */
+    static long address(Object view) {
+        try {
+            Field field = view.getClass().getDeclaredField("swigCPtr");
+            field.setAccessible(true);
+            return field.getLong(view);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** A session's view, its store's, its log's and its transport's log's addresses. */
+    static long[] addresses(Object transport, Session session) {
+        return new long[] {address(session), address(session.getStore()), address(session.getLog()),
+                           address(getLog(transport))};
+    }
+
+    private static boolean ask(String name, long address) {
+        try {
+            Method method = Class.forName("com.dudleylane.quickfix.Views").getDeclaredMethod(name, long.class);
+            method.setAccessible(true);
+            return (Boolean) method.invoke(null, address);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** Whether the binding counts address as made, and whether a delete under way has marked it. */
+    static boolean isMade(long address) {
+        return ask("isMade", address);
+    }
+
+    /**
+     * Of addresses(...), the ones made themselves: the session's and the transport's log's. A session's store and log
+     * follow their session.
+     */
+    static long[] madeOf(long[] addresses) {
+        return new long[] {addresses[0], addresses[3]};
+    }
+
+    /** An owning-nothing proxy of type at address, as the binding's wrappers make one before handing it out. */
+    static <T> T proxy(Class<T> type, long address) {
+        try {
+            Constructor<T> constructor = type.getDeclaredConstructor(long.class, boolean.class);
+            constructor.setAccessible(true);
+            return constructor.newInstance(address, false);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** What the binding's wrappers hand out of view, by reflection: Views.session or Views.log. */
+    static Object handOut(Class<?> type, Object view, long address, Object owner) {
+        try {
+            Method method = Class.forName("com.dudleylane.quickfix.Views")
+                                .getDeclaredMethod(type == Session.class ? "session" : "log", type, long.class,
+                                                   Object.class);
+            method.setAccessible(true);
+            return method.invoke(null, view, address, owner);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    static boolean isMarked(long address) {
+        return ask("isMarked", address);
     }
 
     static int transportViewCount() throws Exception {
@@ -285,6 +435,160 @@ public class TransportViewTests {
             }
         }), "dropped once the GC collects it");
         close(made);
+    }
+
+    public void testWhatATransportHasIsMadeUntilItIsDeleted() throws Exception {
+        for (Kind kind : KINDS) {
+            String sender = "VM" + kind.name();
+            Object made = kind.make(new App(), new MemoryStoreFactory(), settings(kind, sender));
+            long[] addresses = addresses(made, getSession(made, id(sender)));
+            for (long address : madeOf(addresses)) {
+                Check.isTrue(isMade(address), kind.name() + ": made");
+            }
+            close(made);
+            for (long address : addresses) {
+                Check.isTrue(!isMade(address), kind.name() + ": made after close()");
+                Check.isTrue(!isMarked(address), kind.name() + ": marked after close()");
+            }
+        }
+        // A delete the finalizer makes, on a thread of its own: over once its first address is not made or marked.
+        long[] addresses = madeAndDropped();
+        Check.isTrue(Check.eventually(10, () -> {
+            System.gc();
+            return !isMade(addresses[0]) && !isMarked(addresses[0]);
+        }), "finalized");
+        for (long address : addresses) {
+            Check.isTrue(!isMade(address), "made after the finalizer's delete");
+            Check.isTrue(!isMarked(address), "marked after the finalizer's delete");
+        }
+    }
+
+    private static long[] madeAndDropped() {
+        Kind kind = KINDS.get(0);
+        Object made = kind.make(new App(), new MemoryStoreFactory(), settings(kind, "VMF"));
+        long[] addresses = addresses(made, getSession(made, id("VMF")));
+        for (long address : madeOf(addresses)) {
+            Check.isTrue(isMade(address), "made");
+        }
+        return addresses;
+    }
+
+    public void testWhatADeleteWillFreeIsHandedOutOnlyOnItsThread() throws Exception {
+        for (Kind kind : KINDS) {
+            String name = kind.name();
+            SessionID second = id("VDB" + name);
+            ProbingLogFactory factory = new ProbingLogFactory();
+            Object made = kind.maker().make(new App(), new MemoryStoreFactory(),
+                                            settings(kind, "VDA" + name, "VDB" + name), factory);
+            long address = address(getSession(made, second));
+            factory.probe = () -> {
+                Session own = Session.lookupSession(second);
+                return new Object[] {isMarked(address), isMade(address), own, own == null ? null : own.getStore(),
+                                     own == null ? null : own.getLog(),
+                                     elsewhere(() -> Session.lookupSession(second))};
+            };
+            close(made);
+            if (factory.thrown != null) {
+                throw new AssertionError(name + ": in the delete", factory.thrown);
+            }
+            Object[] seen = factory.seen;
+            Check.isTrue(seen != null, name + ": the delete destroyed a log");
+            Check.isTrue((Boolean) seen[0] && !(Boolean) seen[1], name + ": marked, and not made, in the delete");
+            Check.isTrue(seen[2] instanceof Session, name + ": the deleting thread's lookup");
+            Check.isTrue(seen[3] instanceof MessageStore, name + ": the deleting thread's getStore()");
+            Check.isTrue(seen[4] instanceof Log, name + ": the deleting thread's getLog()");
+            for (int i = 2; i < 5; ++i) {
+                ended(seen[i], name + ": the deleting thread's view, after close()");
+            }
+            Check.isTrue(seen[5] == null, name + ": another thread's lookup");
+            Check.isTrue(!isMarked(address), name + ": marked after close()");
+        }
+    }
+
+    public void testAViewIsHandedOutOnlyAsWhatIsMadeThere() throws Exception {
+        for (Kind kind : KINDS) {
+            String name = kind.name(), sender = "VT" + name;
+            Object made = kind.make(new App(), new MemoryStoreFactory(), settings(kind, sender));
+            // A session's, its store's, its log's and the transport's log's addresses.
+            long[] addresses = addresses(made, getSession(made, id(sender)));
+            ArrayList<Object> kept = new ArrayList<>();
+            for (int i = 0; i < 4; ++i) {
+                Session session = proxy(Session.class, addresses[i]);
+                Object handed = handOut(Session.class, session, addresses[i], null);
+                Log log = proxy(Log.class, addresses[i]);
+                Object logHanded = handOut(Log.class, log, addresses[i], made);
+                if (i == 0) {
+                    Check.isTrue(handed == session, name + ": a session's view of the session");
+                    kept.add(session);
+                } else {
+                    Check.isTrue(handed == null && address(session) == 0, name + ": a session's view at " + i);
+                }
+                if (i == 3) {
+                    Check.isTrue(logHanded == log, name + ": a transport's log's view of its log");
+                    kept.add(log);
+                } else {
+                    Check.isTrue(logHanded == null && address(log) == 0, name + ": a transport's log's view at " + i);
+                }
+            }
+            close(made);
+            for (Object each : kept) {
+                Check.equal(0L, address(each), name + ": a view kept, after close()");
+            }
+        }
+    }
+
+    /** From onCreate: this thread's view of the session, its store's and its log's, and another thread's view. */
+    static Object onBothThreads(SessionID id) {
+        try {
+            Session own = Session.lookupSession(id);
+            return new Object[] {own, own == null ? null : own.getStore(), own == null ? null : own.getLog(),
+                                 elsewhere(() -> Session.lookupSession(id))};
+        } catch (Throwable e) {
+            return e;
+        }
+    }
+
+    /** What onBothThreads returned in app's only onCreate, checked: this thread's three views, then another's. */
+    static Object[] seenOnBothThreads(App app, String what) {
+        Check.equal(1, app.seen.size(), what + ": onCreate");
+        if (app.seen.get(0) instanceof Throwable e) {
+            throw new AssertionError(what + ": in onCreate", e);
+        }
+        Object[] seen = (Object[]) app.seen.get(0);
+        Check.isTrue(seen[0] instanceof Session, what + ": the constructor's thread's lookup");
+        Check.isTrue(seen[1] instanceof MessageStore, what + ": the constructor's thread's getStore()");
+        Check.isTrue(seen[2] instanceof Log, what + ": the constructor's thread's getLog()");
+        Check.isTrue(seen[3] == null, what + ": another thread's lookup");
+        return seen;
+    }
+
+    public void testWhatAConstructorIsMakingIsHandedOutOnlyOnItsThread() throws Exception {
+        for (Kind kind : KINDS) {
+            String name = kind.name();
+            // VCB exists already, so a transport with VCA and VCB makes VCA and then throws at VCB, freeing VCA.
+            String existing = "VCB" + name, making = "VCA" + name;
+            Object holder = kind.make(new App(), new MemoryStoreFactory(), settings(kind, existing));
+            App failing = new App(TransportViewTests::onBothThreads);
+            Check.raises(ConfigError.class,
+                         () -> kind.make(failing, new MemoryStoreFactory(), settings(kind, making, existing)));
+            Object[] taken = seenOnBothThreads(failing, name);
+            for (int i = 0; i < 3; ++i) {
+                ended(taken[i], name + ": after the constructor threw");
+            }
+            // One that returns: from then on, what it made is handed out on any thread.
+            App app = new App(TransportViewTests::onBothThreads);
+            Object made = kind.make(app, new MemoryStoreFactory(), settings(kind, making));
+            Object[] own = seenOnBothThreads(app, name);
+            Session view = elsewhere(() -> Session.lookupSession(id(making)));
+            Check.isTrue(view != null && owner(view) == made, name + ": another thread's lookup, once made");
+            Check.equal(making, view.getSessionID().getSenderCompID().getValue(), name + ": another thread's view");
+            Check.equal(1L, ((MessageStore) own[1]).getNextSenderMsgSeqNum(), name + ": the store's view, once made");
+            close(made);
+            for (Object each : List.of(own[0], own[1], own[2], view)) {
+                ended(each, name + ": after close()");
+            }
+            close(holder);
+        }
     }
 
     public void testSessionSettingsAreACopy() throws Exception {
