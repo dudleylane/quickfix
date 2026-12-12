@@ -7478,6 +7478,7 @@ size_t quickfixTestViewCount()
 }
 
 
+#include <thread>
 namespace QuickfixTransportViews
 {
 struct Views
@@ -7489,6 +7490,89 @@ typedef std::unordered_map<const void *, Views> Map;
 static Map s_views;
 static size_t s_entries = 0;
 static size_t s_pruneAt = 64;
+
+// What is made, each address addressesOf gives, counted.
+static std::unordered_map<const void *, size_t> s_made;
+// What the Teardowns under way will free: an address => the thread that marked it first, and how many times.
+struct Mark
+{
+  std::thread::id thread;
+  size_t count = 0;
+};
+static std::unordered_map<const void *, Mark> s_marks;
+// How many transport constructors this thread is inside.
+static thread_local int t_constructing = 0;
+
+static void make(const Addresses &addresses)
+{
+  for (const void *address : addresses)
+    if (address)
+      ++s_made[address];
+}
+
+static void unmake(const Addresses &addresses)
+{
+  for (const void *address : addresses)
+  {
+    auto made = s_made.find(address);
+    if (made != s_made.end() && --made->second == 0)
+      s_made.erase(made);
+  }
+}
+
+// Unmarks the first count of addresses.
+static void unmark(const Addresses &addresses, size_t count)
+{
+  for (size_t i = 0; i < count; ++i)
+  {
+    auto entry = s_marks.find(addresses[i]);
+    if (entry != s_marks.end() && --entry->second.count == 0)
+      s_marks.erase(entry);
+  }
+}
+
+// Marks addresses as this thread's to free, all or none.
+static void mark(const Addresses &addresses)
+{
+  size_t marked = 0;
+  try
+  {
+    for (; marked < addresses.size(); ++marked)
+    {
+      Mark &entry = s_marks[addresses[marked]];
+      if (entry.count++ == 0)
+        entry.thread = std::this_thread::get_id();
+    }
+  }
+  catch (...)
+  {
+    unmark(addresses, marked);
+    throw;
+  }
+}
+
+// Whether a view of address may be handed out on this thread now (above): 1 or 0, or -1, with a Python exception
+// set, if that could not be found out.
+static int mayKeep(const void *address)
+{
+  auto marked = s_marks.find(address);
+  if (marked != s_marks.end())
+    return marked->second.thread == std::this_thread::get_id() ? 1 : 0;
+  if (s_made.find(address) != s_made.end())
+    return 1;
+  if (t_constructing == 0)
+    return 0;
+  try
+  {
+    Addresses live = liveSessions();
+    return std::binary_search(live.begin(), live.end(), address) ? 1 : 0;
+  }
+  catch (...)
+  {
+    PyErr_NoMemory();
+    return -1;
+  }
+}
 
 static void drop(PyObject *object)
 {
@@ -7519,18 +7603,22 @@ static void prune()
   }
 }
 
-// From a wrapper's ret typemap, outside the exception translation, so nothing may escape. False, with a Python
-// exception set, if view could not be registered. A proxy that owns its object is not a view.
-bool registerView(PyObject *view, const void *address, bool session)
+// From a wrapper's ret typemap, outside the exception translation, so nothing may escape. 1 if view was registered,
+// or is not a view (a proxy that owns its object); 0 if it may not be handed out (mayKeep); -1, with a Python
+// exception set, if it could not be registered.
+int registerView(PyObject *view, const void *address, bool session)
 {
   SwigPyObject *proxy = SWIG_Python_GetSwigThis(view);
   if (!proxy)
   {
     PyErr_SetString(PyExc_RuntimeError, "a transport's view could not be registered");
-    return false;
+    return -1;
   }
   if (proxy->own)
-    return true;
+    return 1;
+  int keep = mayKeep(address);
+  if (keep <= 0)
+    return keep;
   try
   {
     Views &views = s_views[address];
@@ -7540,7 +7628,7 @@ bool registerView(PyObject *view, const void *address, bool session)
   catch (...)
   {
     PyErr_NoMemory();
-    return false;
+    return -1;
   }
   Py_INCREF(reinterpret_cast<PyObject *>(proxy));
   if (++s_entries >= s_pruneAt)
@@ -7548,7 +7636,7 @@ bool registerView(PyObject *view, const void *address, bool session)
     prune();
     s_pruneAt = std::max<size_t>(64, 2 * s_entries);
   }
-  return true;
+  return 1;
 }
 
 // Ends the views in views, and erases them: the entry after.
@@ -7572,13 +7660,23 @@ static void endViews(const Addresses &addresses)
   }
 }
 
-// A transport's destructor: ends the views of what it frees before it runs, and again after, since a script's store
-// or log factory runs inside it and can hand out a view of a session it has yet to free.
+// A transport's destructor: what it frees is taken out of what is made, and marked as this thread's, before it runs;
+// and its views are ended then, and again after, since a script's store or log factory runs inside it and can hand
+// out a view of a session it has yet to free.
 template <typename Transport> class Teardown
 {
 public:
-  explicit Teardown(Transport &transport) : m_addresses(addressesOf(transport)) { endViews(m_addresses); }
-  ~Teardown() { endViews(m_addresses); }
+  explicit Teardown(Transport &transport) : m_addresses(addressesOf(transport))
+  {
+    mark(m_addresses);
+    unmake(m_addresses);
+    endViews(m_addresses);
+  }
+  ~Teardown()
+  {
+    endViews(m_addresses);
+    unmark(m_addresses, m_addresses.size());
+  }
   Teardown(const Teardown &) = delete;
   Teardown &operator=(const Teardown &) = delete;
 
@@ -7586,15 +7684,31 @@ private:
   Addresses m_addresses;
 };
 
-// A transport's constructor: one that throws has freed the sessions it made, so as its exception leaves, the views
-// of sessions that no longer exist are ended.
-class Construction
+// A transport's constructor, which sets result: one that returns has made what the transport has. One that throws
+// has freed the sessions it made, so as its exception leaves, the views of sessions that no longer exist are ended.
+template <typename Transport> class Construction
 {
 public:
-  Construction() : m_exceptions(std::uncaught_exceptions()) {}
+  explicit Construction(Transport *const &result) : m_result(result), m_exceptions(std::uncaught_exceptions())
+  {
+    ++t_constructing;
+  }
   ~Construction()
   {
-    if (std::uncaught_exceptions() <= m_exceptions || s_views.empty())
+    --t_constructing;
+    if (std::uncaught_exceptions() <= m_exceptions)
+    {
+      try
+      {
+        if (m_result)
+          make(addressesOf(*m_result));
+      }
+      catch (...)
+      {
+      }
+      return;
+    }
+    if (s_views.empty())
       return;
     try
     {
@@ -7611,6 +7725,7 @@ public:
   Construction &operator=(const Construction &) = delete;
 
 private:
+  Transport *const &m_result;
   int m_exceptions;
 };
 }
@@ -7621,6 +7736,8 @@ size_t quickfixTestTransportViewCount()
   QuickfixTransportViews::prune();
   return QuickfixTransportViews::s_entries;
 }
+size_t quickfixTestMadeCount() { return QuickfixTransportViews::s_made.size(); }
+size_t quickfixTestMarkedCount() { return QuickfixTransportViews::s_marks.size(); }
 
 
 namespace QuickfixInCallback
@@ -137660,9 +137777,12 @@ SWIGINTERN PyObject *_wrap_Session_lookupSession__SWIG_0(PyObject *self, Py_ssiz
     }
   }
   resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_FIX__Session, 0 |  0 );
-  if (result && resultobj && !QuickfixTransportViews::registerView(resultobj, result, true)) {
-    Py_DECREF(resultobj);
-    resultobj = NULL;
+  if (result && resultobj) {
+    int kept = QuickfixTransportViews::registerView(resultobj, result, true);
+    if (kept <= 0) {
+      Py_DECREF(resultobj);
+      resultobj = kept < 0 ? NULL : SWIG_Py_Void();
+    }
   }
   return resultobj;
 fail:
@@ -137731,9 +137851,12 @@ SWIGINTERN PyObject *_wrap_Session_lookupSession__SWIG_1(PyObject *self, Py_ssiz
     }
   }
   if (SWIG_IsNewObj(res1)) delete arg1;
-  if (result && resultobj && !QuickfixTransportViews::registerView(resultobj, result, true)) {
-    Py_DECREF(resultobj);
-    resultobj = NULL;
+  if (result && resultobj) {
+    int kept = QuickfixTransportViews::registerView(resultobj, result, true);
+    if (kept <= 0) {
+      Py_DECREF(resultobj);
+      resultobj = kept < 0 ? NULL : SWIG_Py_Void();
+    }
   }
   return resultobj;
 fail:
@@ -137795,9 +137918,12 @@ SWIGINTERN PyObject *_wrap_Session_lookupSession__SWIG_2(PyObject *self, Py_ssiz
     }
   }
   if (SWIG_IsNewObj(res1)) delete arg1;
-  if (result && resultobj && !QuickfixTransportViews::registerView(resultobj, result, true)) {
-    Py_DECREF(resultobj);
-    resultobj = NULL;
+  if (result && resultobj) {
+    int kept = QuickfixTransportViews::registerView(resultobj, result, true);
+    if (kept <= 0) {
+      Py_DECREF(resultobj);
+      resultobj = kept < 0 ? NULL : SWIG_Py_Void();
+    }
   }
   return resultobj;
 fail:
@@ -137933,9 +138059,12 @@ SWIGINTERN PyObject *_wrap_Session_registerSession(PyObject *self, PyObject *arg
     }
   }
   resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_FIX__Session, 0 |  0 );
-  if (result && resultobj && !QuickfixTransportViews::registerView(resultobj, result, true)) {
-    Py_DECREF(resultobj);
-    resultobj = NULL;
+  if (result && resultobj) {
+    int kept = QuickfixTransportViews::registerView(resultobj, result, true);
+    if (kept <= 0) {
+      Py_DECREF(resultobj);
+      resultobj = kept < 0 ? NULL : SWIG_Py_Void();
+    }
   }
   return resultobj;
 fail:
@@ -150373,9 +150502,12 @@ SWIGINTERN PyObject *_wrap_Initiator_getSession__SWIG_0(PyObject *self, Py_ssize
     }
   }
   resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_FIX__Session, 0 |  0 );
-  if (result && resultobj && !QuickfixTransportViews::registerView(resultobj, result, true)) {
-    Py_DECREF(resultobj);
-    resultobj = NULL;
+  if (result && resultobj) {
+    int kept = QuickfixTransportViews::registerView(resultobj, result, true);
+    if (kept <= 0) {
+      Py_DECREF(resultobj);
+      resultobj = kept < 0 ? NULL : SWIG_Py_Void();
+    }
   }
   return resultobj;
 fail:
@@ -150472,9 +150604,12 @@ SWIGINTERN PyObject *_wrap_Initiator_getSession__SWIG_1(PyObject *self, Py_ssize
     }
   }
   resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_FIX__Session, 0 |  0 );
-  if (result && resultobj && !QuickfixTransportViews::registerView(resultobj, result, true)) {
-    Py_DECREF(resultobj);
-    resultobj = NULL;
+  if (result && resultobj) {
+    int kept = QuickfixTransportViews::registerView(resultobj, result, true);
+    if (kept <= 0) {
+      Py_DECREF(resultobj);
+      resultobj = kept < 0 ? NULL : SWIG_Py_Void();
+    }
   }
   return resultobj;
 fail:
@@ -150817,9 +150952,12 @@ SWIGINTERN PyObject *_wrap_Initiator_getLog(PyObject *self, PyObject *args) {
   } else {
     resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_FIX__Log, 0 |  0 );
   }
-  if (result && resultobj && !dynamic_cast<Swig::Director *>(result) && !QuickfixTransportViews::registerView(resultobj, result, false)) {
-    Py_DECREF(resultobj);
-    resultobj = NULL;
+  if (result && resultobj && !dynamic_cast<Swig::Director *>(result)) {
+    int kept = QuickfixTransportViews::registerView(resultobj, result, false);
+    if (kept <= 0) {
+      Py_DECREF(resultobj);
+      resultobj = kept < 0 ? NULL : SWIG_Py_Void();
+    }
   }
   return resultobj;
 fail:
@@ -150876,7 +151014,7 @@ SWIGINTERN PyObject *_wrap_new_SocketInitiatorBase__SWIG_0(PyObject *self, Py_ss
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::SocketInitiator> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::SocketInitiator *)new FIX::SocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
@@ -150950,7 +151088,7 @@ SWIGINTERN PyObject *_wrap_new_SocketInitiatorBase__SWIG_1(PyObject *self, Py_ss
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::SocketInitiator> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::SocketInitiator *)new FIX::SocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
@@ -151170,9 +151308,12 @@ SWIGINTERN PyObject *_wrap_Acceptor_getLog(PyObject *self, PyObject *args) {
   } else {
     resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_FIX__Log, 0 |  0 );
   }
-  if (result && resultobj && !dynamic_cast<Swig::Director *>(result) && !QuickfixTransportViews::registerView(resultobj, result, false)) {
-    Py_DECREF(resultobj);
-    resultobj = NULL;
+  if (result && resultobj && !dynamic_cast<Swig::Director *>(result)) {
+    int kept = QuickfixTransportViews::registerView(resultobj, result, false);
+    if (kept <= 0) {
+      Py_DECREF(resultobj);
+      resultobj = kept < 0 ? NULL : SWIG_Py_Void();
+    }
   }
   return resultobj;
 fail:
@@ -151559,9 +151700,12 @@ SWIGINTERN PyObject *_wrap_Acceptor_getSession__SWIG_0(PyObject *self, Py_ssize_
     }
   }
   if (SWIG_IsNewObj(res2)) delete arg2;
-  if (result && resultobj && !QuickfixTransportViews::registerView(resultobj, result, true)) {
-    Py_DECREF(resultobj);
-    resultobj = NULL;
+  if (result && resultobj) {
+    int kept = QuickfixTransportViews::registerView(resultobj, result, true);
+    if (kept <= 0) {
+      Py_DECREF(resultobj);
+      resultobj = kept < 0 ? NULL : SWIG_Py_Void();
+    }
   }
   return resultobj;
 fail:
@@ -151659,9 +151803,12 @@ SWIGINTERN PyObject *_wrap_Acceptor_getSession__SWIG_1(PyObject *self, Py_ssize_
     }
   }
   resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_FIX__Session, 0 |  0 );
-  if (result && resultobj && !QuickfixTransportViews::registerView(resultobj, result, true)) {
-    Py_DECREF(resultobj);
-    resultobj = NULL;
+  if (result && resultobj) {
+    int kept = QuickfixTransportViews::registerView(resultobj, result, true);
+    if (kept <= 0) {
+      Py_DECREF(resultobj);
+      resultobj = kept < 0 ? NULL : SWIG_Py_Void();
+    }
   }
   return resultobj;
 fail:
@@ -152052,7 +152199,7 @@ SWIGINTERN PyObject *_wrap_new_SocketAcceptorBase__SWIG_0(PyObject *self, Py_ssi
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::SocketAcceptor> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::SocketAcceptor *)new FIX::SocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
@@ -152126,7 +152273,7 @@ SWIGINTERN PyObject *_wrap_new_SocketAcceptorBase__SWIG_1(PyObject *self, Py_ssi
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::SocketAcceptor> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::SocketAcceptor *)new FIX::SocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
@@ -155665,7 +155812,7 @@ SWIGINTERN PyObject *_wrap_new_SSLSocketAcceptorBase__SWIG_0(PyObject *self, Py_
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::SSLSocketAcceptor> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::SSLSocketAcceptor *)new FIX::SSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
@@ -155739,7 +155886,7 @@ SWIGINTERN PyObject *_wrap_new_SSLSocketAcceptorBase__SWIG_1(PyObject *self, Py_
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::SSLSocketAcceptor> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::SSLSocketAcceptor *)new FIX::SSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
@@ -156119,7 +156266,7 @@ SWIGINTERN PyObject *_wrap_new_SSLSocketInitiatorBase__SWIG_0(PyObject *self, Py
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::SSLSocketInitiator> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::SSLSocketInitiator *)new FIX::SSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
@@ -156193,7 +156340,7 @@ SWIGINTERN PyObject *_wrap_new_SSLSocketInitiatorBase__SWIG_1(PyObject *self, Py
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::SSLSocketInitiator> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::SSLSocketInitiator *)new FIX::SSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
@@ -165793,7 +165940,7 @@ SWIGINTERN PyObject *_wrap_new_ThreadedSocketAcceptorBase__SWIG_0(PyObject *self
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::ThreadedSocketAcceptor> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::ThreadedSocketAcceptor *)new FIX::ThreadedSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
@@ -165867,7 +166014,7 @@ SWIGINTERN PyObject *_wrap_new_ThreadedSocketAcceptorBase__SWIG_1(PyObject *self
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::ThreadedSocketAcceptor> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::ThreadedSocketAcceptor *)new FIX::ThreadedSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
@@ -166043,7 +166190,7 @@ SWIGINTERN PyObject *_wrap_new_ThreadedSocketInitiatorBase__SWIG_0(PyObject *sel
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::ThreadedSocketInitiator> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::ThreadedSocketInitiator *)new FIX::ThreadedSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
@@ -166117,7 +166264,7 @@ SWIGINTERN PyObject *_wrap_new_ThreadedSocketInitiatorBase__SWIG_1(PyObject *sel
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::ThreadedSocketInitiator> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::ThreadedSocketInitiator *)new FIX::ThreadedSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
@@ -166293,7 +166440,7 @@ SWIGINTERN PyObject *_wrap_new_ThreadedSSLSocketAcceptorBase__SWIG_0(PyObject *s
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::ThreadedSSLSocketAcceptor> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::ThreadedSSLSocketAcceptor *)new FIX::ThreadedSSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
@@ -166367,7 +166514,7 @@ SWIGINTERN PyObject *_wrap_new_ThreadedSSLSocketAcceptorBase__SWIG_1(PyObject *s
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::ThreadedSSLSocketAcceptor> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::ThreadedSSLSocketAcceptor *)new FIX::ThreadedSSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
@@ -166747,7 +166894,7 @@ SWIGINTERN PyObject *_wrap_new_ThreadedSSLSocketInitiatorBase__SWIG_0(PyObject *
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::ThreadedSSLSocketInitiator> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::ThreadedSSLSocketInitiator *)new FIX::ThreadedSSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
@@ -166821,7 +166968,7 @@ SWIGINTERN PyObject *_wrap_new_ThreadedSSLSocketInitiatorBase__SWIG_1(PyObject *
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixTransportViews::Construction construction;
+      QuickfixTransportViews::Construction<FIX::ThreadedSSLSocketInitiator> construction(result);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (FIX::ThreadedSSLSocketInitiator *)new FIX::ThreadedSSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
@@ -168281,6 +168428,56 @@ fail:
 }
 
 
+SWIGINTERN PyObject *_wrap__madeCount(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  size_t result;
+  
+  (void)self;
+  if (!SWIG_Python_UnpackTuple(args, "_madeCount", 0, 0, 0)) SWIG_fail;
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      result = quickfixTestMadeCount();
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_size_t(static_cast< size_t >(result));
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
+SWIGINTERN PyObject *_wrap__markedCount(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  size_t result;
+  
+  (void)self;
+  if (!SWIG_Python_UnpackTuple(args, "_markedCount", 0, 0, 0)) SWIG_fail;
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      result = quickfixTestMarkedCount();
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_size_t(static_cast< size_t >(result));
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
 SWIGINTERN PyObject *_wrap__inCallback(PyObject *self, PyObject *args) {
   PyObject *resultobj = 0;
   bool result;
@@ -169674,6 +169871,8 @@ static PyMethodDef SwigMethods[] = {
 	 { "_quickfixPinCount", _wrap__quickfixPinCount, METH_NOARGS, NULL},
 	 { "_viewCount", _wrap__viewCount, METH_NOARGS, NULL},
 	 { "_transportViewCount", _wrap__transportViewCount, METH_NOARGS, NULL},
+	 { "_madeCount", _wrap__madeCount, METH_NOARGS, NULL},
+	 { "_markedCount", _wrap__markedCount, METH_NOARGS, NULL},
 	 { "_inCallback", _wrap__inCallback, METH_NOARGS, NULL},
 	 { "_quickfixPin", _wrap__quickfixPin, METH_VARARGS, NULL},
 	 { "_quickfixPinOwn", _wrap__quickfixPinOwn, METH_O, NULL},

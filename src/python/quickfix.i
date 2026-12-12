@@ -515,24 +515,32 @@ QUICKFIX_VIEWS_EXCEPTION(decl, BEFORE)
 }
 
 // So is what a transport hands out of itself, apart from the group views (#197; QuickfixTransportViews below), so
-// that its destructor, or its constructor when it throws, can end them. getLog's result is not a view when it is a
-// director: that is the script's own Log, which its LogFactory made.
+// that its destructor, or its constructor when it throws, can end them. One that may not be handed out
+// (QuickfixTransportViews::mayKeep) is returned as None, as what is not there is. getLog's result is not a view when
+// it is a director: that is the script's own Log, which its LogFactory made.
 %typemap(ret, noblock=1) FIX::Session *lookupSession, FIX::Session *registerSession, FIX::Session *getSession {
-  if ($1 && $result && !QuickfixTransportViews::registerView($result, $1, true)) {
-    Py_DECREF($result);
-    $result = NULL;
+  if ($1 && $result) {
+    int kept = QuickfixTransportViews::registerView($result, $1, true);
+    if (kept <= 0) {
+      Py_DECREF($result);
+      $result = kept < 0 ? NULL : SWIG_Py_Void();
+    }
   }
 }
 %typemap(ret, noblock=1) FIX::Log *getLog {
-  if ($1 && $result && !dynamic_cast<Swig::Director *>($1) && !QuickfixTransportViews::registerView($result, $1, false)) {
-    Py_DECREF($result);
-    $result = NULL;
+  if ($1 && $result && !dynamic_cast<Swig::Director *>($1)) {
+    int kept = QuickfixTransportViews::registerView($result, $1, false);
+    if (kept <= 0) {
+      Py_DECREF($result);
+      $result = kept < 0 ? NULL : SWIG_Py_Void();
+    }
   }
 }
 // The transports' constructors and destructors. BEFORE runs with the GIL, and what it declares is destroyed with
-// it: after $action, or as $action's exception leaves, once $action has taken the GIL back.
+// it: after $action, or as $action's exception leaves, once $action has taken the GIL back. A constructor's result
+// is the wrapper's, which $action sets.
 %define QUICKFIX_TRANSPORT_VIEWS(Class, Name)
-QUICKFIX_VIEWS_EXCEPTION(Class::Name, QuickfixTransportViews::Construction construction;)
+QUICKFIX_VIEWS_EXCEPTION(Class::Name, QuickfixTransportViews::Construction<Class> construction(result);)
 QUICKFIX_VIEWS_EXCEPTION(Class::~Name, QuickfixTransportViews::Teardown<Class> teardown(*arg1);)
 %enddef
 QUICKFIX_TRANSPORT_VIEWS(FIX::SocketInitiator, SocketInitiator)
@@ -777,7 +785,17 @@ size_t quickfixTestViewCount()
 // The views of a transport's sessions and log handed out (#197; ../quickfix.i): each view's `this` object, by the
 // address of what it views, held and pruned as the group views' are above, and whether that is a session. A map of
 // their own, walked only when a transport is destroyed or its constructor throws. With the GIL throughout.
+//
+// A view is handed out only of what is made (s_made): what the transports whose constructors have returned have,
+// until a Teardown takes it out, before the transport's destructor runs. Python makes a session only in a
+// transport's constructor, and frees one only in a transport's destructor or in a constructor that throws, so what
+// is made stays there until a Teardown's first end, which ends its views. Two threads are let off: the one a
+// Teardown runs on keeps its views of what that Teardown will free (s_marks), since the destructor's own callbacks
+// run on it, and the Teardown's second end ends them; and one inside a transport's constructor keeps its views of
+// the sessions that exist (t_constructing), since onCreate runs on it before its sessions are made, and Construction
+// ends them if the constructor throws.
 %{
+#include <thread>
 namespace QuickfixTransportViews
 {
 struct Views
@@ -789,6 +807,89 @@ typedef std::unordered_map<const void *, Views> Map;
 static Map s_views;
 static size_t s_entries = 0;
 static size_t s_pruneAt = 64;
+
+// What is made, each address addressesOf gives, counted.
+static std::unordered_map<const void *, size_t> s_made;
+// What the Teardowns under way will free: an address => the thread that marked it first, and how many times.
+struct Mark
+{
+  std::thread::id thread;
+  size_t count = 0;
+};
+static std::unordered_map<const void *, Mark> s_marks;
+// How many transport constructors this thread is inside.
+static thread_local int t_constructing = 0;
+
+static void make(const Addresses &addresses)
+{
+  for (const void *address : addresses)
+    if (address)
+      ++s_made[address];
+}
+
+static void unmake(const Addresses &addresses)
+{
+  for (const void *address : addresses)
+  {
+    auto made = s_made.find(address);
+    if (made != s_made.end() && --made->second == 0)
+      s_made.erase(made);
+  }
+}
+
+// Unmarks the first count of addresses.
+static void unmark(const Addresses &addresses, size_t count)
+{
+  for (size_t i = 0; i < count; ++i)
+  {
+    auto entry = s_marks.find(addresses[i]);
+    if (entry != s_marks.end() && --entry->second.count == 0)
+      s_marks.erase(entry);
+  }
+}
+
+// Marks addresses as this thread's to free, all or none.
+static void mark(const Addresses &addresses)
+{
+  size_t marked = 0;
+  try
+  {
+    for (; marked < addresses.size(); ++marked)
+    {
+      Mark &entry = s_marks[addresses[marked]];
+      if (entry.count++ == 0)
+        entry.thread = std::this_thread::get_id();
+    }
+  }
+  catch (...)
+  {
+    unmark(addresses, marked);
+    throw;
+  }
+}
+
+// Whether a view of address may be handed out on this thread now (above): 1 or 0, or -1, with a Python exception
+// set, if that could not be found out.
+static int mayKeep(const void *address)
+{
+  auto marked = s_marks.find(address);
+  if (marked != s_marks.end())
+    return marked->second.thread == std::this_thread::get_id() ? 1 : 0;
+  if (s_made.find(address) != s_made.end())
+    return 1;
+  if (t_constructing == 0)
+    return 0;
+  try
+  {
+    Addresses live = liveSessions();
+    return std::binary_search(live.begin(), live.end(), address) ? 1 : 0;
+  }
+  catch (...)
+  {
+    PyErr_NoMemory();
+    return -1;
+  }
+}
 
 static void drop(PyObject *object)
 {
@@ -819,18 +920,22 @@ static void prune()
   }
 }
 
-// From a wrapper's ret typemap, outside the exception translation, so nothing may escape. False, with a Python
-// exception set, if view could not be registered. A proxy that owns its object is not a view.
-bool registerView(PyObject *view, const void *address, bool session)
+// From a wrapper's ret typemap, outside the exception translation, so nothing may escape. 1 if view was registered,
+// or is not a view (a proxy that owns its object); 0 if it may not be handed out (mayKeep); -1, with a Python
+// exception set, if it could not be registered.
+int registerView(PyObject *view, const void *address, bool session)
 {
   SwigPyObject *proxy = SWIG_Python_GetSwigThis(view);
   if (!proxy)
   {
     PyErr_SetString(PyExc_RuntimeError, "a transport's view could not be registered");
-    return false;
+    return -1;
   }
   if (proxy->own)
-    return true;
+    return 1;
+  int keep = mayKeep(address);
+  if (keep <= 0)
+    return keep;
   try
   {
     Views &views = s_views[address];
@@ -840,7 +945,7 @@ bool registerView(PyObject *view, const void *address, bool session)
   catch (...)
   {
     PyErr_NoMemory();
-    return false;
+    return -1;
   }
   Py_INCREF(reinterpret_cast<PyObject *>(proxy));
   if (++s_entries >= s_pruneAt)
@@ -848,7 +953,7 @@ bool registerView(PyObject *view, const void *address, bool session)
     prune();
     s_pruneAt = std::max<size_t>(64, 2 * s_entries);
   }
-  return true;
+  return 1;
 }
 
 // Ends the views in views, and erases them: the entry after.
@@ -872,13 +977,23 @@ static void endViews(const Addresses &addresses)
   }
 }
 
-// A transport's destructor: ends the views of what it frees before it runs, and again after, since a script's store
-// or log factory runs inside it and can hand out a view of a session it has yet to free.
+// A transport's destructor: what it frees is taken out of what is made, and marked as this thread's, before it runs;
+// and its views are ended then, and again after, since a script's store or log factory runs inside it and can hand
+// out a view of a session it has yet to free.
 template <typename Transport> class Teardown
 {
 public:
-  explicit Teardown(Transport &transport) : m_addresses(addressesOf(transport)) { endViews(m_addresses); }
-  ~Teardown() { endViews(m_addresses); }
+  explicit Teardown(Transport &transport) : m_addresses(addressesOf(transport))
+  {
+    mark(m_addresses);
+    unmake(m_addresses);
+    endViews(m_addresses);
+  }
+  ~Teardown()
+  {
+    endViews(m_addresses);
+    unmark(m_addresses, m_addresses.size());
+  }
   Teardown(const Teardown &) = delete;
   Teardown &operator=(const Teardown &) = delete;
 
@@ -886,15 +1001,31 @@ private:
   Addresses m_addresses;
 };
 
-// A transport's constructor: one that throws has freed the sessions it made, so as its exception leaves, the views
-// of sessions that no longer exist are ended.
-class Construction
+// A transport's constructor, which sets result: one that returns has made what the transport has. One that throws
+// has freed the sessions it made, so as its exception leaves, the views of sessions that no longer exist are ended.
+template <typename Transport> class Construction
 {
 public:
-  Construction() : m_exceptions(std::uncaught_exceptions()) {}
+  explicit Construction(Transport *const &result) : m_result(result), m_exceptions(std::uncaught_exceptions())
+  {
+    ++t_constructing;
+  }
   ~Construction()
   {
-    if (std::uncaught_exceptions() <= m_exceptions || s_views.empty())
+    --t_constructing;
+    if (std::uncaught_exceptions() <= m_exceptions)
+    {
+      try
+      {
+        if (m_result)
+          make(addressesOf(*m_result));
+      }
+      catch (...)
+      {
+      }
+      return;
+    }
+    if (s_views.empty())
       return;
     try
     {
@@ -911,19 +1042,27 @@ public:
   Construction &operator=(const Construction &) = delete;
 
 private:
+  Transport *const &m_result;
   int m_exceptions;
 };
 }
 %}
-// For the tests: fix._transportViewCount() is how many views of transports are registered and still held.
+// For the tests: fix._transportViewCount() is how many views of transports are registered and still held;
+// fix._madeCount() how many addresses are made, and fix._markedCount() how many are marked (QuickfixTransportViews).
 %rename(_transportViewCount) quickfixTestTransportViewCount;
 %nothread quickfixTestTransportViewCount;
+%rename(_madeCount) quickfixTestMadeCount;
+%nothread quickfixTestMadeCount;
+%rename(_markedCount) quickfixTestMarkedCount;
+%nothread quickfixTestMarkedCount;
 %inline %{
 size_t quickfixTestTransportViewCount()
 {
   QuickfixTransportViews::prune();
   return QuickfixTransportViews::s_entries;
 }
+size_t quickfixTestMadeCount() { return QuickfixTransportViews::s_made.size(); }
+size_t quickfixTestMarkedCount() { return QuickfixTransportViews::s_marks.size(); }
 %}
 
 // #207: close() refuses from inside any callback, on any thread. A callback that closes its own transport would

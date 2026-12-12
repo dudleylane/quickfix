@@ -5,6 +5,7 @@
 # is started, so none listens or connects.
 import gc
 import os
+import threading
 import unittest
 
 import quickfix as fix
@@ -43,16 +44,21 @@ def sessionID(sender):
 
 
 class App(fix.Application):
-    """With take, keeps a view of each session it is told of, from onCreate."""
+    """With take, keeps a view of each session it is told of, from onCreate. With onCreated, calls it with each
+    session's ID from onCreate, and keeps what it returns in seen."""
 
-    def __init__(self, take=False):
+    def __init__(self, take=False, onCreated=None):
         super().__init__()
         self.take = take
         self.taken = []
+        self.onCreated = onCreated
+        self.seen = []
 
     def onCreate(self, sessionID):
         if self.take:
             self.taken.append(fix.Session.lookupSession(sessionID))
+        if self.onCreated:
+            self.seen.append(self.onCreated(sessionID))
 
     def onLogon(self, sessionID): pass
     def onLogout(self, sessionID): pass
@@ -85,6 +91,30 @@ class CountingLogFactory(fix.LogFactory):
         return log
 
     def destroy(self, log): pass
+
+
+class ProbingLogFactory(CountingLogFactory):
+    """Calls probe from the first destroy, which a delete makes for its first session's log, while its second session
+    is still there; seen is what it returned."""
+
+    def __init__(self):
+        super().__init__()
+        self.probe = None
+        self.seen = None
+
+    def destroy(self, log):
+        probe, self.probe = self.probe, None
+        if probe:
+            self.seen = probe()
+
+
+def elsewhere(call):
+    """What call returns on a thread of its own."""
+    result = []
+    thread = threading.Thread(target=lambda: result.append(call()))
+    thread.start()
+    thread.join()
+    return result[0]
 
 
 def header(sender):
@@ -158,6 +188,68 @@ class TransportViewTestCase(unittest.TestCase):
             del holder
             gc.collect()
             self.assertEnded(live, transport.__name__)
+
+    def test_what_a_transport_has_is_made_until_it_is_deleted(self):
+        gc.collect()
+        before = fix._madeCount()
+        for transport in TRANSPORTS:
+            made = transport(App(), fix.MemoryStoreFactory(), settings(transport, 'VM' + transport.__name__))
+            self.assertGreater(fix._madeCount(), before, transport.__name__)
+            made.close()
+            self.assertEqual(before, fix._madeCount(), transport.__name__)
+            self.assertEqual(0, fix._markedCount(), transport.__name__)
+        for transport in (fix.SocketAcceptor, fix.SocketInitiator):
+            made = transport(App(), fix.MemoryStoreFactory(), settings(transport, 'VMD' + transport.__name__))
+            self.assertGreater(fix._madeCount(), before, transport.__name__)
+            del made
+            gc.collect()
+            self.assertEqual(before, fix._madeCount(), transport.__name__)
+            self.assertEqual(0, fix._markedCount(), transport.__name__)
+
+    def test_what_a_delete_will_free_is_handed_out_only_on_its_thread(self):
+        for transport in TRANSPORTS:
+            name = transport.__name__
+            second = sessionID('VDB' + name)
+            factory = ProbingLogFactory()
+            made = transport(App(), fix.MemoryStoreFactory(), settings(transport, 'VDA' + name, 'VDB' + name), factory)
+            factory.probe = lambda: (fix._markedCount(), fix.Session.lookupSession(second),
+                                     elsewhere(lambda: fix.Session.lookupSession(second)))
+            made.close()
+            marked, own, other = factory.seen
+            self.assertGreater(marked, 0, name)
+            self.assertIsInstance(own, fix.Session, f'{name}: the deleting thread')
+            self.assertEnded(own, name)
+            self.assertIsNone(other, f'{name}: another thread')
+            self.assertEqual(0, fix._markedCount(), name)
+
+    def test_what_a_constructor_is_making_is_handed_out_only_on_its_thread(self):
+        def both(id):
+            return fix.Session.lookupSession(id), elsewhere(lambda: fix.Session.lookupSession(id))
+
+        for transport in TRANSPORTS:
+            name = transport.__name__
+            # VCB exists already, so a transport with VCA and VCB makes VCA and then raises at VCB, freeing VCA.
+            existing, making = 'VCB' + name, 'VCA' + name
+            holder = transport(App(), fix.MemoryStoreFactory(), settings(transport, existing))
+            app = App(onCreated=both)
+            with self.assertRaises(fix.ConfigError, msg=name):
+                transport(app, fix.MemoryStoreFactory(), settings(transport, making, existing))
+            [(own, other)] = app.seen
+            self.assertIsInstance(own, fix.Session, f'{name}: the constructor\'s thread')
+            self.assertEnded(own, name)
+            self.assertIsNone(other, f'{name}: another thread')
+            # One that returns: from then on, what it made is handed out on any thread.
+            app = App(onCreated=both)
+            made = transport(app, fix.MemoryStoreFactory(), settings(transport, making))
+            [(own, other)] = app.seen
+            self.assertIsInstance(own, fix.Session, f'{name}: the constructor\'s thread')
+            self.assertIsNone(other, f'{name}: another thread')
+            view = elsewhere(lambda: fix.Session.lookupSession(sessionID(making)))
+            self.assertEqual(making, view.getSessionID().getSenderCompID().getValue(), name)
+            made.close()
+            self.assertEnded(own, name)
+            self.assertEnded(view, name)
+            holder.close()
 
     def test_a_script_log_is_returned_itself(self):
         # A Log a Python LogFactory made is the script's own object, which outlives the transport: not a view.

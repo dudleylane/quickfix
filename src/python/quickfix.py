@@ -9310,6 +9310,12 @@ def _viewCount():
 def _transportViewCount():
     return _quickfix._transportViewCount()
 
+def _madeCount():
+    return _quickfix._madeCount()
+
+def _markedCount():
+    return _quickfix._markedCount()
+
 def _inCallback():
     return _quickfix._inCallback()
 
