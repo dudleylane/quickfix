@@ -82,8 +82,9 @@ QUICKFIX_RUBY_EXCEPTION
 // GVL too. These classes have no mark function, and the GC frees no object this
 // frame holds. The at_exit hook finds transports through ObjectSpace, and sees
 // either no pointer -- its call raises, and it leaves the transport to its
-// second pass (#224) -- or the finished transport, which it deletes as any
-// other: KeepsArguments then finds no sessions, and pins nothing.
+// second pass (#224) -- or the finished transport, which _destroyTransport
+// refuses until KeepsArguments has made its sessions (CONSTRUCTING in
+// quickfix_ruby.rb), so the hook leaves that one to its second pass too.
 QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SocketAcceptor::SocketAcceptor)
 QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SocketInitiator::SocketInitiator)
 QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SSLSocketAcceptor::SSLSocketAcceptor)
@@ -1963,6 +1964,12 @@ namespace QuickfixOwned
 std::unordered_set<const void *> s_made;
 unsigned long long s_frees = 0;
 std::unordered_map<const void *, unsigned long> s_dying;
+// The marks of s_dying that this thread's deletes made, so that a delete's own callbacks, which run on its thread,
+// tell them from another thread's (Quickfix._dyingElsewhere); and how many deletes destroyTransport has made on this
+// thread, which _destroyTransport compares across its call (Quickfix._deletesMade). Thread-local, as
+// QuickfixConstructions' are: a Ruby thread is one native thread here, not M:N (#277).
+thread_local std::unordered_map<const void *, unsigned long> t_dying;
+thread_local unsigned long long t_deletes = 0;
 
 // Before the GC's free function deletes transport (the unref in ../quickfix.i): its sessions are no longer made, and
 // sessions were freed. Runs no Ruby code.
@@ -2021,7 +2028,8 @@ template <typename Transport> VALUE deleteWithoutGvl(Transport *transport, Quick
 // Qtrue once deleted, Qfalse if refused, Qnil if not deleted after all: withoutGvl skipped the delete (#228), or
 // something was thrown before it began (parked in caught). Either way nothing ran since the object gave up the
 // pointer, so that is undone exactly -- SWIG 4.3.0's release changes DATA_PTR and dfree and nothing else -- and the
-// object owns the transport again.
+// object owns the transport again. A delete made is counted for this thread (QuickfixOwned::t_deletes) before this
+// returns, and no instance variable is set on the object.
 template <typename Transport> VALUE destroyTransport(VALUE object, swig_type_info *type, QuickfixCaught &caught)
 {
   void *pointer = 0;
@@ -2068,17 +2076,17 @@ template <typename Transport> VALUE destroyTransport(VALUE object, swig_type_inf
       return Qnil;
     }
   }
-  rb_ivar_set(object, rb_intern("@quickfixDeleted"), Qtrue);
+  ++QuickfixOwned::t_deletes;
   return Qtrue;
 }
 
 // A delete not made is tried again once the interrupt is delivered, as a wrapper's call is (#228), from the top: what
 // runs meanwhile may have closed the transport or set it running. A raise there leaves the transport undeleted and
 // owned by its object, as any call a raise ends. No object with a destructor lives in these frames across a raise.
-// A delete made marks its object (@quickfixDeleted) before these return. Another thread's Thread#raise or Thread#kill
-// can arrive while the delete runs without the GVL, and Ruby delivers it as the C method returns, before its caller
-// sees the result; _destroyTransport ends the views made meanwhile in an ensure, reading the mark. Unlike a wrapper,
-// these deliver no Thread#kill held from a callback (#147): one that lands in the destructor's goes on at the
+// A delete made is counted for its thread (QuickfixOwned::t_deletes) before these return. Another thread's Thread#raise
+// or Thread#kill can arrive while the delete runs without the GVL, and Ruby delivers it as the C method returns, before
+// its caller sees the result; _destroyTransport ends the views made meanwhile in an ensure, reading the count. Unlike a
+// wrapper, these deliver no Thread#kill held from a callback (#147): one that lands in the destructor's goes on at the
 // thread's next wrapped call, as it did when the delete held the GVL.
 VALUE destroyInitiator(VALUE self, VALUE object)
 {
@@ -2473,15 +2481,19 @@ VALUE quickfixSessionsFreed(VALUE)
   return Qnil;
 }
 
-// Ends one mark (QuickfixOwned::s_dying) of each of the first count addresses, which are all Integers. Never
-// allocates, so never throws.
+// Ends one mark of each of the first count addresses, which are all Integers, for every thread
+// (QuickfixOwned::s_dying) and for this one (t_dying). Never allocates, so never throws.
 static void endDying(VALUE addresses, long count)
 {
   for (long i = 0; i < count; ++i)
   {
-    const auto found = QuickfixOwned::s_dying.find(sessionAt(RARRAY_AREF(addresses, i)));
-    if (found != QuickfixOwned::s_dying.end() && --found->second == 0)
-      QuickfixOwned::s_dying.erase(found);
+    const void *session = sessionAt(RARRAY_AREF(addresses, i));
+    for (auto *marks : {&QuickfixOwned::s_dying, &QuickfixOwned::t_dying})
+    {
+      const auto found = marks->find(session);
+      if (found != marks->end() && --found->second == 0)
+        marks->erase(found);
+    }
   }
 }
 
@@ -2495,7 +2507,8 @@ static void checkAddresses(VALUE addresses)
 
 // Quickfix._dying(addresses): what is at addresses, Integers as _transportAddresses gives them, is what a delete
 // _destroyTransport is making will free, until Quickfix._dyingOver(addresses); each address is marked once more
-// (QuickfixOwned). All or none: running out of memory raises NoMemoryError with nothing marked. Returns true.
+// (QuickfixOwned), for this thread too. All or none: running out of memory raises NoMemoryError with nothing marked.
+// Returns true.
 VALUE quickfixDying(VALUE, VALUE addresses)
 {
   checkAddresses(addresses);
@@ -2505,7 +2518,14 @@ VALUE quickfixDying(VALUE, VALUE addresses)
   try
   {
     for (; marked < count; ++marked)
-      ++QuickfixOwned::s_dying[sessionAt(RARRAY_AREF(addresses, marked))];
+    {
+      // Both entries first, since either may throw; one left new at 0 reads as no mark.
+      const void *session = sessionAt(RARRAY_AREF(addresses, marked));
+      unsigned long &all = QuickfixOwned::s_dying[session];
+      unsigned long &here = QuickfixOwned::t_dying[session];
+      ++all;
+      ++here;
+    }
   }
   catch (...)
   {
@@ -2532,6 +2552,37 @@ VALUE quickfixDyingAt(VALUE, VALUE address)
 {
   const auto found = QuickfixOwned::s_dying.find(sessionAt(address));
   return ULONG2NUM(found == QuickfixOwned::s_dying.end() ? 0 : found->second);
+}
+
+// Quickfix._dyingElsewhere(address): how many of the deletes being made on other threads marked address: all of its
+// marks (Quickfix._dying) but this thread's. Signed, so that a mark of this thread's left behind shows.
+VALUE quickfixDyingElsewhere(VALUE, VALUE address)
+{
+  const void *session = sessionAt(address);
+  const auto all = QuickfixOwned::s_dying.find(session);
+  const auto here = QuickfixOwned::t_dying.find(session);
+  return LL2NUM(static_cast<long long>(all == QuickfixOwned::s_dying.end() ? 0 : all->second) -
+                static_cast<long long>(here == QuickfixOwned::t_dying.end() ? 0 : here->second));
+}
+
+// Quickfix._deletesMade: how many deletes destroyTransport has made on this thread.
+VALUE quickfixDeletesMade(VALUE) { return ULL2NUM(QuickfixOwned::t_deletes); }
+
+// Quickfix._released(transport): whether transport, an Initiator or an Acceptor, has given its C++ object up to a
+// delete (destroyTransport). SWIG's release clears both its pointer and its free function, and only a skipped
+// delete's restore puts them back; a transport whose constructor is running, or raised, has no pointer yet but still
+// its free function. A TypeError for anything else.
+VALUE quickfixReleased(VALUE, VALUE transport)
+{
+  bool isTransport = false;
+  for (swig_type_info *type : {SWIGTYPE_p_FIX__Initiator, SWIGTYPE_p_FIX__Acceptor})
+  {
+    if (type->clientdata && RTEST(rb_obj_is_kind_of(transport, static_cast<swig_class *>(type->clientdata)->klass)))
+      isTransport = true;
+  }
+  if (!isTransport || TYPE(transport) != T_DATA || RTYPEDDATA_P(transport))
+    rb_raise(rb_eTypeError, "Quickfix._released takes an Initiator or an Acceptor");
+  return !DATA_PTR(transport) && !RDATA(transport)->dfree ? Qtrue : Qfalse;
 }
 
 // Quickfix._constructionStarted: a transport's constructor is about to run on this thread (KeepsArguments). Returns
@@ -2858,6 +2909,9 @@ QUICKFIX_RUBY_EXIT_ON_ERROR(FIX::LogFactory::destroy)
   rb_define_module_function(mQuickfix, "_dying", RUBY_METHOD_FUNC(quickfixDying), 1);
   rb_define_module_function(mQuickfix, "_dyingOver", RUBY_METHOD_FUNC(quickfixDyingOver), 1);
   rb_define_module_function(mQuickfix, "_dyingAt", RUBY_METHOD_FUNC(quickfixDyingAt), 1);
+  rb_define_module_function(mQuickfix, "_dyingElsewhere", RUBY_METHOD_FUNC(quickfixDyingElsewhere), 1);
+  rb_define_module_function(mQuickfix, "_deletesMade", RUBY_METHOD_FUNC(quickfixDeletesMade), 0);
+  rb_define_module_function(mQuickfix, "_released", RUBY_METHOD_FUNC(quickfixReleased), 1);
   rb_define_module_function(mQuickfix, "_constructionStarted", RUBY_METHOD_FUNC(quickfixConstructionStarted), 0);
   rb_define_module_function(mQuickfix, "_constructionEnded", RUBY_METHOD_FUNC(quickfixConstructionEnded), 1);
   rb_define_module_function(mQuickfix, "_constructingElsewhere", RUBY_METHOD_FUNC(quickfixConstructingElsewhere), 1);

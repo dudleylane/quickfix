@@ -184,17 +184,17 @@ when 'constructors', 'methods', 'close'
 		peer.close
 
 		# The at_exit hook deletes through the same _closeTransport. Its order over transports is ObjectSpace's, and the
-		# threaded pair closed first would wait out the park, so the pair is marked closed for this pass, which leaves it
-		# the second reactor alone, and unmarked again for the hook at exit.
+		# threaded pair closed first would wait out the park, so this pass leaves the pair alone, and the hook at exit
+		# closes it.
 		reactor, peer = logged_on_reactor(sync, dir, 'HACC', logs)
 		puts "hook_reactor_logged_on=#{reactor.isLoggedOn}"
 		park.call
 		puts "parking_at_hook=#{app.parking}"
 		before = app.calls[:onLogout]
-		[acceptor, initiator].each { |transport| transport.instance_variable_set(:@quickfixClosed, true) }
-		Quickfix._closeAtExit
-		[acceptor, initiator].each { |transport| transport.remove_instance_variable(:@quickfixClosed) }
-		puts "hook_closed=#{reactor.instance_variable_get(:@quickfixClosed) == true}"
+		variables = reactor.instance_variables
+		Quickfix._closeAtExit([acceptor, initiator])
+		puts "hook_closed=#{Quickfix._released(reactor)}"
+		puts "hook_wrote=#{(reactor.instance_variables - variables).sort.join(',')}"
 		puts "hook_onlogout=#{app.calls[:onLogout] - before}"
 		puts "logs_created=#{logs.created}"
 		puts "logs_destroyed=#{logs.destroyed}"
@@ -289,7 +289,6 @@ when 'delete-skips'
 	puts "destroyed=#{Quickfix._destroyAcceptor(reactor)}"
 	puts "destroyed_onlogout=#{app.calls[:onLogout] - before}"
 	puts "method_after_destroy=#{(reactor.isStopped; 'ok') rescue $!.class.name}"
-	reactor.instance_variable_set(:@quickfixClosed, true) # deleted, as close() marks it, so the at_exit hook leaves it
 	peer.close
 
 	reactor, peer = logged_on_reactor(sync, dir, 'RAISED', quiet)

@@ -56,6 +56,25 @@ module Quickfix
 		end
 	end
 
+	# The thread start() runs block() on. It is the transport's @quickfixThread
+	# before block() can run: one whose record raised never runs block(), and the
+	# raise is start()'s. The outcome is handed to the thread from an ensure that
+	# masks itself, as KeepsArguments' does. The thread is made inside the begin,
+	# so an interrupt arriving once it may exist, even before Thread.new returns
+	# it, cannot leave it waiting.
+	def self._startThread(transport)
+		gate = Thread::Queue.new
+		recorded = false
+		begin
+			thread = Thread.new { transport.block if gate.pop }
+			transport.instance_variable_set(:@quickfixThread, thread)
+			recorded = true
+		ensure
+			Thread.handle_interrupt(UNINTERRUPTED) { gate.push(recorded) }
+		end
+		thread
+	end
+
 	# start runs block() on a new thread, which clears m_stop (marking the transport
 	# started) only once it has entered block(). stop() does nothing while the
 	# transport is still marked stopped, so a stop() right after start() would miss
@@ -81,17 +100,17 @@ module Quickfix
 	# below RefusesStopOnSpawner#stop (which super-calls it) for the threaded transports.
 	class Initiator
 		def start
-			@quickfixThread = Thread.new { block() }
+			thread = Quickfix._startThread(self)
 			begin
-				sleep 0.0001 while @quickfixThread.alive? && isStopped
+				sleep 0.0001 while thread.alive? && isStopped
 			rescue RuntimeError => error
 				# A stop() made while block() finishes a poll()-path stop cancels the start (#222): block() returns with
 				# the transport stopped, and a close() on another thread may delete it before this loop sees the thread
 				# end. Then the wait is over; joining the thread reports how block() went. ObjectPreviouslyDeleted is
 				# matched by name: SWIG defines the class only when it first raises one.
-				raise unless error.class.name == 'ObjectPreviouslyDeleted' && @quickfixThread.join(1)
+				raise unless error.class.name == 'ObjectPreviouslyDeleted' && thread.join(1)
 			end
-			@quickfixThread
+			thread
 		end
 
 		alias_method :__quickfix_block, :block
@@ -107,17 +126,17 @@ module Quickfix
 
 	class Acceptor
 		def start
-			@quickfixThread = Thread.new { block() }
+			thread = Quickfix._startThread(self)
 			begin
-				sleep 0.0001 while @quickfixThread.alive? && isStopped
+				sleep 0.0001 while thread.alive? && isStopped
 			rescue RuntimeError => error
 				# A stop() made while block() finishes a poll()-path stop cancels the start (#222): block() returns with
 				# the transport stopped, and a close() on another thread may delete it before this loop sees the thread
 				# end. Then the wait is over; joining the thread reports how block() went. ObjectPreviouslyDeleted is
 				# matched by name: SWIG defines the class only when it first raises one.
-				raise unless error.class.name == 'ObjectPreviouslyDeleted' && @quickfixThread.join(1)
+				raise unless error.class.name == 'ObjectPreviouslyDeleted' && thread.join(1)
 			end
-			@quickfixThread
+			thread
 		end
 
 		alias_method :__quickfix_block, :block
@@ -151,9 +170,6 @@ module Quickfix
 		SESSIONS = ObjectSpace::WeakMap.new # a number => a session's view
 		LOGS = ObjectSpace::WeakMap.new # a number => a transport's log's view
 		OWNERS = ObjectSpace::WeakMap.new # a session's address => its transport
-		# A thread variable: what the deletes the thread is making will free, an
-		# address => how many of them (_destroyTransport).
-		DELETING = :quickfixDeleting
 		# Session.lookupSession as SWIG defines it, before the prepend below.
 		LOOKUP = Session.singleton_class.instance_method(:lookupSession)
 
@@ -170,16 +186,16 @@ module Quickfix
 		# SynchronizedApplication of one -- tells no thread of its sessions, so a
 		# log that looks one up meanwhile gets nil, on its own thread too. So is
 		# the view of what a delete being made will free (Quickfix._dying), unless
-		# this thread is making every such delete (DELETING): the delete's own
-		# callbacks run on it. No transport is deleted while its constructor runs
-		# (_destroyTransport), so what a delete frees is made and owned, unless
-		# the constructor's ensure raised before it made them. In this order: the
-		# view is kept first; whether its session is made is read before OWNERS,
-		# as constructed writes OWNERS, then Quickfix._made, then walks SESSIONS;
-		# whether it will be freed after the view is kept, as _destroyTransport
-		# marks it, then ends the views; and whether a constructor elsewhere may
-		# be making it after made and OWNERS, as KeepsArguments counts a
-		# constructor out only once its sessions are made, or freed and the free
+		# this thread is making every such delete (Quickfix._dyingElsewhere): the
+		# delete's own callbacks run on it. No transport is deleted while its
+		# constructor runs (_destroyTransport), so what a delete frees is made and
+		# owned, unless the constructor's ensure raised before it made them. In
+		# this order: the view is kept first; whether its session is made is read
+		# before OWNERS, as constructed writes OWNERS, then Quickfix._made, then
+		# walks SESSIONS; whether it will be freed after the view is kept, as
+		# _destroyTransport marks it, then ends the views; and whether a constructor
+		# elsewhere may be making it after made and OWNERS, as KeepsArguments counts
+		# a constructor out only once its sessions are made, or freed and the free
 		# counted.
 		def self.keep(view, owner, views)
 			address = view && Quickfix._viewAddress(view)
@@ -187,9 +203,9 @@ module Quickfix
 			views[Quickfix._viewNumber] = view
 			made = owner.nil? && Quickfix._madeSession(address)
 			owner ||= OWNERS[address]
+			# _dyingElsewhere only of a session marked at all: a lookup's common path makes one call.
 			dying = Quickfix._dyingAt(address)
-			mine = dying > 0 && Thread.current.thread_variable_get(DELETING)
-			dying -= mine[address] if mine
+			dying = Quickfix._dyingElsewhere(address) if dying > 0
 			if dying > 0 || (!owner && (made || Quickfix._constructingElsewhere(address)))
 				Quickfix._endView(view)
 				return nil
@@ -239,14 +255,18 @@ module Quickfix
 
 		# A transport made: its sessions' views keep it from now on, and so do the
 		# ones onCreate handed out before it existed. Its sessions are made
-		# (Quickfix._made) once OWNERS has them.
+		# (Quickfix._made) once OWNERS has them. A view whose owner cannot be set
+		# cannot hold the transport, and is ended; the write itself is the test.
 		def self.constructed(transport, sessions)
 			mine = sessions.to_h { |address| [address, true] }
 			sessions.each { |address| OWNERS[address] = transport }
 			Quickfix._made(sessions)
 			SESSIONS.each_value do |view|
-				if mine[Quickfix._viewAddress(view)] && !view.instance_variable_get(:@quickfixOwner)
+				next unless mine[Quickfix._viewAddress(view)] && !view.instance_variable_get(:@quickfixOwner)
+				begin
 					view.instance_variable_set(:@quickfixOwner, transport)
+				rescue FrozenError
+					Quickfix._endView(view)
 				end
 			end
 		end
@@ -254,27 +274,35 @@ module Quickfix
 
 	# An initiator or acceptor holds C++ references to the application, store
 	# factory, settings and log factory it was made with, so they must live as
-	# long as it does: keep them on the Ruby object, whichever class made it
-	# (#107). Kept there, they still went in the same GC as the transport, in any
-	# order, and its destructor used its store and log factories (#201): those
-	# are pinned from C++ too, until its C++ object is deleted. And its views
-	# (TransportViews): in ensure, so that a kill landing once the transport
-	# exists still gives them their owner. A transport that exists has a
-	# session; one whose constructor raised has none. The constructor counts as
-	# running (Quickfix._constructionStarted), and the transport as constructing
-	# (@quickfixConstructing), from before super until the ensure has done that,
-	# or has raised trying (Quickfix._constructionEnded). _destroyTransport
-	# refuses a transport still constructing: from its C++ constructor's return
-	# another thread can reach it, through ObjectSpace as the exit hook does,
-	# and the mask defers interrupts, not other threads. The ensure masks
-	# itself, as _destroyTransport's does, so an interrupt arriving meanwhile
-	# waits for it; super keeps the caller's mask.
+	# long as it does: keep them on the Ruby object, from before super, whichever
+	# class made it (#107). Kept there, they still went in the same GC as the
+	# transport, in any order, and its destructor used its store and log
+	# factories (#201): those are pinned from C++ too, until its C++ object is
+	# deleted. And its views (TransportViews): in ensure, so that a kill landing
+	# once the transport exists still gives them their owner. A transport that
+	# exists has a session; one whose constructor raised has none. The
+	# constructor counts as running (Quickfix._constructionStarted), and the
+	# transport as constructing (CONSTRUCTING), from before super until the
+	# ensure has done that, or has raised trying (Quickfix._constructionEnded).
+	# _destroyTransport refuses a transport still constructing: from its C++
+	# constructor's return another thread can reach it, through ObjectSpace as
+	# the exit hook does, and the mask defers interrupts, not other threads. The
+	# ensure masks itself, as _destroyTransport's does, so an interrupt arriving
+	# meanwhile waits for it; super keeps the caller's mask. Once super has begun,
+	# nothing is written to the transport but start()'s record of its thread,
+	# whose refusal refuses the start (Quickfix._startThread): what the binding
+	# keeps of it from then on is in C++ or in this file's module tables.
 	module KeepsArguments
+		# The transports whose constructors are running, by identity, so that what
+		# a transport says of itself plays no part.
+		CONSTRUCTING = {}.compare_by_identity
+
 		def initialize(*args)
 			@quickfixCloseMutex = Thread::Mutex.new # serialises #close (#207)
+			@quickfixArguments = args
 			told = nil
 			Thread.handle_interrupt(UNINTERRUPTED) do
-				@quickfixConstructing = true
+				CONSTRUCTING[self] = true
 				told = Quickfix._constructionStarted
 			end
 			super
@@ -285,13 +313,12 @@ module Quickfix
 					TransportViews.sessionsFreed
 					TransportViews.endDangling
 				else
-					@quickfixArguments = args
 					Quickfix.send(is_a?(Initiator) ? :_quickfixPinInitiator : :_quickfixPinAcceptor, self, args[1], args[3])
 					TransportViews.constructed(self, sessions)
 				end
 			ensure
+				CONSTRUCTING.delete(self)
 				Quickfix._constructionEnded(told) if told
-				@quickfixConstructing = false
 			end
 		end
 	end
@@ -352,51 +379,47 @@ module Quickfix
 	# block() or poll() is still running: false then. The views of what its
 	# destructor frees are ended before it runs, and again after, since a Ruby store
 	# or log factory runs inside it (#197). From before the first end until this
-	# returns, what it will free is marked (Quickfix._dying), and so is it for this
-	# thread (TransportViews::DELETING), whose views of it alone are kept meanwhile
-	# (TransportViews.keep).
+	# returns, what it will free is marked (Quickfix._dying), for this thread too,
+	# whose views of it alone are kept meanwhile (TransportViews.keep).
 	#
 	# The delete runs without the GVL (#267), so another thread's Thread#raise or
 	# Thread#kill can arrive while it runs, and Ruby delivers it as _destroyAcceptor
-	# returns, before destroyed is set. So the second end is in an ensure, which reads
-	# the mark a delete made leaves (@quickfixDeleted), and masks itself against a
-	# further interrupt. Only a transport deleted lets its sessions' owners go; one
-	# whose delete was refused lives on. The marks are ended however this returns. A
-	# deleted transport is closed: a second close() returns. The delete itself is not
-	# masked: its callbacks keep the caller's mask, as under poll(), so one that never
-	# returns can still be killed, at exit too.
+	# returns, before destroyed is set. So the second end is in an ensure, which
+	# masks itself against a further interrupt and asks whether this call's delete
+	# was made: the transport has given its pointer up (Quickfix._released), and
+	# this thread has made a delete since the call began (Quickfix._deletesMade,
+	# which a delete counts before it returns). Another thread's delete of it
+	# changes only the first; a delete of another transport that a trap handler or
+	# a finalizer makes on this thread meanwhile, only the second. Only a transport
+	# deleted lets its sessions' owners go; one whose delete was refused lives on.
+	# The marks are ended however this returns. A deleted transport is closed: a
+	# second close() returns. The delete itself is not masked: its callbacks keep
+	# the caller's mask, as under poll(), so one that never returns can still be
+	# killed, at exit too.
 	def self._destroyTransport(transport)
 		initiator = transport.is_a?(Initiator)
-		return false if transport.instance_variable_get(:@quickfixConstructing)
+		return false if KeepsArguments::CONSTRUCTING.key?(transport)
 		return false if Quickfix.send(initiator ? :_initiatorBlocking : :_acceptorBlocking, transport)
 		addresses = Quickfix._transportAddresses(transport)
 		sessions = Quickfix._sessionAddresses(transport)
-		mine = Thread.current.thread_variable_get(TransportViews::DELETING) ||
-			Thread.current.thread_variable_set(TransportViews::DELETING, Hash.new(0))
+		deletes = Quickfix._deletesMade
 		destroyed = nil
 		dying = false
 		begin
-			Thread.handle_interrupt(UNINTERRUPTED) do
-				dying = Quickfix._dying(addresses)
-				addresses.each { |address| mine[address] += 1 }
-			end
+			Thread.handle_interrupt(UNINTERRUPTED) { dying = Quickfix._dying(addresses) }
 			TransportViews.endAt(addresses)
 			destroyed = Quickfix.send(initiator ? :_destroyInitiator : :_destroyAcceptor, transport)
 		ensure
 			Thread.handle_interrupt(UNINTERRUPTED) do
-				if transport.instance_variable_get(:@quickfixDeleted)
+				if Quickfix._deletesMade != deletes && Quickfix._released(transport)
 					TransportViews.sessionsFreed
 					TransportViews.endAt(addresses)
 					sessions.each do |address|
 						TransportViews::OWNERS[address] = nil if TransportViews::OWNERS[address].equal?(transport)
 					end
-					transport.instance_variable_set(:@quickfixClosed, true)
 				end
 			ensure
-				if dying
-					addresses.each { |address| mine.delete(address) if (mine[address] -= 1) <= 0 }
-					Quickfix._dyingOver(addresses)
-				end
+				Quickfix._dyingOver(addresses) if dying
 			end
 		end
 		destroyed
@@ -424,9 +447,9 @@ module Quickfix
 		deadline = Time.now + timeout
 		sleep 0.05 while Quickfix.send(blocking, transport) && Time.now < deadline
 		return :running if Quickfix.send(blocking, transport)
-		# _destroyTransport refuses (returns false) if the transport is blocking again or its pointer is
-		# already gone, so it was not deleted here: report :running rather than let #close mark a live
-		# transport closed, which would make the at_exit hook skip it and free it out of order (#105).
+		# _destroyTransport refuses (returns false) if the transport is constructing or blocking again, or
+		# if its pointer is already gone, so it was not deleted here: report :running, so that #close
+		# raises rather than return as though it had closed a live transport.
 		return :running unless Quickfix._destroyTransport(transport)
 		failure || :destroyed
 	end
@@ -482,10 +505,9 @@ module Quickfix
 					"would delete the transport under the callback's own stack. Close it from another thread."
 			end
 			@quickfixCloseMutex.synchronize do
-				return if @quickfixClosed
+				return if Quickfix._released(self)
 				result = Quickfix._closeTransport(self, timeout)
 				raise "#{self.class}#close: the transport is still running after #{timeout} s" if result == :running
-				@quickfixClosed = true
 				raise result if result.is_a?(Exception) # start had failed (#123); deleted first, reported now
 			end
 			nil
@@ -499,8 +521,9 @@ module Quickfix
 	# that, while they are all alive: close each one not already closed, through the
 	# same _closeTransport #close uses -- but swallowing a failed start's error
 	# (#123), which #close reports and a script can override, and which must not stop
-	# the exit hook from closing the rest. One deleted is marked closed, as #close
-	# marks it, so a later pass leaves it alone.
+	# the exit hook from closing the rest. One deleted has given its pointer up
+	# (Quickfix._released), so a later pass leaves it alone, as a second #close
+	# returns.
 	#
 	# The hook cannot close a transport whose callback is still running -- one that
 	# will not return, under block() or poll(): it can only wait, and then leave it.
@@ -519,13 +542,13 @@ module Quickfix
 		@exitTimeout = seconds
 	end
 
-	def self._closeAtExit
+	# leave: transports this pass leaves alone; a test seam.
+	def self._closeAtExit(leave = [])
 		[Initiator, Acceptor].each do |kind|
 			ObjectSpace.each_object(kind).to_a.each do |transport|
-				next if transport.instance_variable_get(:@quickfixClosed)
 				begin
-					result = Quickfix._closeTransport(transport, @exitTimeout)
-					transport.instance_variable_set(:@quickfixClosed, true) unless result == :running
+					next if Quickfix._released(transport) || leave.any? { |each| each.equal?(transport) }
+					Quickfix._closeTransport(transport, @exitTimeout)
 				rescue StandardError
 				end
 			end
@@ -546,30 +569,34 @@ module Quickfix
 	class ThreadedSSLSocketAcceptor < ThreadedSSLSocketAcceptorBase; end
 
 	class SocketInitiator < SocketInitiatorBase
+		# Kept before super, as KeepsArguments keeps its own: once super has begun,
+		# nothing is written to the transport but start()'s record of its thread.
 		def initialize( application, storeFactory, settings, logFactory = nil )
+			@application = application;
+			@storeFactory = storeFactory;
+			@settings = settings;
+			@logFactory = logFactory
 			if( logFactory == nil )
 				super( application, storeFactory, settings )
 			else
 				super( application, storeFactory, settings, logFactory )
 			end
-			@application = application;
-			@storeFactory = storeFactory;
-			@settings = settings;
-			@logFactory = logFactory
 		end
 	end
 
 	class SocketAcceptor < SocketAcceptorBase
+		# Kept before super, as KeepsArguments keeps its own: once super has begun,
+		# nothing is written to the transport but start()'s record of its thread.
 		def initialize( application, storeFactory, settings, logFactory = nil )
+			@application = application;
+			@storeFactory = storeFactory;
+			@settings = settings;
+			@logFactory = logFactory
 			if( logFactory == nil )
 				super( application, storeFactory, settings )
 			else
 				super( application, storeFactory, settings, logFactory )
 			end
-			@application = application;
-			@storeFactory = storeFactory;
-			@settings = settings;
-			@logFactory = logFactory
 		end
 	end
 end

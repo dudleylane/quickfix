@@ -74,6 +74,7 @@ class HeldMutexTestCase < Test::Unit::TestCase
 		assert_equal('true', lines['hook_reactor_logged_on'], output)
 		assert_equal('true', lines['parking_at_hook'], output)
 		assert_equal('true', lines['hook_closed'], output)
+		assert_equal('', lines['hook_wrote'], output)
 		assert_equal('1', lines['hook_onlogout'], output)
 		assert_operator(lines['logs_created'].to_i, :>, 0, output)
 		assert_equal(lines['logs_created'], lines['logs_destroyed'], output)

@@ -207,17 +207,20 @@ class TransportViewTestCase < Test::Unit::TestCase
 			assert(addresses.include?(address), short(transport))
 			assert_equal(0, Quickfix._dyingAt(address), short(transport))
 			factory.probe = lambda do
-				[Quickfix._dyingAt(address), Quickfix::Session.lookupSession(second),
+				[Quickfix._dyingAt(address), Quickfix._dyingElsewhere(address),
+				 Thread.new { Quickfix._dyingElsewhere(address) }.value, Quickfix::Session.lookupSession(second),
 				 Thread.new { Quickfix::Session.lookupSession(second) }.value]
 			end
 			assert(Quickfix._destroyTransport(made), short(transport))
-			dying, own, other = factory.seen
+			dying, here, there, own, other = factory.seen
 			assert_equal(1, dying, short(transport))
+			assert_equal(0, here, "#{short(transport)}: elsewhere, from the deleting thread")
+			assert_equal(1, there, "#{short(transport)}: elsewhere, from another thread")
 			assert(owner(own).equal?(made), "#{short(transport)}: the deleting thread's")
 			assert_ended(own, short(transport))
 			assert_nil(other, "#{short(transport)}: another thread's")
 			assert(addresses.all? { |each| Quickfix._dyingAt(each).zero? }, short(transport))
-			assert_empty(Thread.current.thread_variable_get(Quickfix::TransportViews::DELETING).to_h, short(transport))
+			assert(addresses.all? { |each| Quickfix._dyingElsewhere(each).zero? }, short(transport))
 		end
 	end
 
@@ -251,7 +254,7 @@ class TransportViewTestCase < Test::Unit::TestCase
 			RaisingEndAt.countdown = countdown
 			assert_raise(RaisingEndAt::Raised, countdown.to_s) { Quickfix._destroyTransport(made) }
 			assert(addresses.all? { |address| Quickfix._dyingAt(address).zero? }, countdown.to_s)
-			assert_empty(Thread.current.thread_variable_get(Quickfix::TransportViews::DELETING).to_h, countdown.to_s)
+			assert(addresses.all? { |address| Quickfix._dyingElsewhere(address).zero? }, countdown.to_s)
 			view = Quickfix::Session.lookupSession(sessionID(sender))
 			if countdown == 1
 				assert(owner(view).equal?(made), countdown.to_s)
@@ -475,6 +478,7 @@ class TransportViewTestCase < Test::Unit::TestCase
 			begin
 				made = HeldConstruction.held.pop(timeout: 30)
 				assert_not_nil(made, "#{name}: the constructor was not held")
+				assert(Quickfix::KeepsArguments::CONSTRUCTING.key?(made), name)
 				assert_false(Quickfix._destroyTransport(made), "#{name}: deleted while constructing")
 				assert_nil(Quickfix::Session.lookupSession(sessionID(sender)), "#{name}: handed out while constructing")
 			ensure
@@ -482,6 +486,7 @@ class TransportViewTestCase < Test::Unit::TestCase
 			end
 			assert(constructing.value.equal?(made), name)
 			assert_equal([0, 0, 0], Quickfix._constructions, name)
+			assert_false(Quickfix::KeepsArguments::CONSTRUCTING.key?(made), name)
 			view = Quickfix::Session.lookupSession(sessionID(sender))
 			assert(owner(view).equal?(made), name)
 			assert(Quickfix._destroyTransport(made), name)
@@ -519,9 +524,141 @@ class TransportViewTestCase < Test::Unit::TestCase
 			                             settings(Quickfix::SocketAcceptor, 'VEA', 'VEB'))
 		end
 		assert_equal([0, 0, 0], Quickfix._constructions)
+		assert_empty(Quickfix::KeepsArguments::CONSTRUCTING)
 		assert(Quickfix._destroyTransport(holder))
 	ensure
 		RaisingEndDangling.armed = false
+	end
+
+	def self.variables(object)
+		object.instance_variables.to_h { |name| [name, object.instance_variable_get(name)] }
+	end
+
+	def assert_same_variables(before, after, message)
+		assert_equal(before.keys.sort, after.keys.sort, message)
+		before.each { |name, value| assert(after[name].equal?(value), "#{message}: #{name}") }
+	end
+
+	# What the binding keeps of a transport from its constructor's super on, and of the thread deleting it, is kept
+	# elsewhere: closing it changes neither.
+	def test_close_leaves_the_transport_and_its_thread_as_they_were
+		TRANSPORTS.each_with_index do |transport, i|
+			made = transport.new(App.new, Quickfix::MemoryStoreFactory.new, settings(transport, "VCL#{i}"))
+			before = TransportViewTestCase.variables(made)
+			# On a thread of its own, so that its variables are this test's alone.
+			variables = Thread.new do
+				made.close
+				Thread.current.thread_variables
+			end.value
+			assert_same_variables(before, TransportViewTestCase.variables(made), short(transport))
+			assert_empty(variables, short(transport))
+			assert_nil(made.close, "#{short(transport)}: closed again")
+		end
+	end
+
+	# From onCreate, keeps the instance variables of what made returns, once.
+	class SnapshotApp < App
+		attr_reader :snapshot
+
+		def initialize(&made)
+			super()
+			@made = made
+		end
+
+		def onCreate(sessionID)
+			@snapshot ||= TransportViewTestCase.variables(@made.call)
+		end
+	end
+
+	def test_a_transport_has_what_it_keeps_before_its_sessions_are_made
+		TRANSPORTS.each_with_index do |transport, i|
+			made = nil
+			# Hands itself out before super, as a subclass can.
+			subclass = Class.new(transport) do
+				define_method(:initialize) do |*args|
+					made = self
+					super(*args)
+				end
+			end
+			app = SnapshotApp.new { made }
+			assert(subclass.new(app, Quickfix::MemoryStoreFactory.new, settings(transport, "VKP#{i}")).equal?(made))
+			assert_not_nil(app.snapshot, short(transport))
+			assert_same_variables(app.snapshot, TransportViewTestCase.variables(made), short(transport))
+			assert(Quickfix._destroyTransport(made), short(transport))
+		end
+	end
+
+	# Calls the block it was armed with from the next TransportViews.endAt, once, then goes on.
+	module HookedEndAt
+		class << self
+			attr_accessor :hook
+		end
+
+		def endAt(addresses)
+			hook, HookedEndAt.hook = HookedEndAt.hook, nil
+			hook&.call
+			super
+		end
+	end
+	Quickfix::TransportViews.singleton_class.prepend(HookedEndAt)
+
+	def test_a_refused_delete_claims_none_this_thread_made_meanwhile
+		# The first delete is refused in C++, as block() starts during the call; meanwhile this thread deletes second.
+		first = Quickfix::SocketInitiator.new(App.new, Quickfix::MemoryStoreFactory.new,
+											  settings(Quickfix::SocketInitiator, 'VRF'))
+		second = Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
+											  settings(Quickfix::SocketAcceptor, 'VRS'))
+		blocker = nil
+		deleted = nil
+		HookedEndAt.hook = lambda do
+			blocker = Thread.new { first.block }
+			sleep 0.01 until Quickfix._initiatorBlocking(first) || !blocker.alive?
+			deleted = Quickfix._destroyTransport(second)
+		end
+		assert_false(Quickfix._destroyTransport(first))
+		assert(deleted, 'the second delete')
+		assert(Quickfix._initiatorBlocking(first), 'block() ran')
+		view = Quickfix::Session.lookupSession(sessionID('VRF'))
+		assert(owner(view).equal?(first))
+	ensure
+		HookedEndAt.hook = nil
+		first.stop if first && !Quickfix._released(first)
+		blocker&.join(30)
+		Quickfix._destroyTransport(first) if first && !Quickfix._released(first)
+	end
+
+	# Raises once, armed, as Thread.new returns the thread it made, where an interrupt can arrive.
+	module RaisingThreadNew
+		class Raised < StandardError; end
+
+		class << self
+			attr_accessor :armed, :made
+		end
+
+		def new(...)
+			thread = super(...)
+			return thread unless RaisingThreadNew.armed
+			RaisingThreadNew.armed = false
+			RaisingThreadNew.made = thread
+			raise Raised
+		end
+	end
+	Thread.singleton_class.prepend(RaisingThreadNew)
+
+	def test_a_start_that_raises_as_its_thread_is_made_leaves_no_thread
+		# An initiator's block() runs until stopped, its connects refused: a thread that ran it would not end.
+		made = Quickfix::SocketInitiator.new(App.new, Quickfix::MemoryStoreFactory.new,
+		                                     settings(Quickfix::SocketInitiator, 'VSTN'))
+		RaisingThreadNew.armed = true
+		assert_raise(RaisingThreadNew::Raised) { made.start }
+		assert_not_nil(RaisingThreadNew.made)
+		assert(RaisingThreadNew.made.join(5), 'the thread start() made has ended')
+		assert(made.isStopped)
+		assert_nil(made.instance_variable_get(:@quickfixThread))
+	ensure
+		RaisingThreadNew.armed = false
+		RaisingThreadNew.made = nil
+		made&.close
 	end
 
 	def test_a_script_log_is_reached_through_a_view
