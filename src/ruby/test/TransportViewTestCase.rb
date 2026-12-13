@@ -316,6 +316,214 @@ class TransportViewTestCase < Test::Unit::TestCase
 		end
 	end
 
+	# From onCreate, looks the session up on its own thread, and on another, where it also registers it, and keeps what
+	# each returned or raised.
+	class BothThreadsApp < App
+		attr_reader :seen
+
+		def initialize
+			super()
+			@seen = []
+		end
+
+		def onCreate(sessionID)
+			@seen << [lookup(sessionID), *Thread.new { [lookup(sessionID), register(sessionID)] }.value]
+		end
+
+		def lookup(sessionID)
+			Quickfix::Session.lookupSession(sessionID)
+		rescue StandardError => e
+			e
+		end
+
+		def register(sessionID)
+			Quickfix::Session.registerSession(sessionID)
+		rescue StandardError => e
+			e
+		end
+	end
+
+	def test_what_a_constructor_is_making_is_handed_out_only_on_its_thread
+		TRANSPORTS.each do |transport|
+			name = short(transport)
+			# VCB exists already, so a transport with VCA and VCB makes VCA and then raises at VCB, freeing VCA.
+			existing = "VCB#{name}"
+			making = "VCA#{name}"
+			holder = transport.new(App.new, Quickfix::MemoryStoreFactory.new, settings(transport, existing))
+			app = BothThreadsApp.new
+			assert_raise(Quickfix::ConfigError, name) do
+				transport.new(app, Quickfix::MemoryStoreFactory.new, settings(transport, making, existing))
+			end
+			assert_equal(1, app.seen.size, name)
+			own, other, registered = app.seen[0]
+			assert_kind_of(Quickfix::Session, own, "#{name}: the constructor's thread")
+			assert_ended(own, name)
+			assert_nil(other, "#{name}: another thread")
+			assert_nil(registered, "#{name}: registered on another thread")
+			assert_equal([0, 0, 0], Quickfix._constructions, name)
+			# One that returns: from then on, what it made is handed out on any thread, and was not registered meanwhile.
+			app = BothThreadsApp.new
+			made = transport.new(app, Quickfix::MemoryStoreFactory.new, settings(transport, making))
+			assert_equal(1, app.seen.size, name)
+			own, other, registered = app.seen[0]
+			assert(owner(own).equal?(made), "#{name}: the constructor's thread")
+			assert_nil(other, "#{name}: another thread")
+			assert_nil(registered, "#{name}: registered on another thread")
+			assert_false(Quickfix::Session.isSessionRegistered(sessionID(making)), "#{name}: left registered")
+			assert_equal([0, 0, 0], Quickfix._constructions, name)
+			view = Thread.new { Quickfix::Session.lookupSession(sessionID(making)) }.value
+			assert(owner(view).equal?(made), name)
+			assert(Quickfix._destroyTransport(made), name)
+			assert_ended(own, name)
+			assert_ended(view, name)
+			assert(Quickfix._destroyTransport(holder), name)
+		end
+	end
+
+	# From onCreate, looks up each sender's session, and keeps what it found or what the lookup raised.
+	class LookingApp < App
+		attr_reader :seen
+
+		def initialize(*senders)
+			super()
+			@senders = senders
+			@seen = []
+		end
+
+		def onCreate(sessionID)
+			@seen << @senders.map do |sender|
+				Quickfix::Session.lookupSession(Quickfix::SessionID.new('FIX.4.2', sender, 'TV'))
+			rescue StandardError => e
+				e
+			end
+		end
+	end
+
+	# From onCreate, has make called on another thread, and keeps what it returned or raised.
+	class MakingApp < App
+		attr_reader :made
+
+		def initialize(&make)
+			super()
+			@make = make
+			@made = []
+		end
+
+		def onCreate(sessionID)
+			@made << Thread.new { @make.call }.value
+		rescue StandardError => e
+			@made << e
+		end
+	end
+
+	def test_what_a_constructor_is_making_is_not_handed_out_to_another
+		TRANSPORTS.each do |transport|
+			name = short(transport)
+			making = "VXA#{name}"
+			other = "VXB#{name}"
+			# While transport makes VXA, another thread makes a SocketInitiator with VXB, whose onCreate looks up both.
+			looking = LookingApp.new(making, other)
+			app = MakingApp.new do
+				Quickfix::SocketInitiator.new(looking, Quickfix::MemoryStoreFactory.new,
+				                              settings(Quickfix::SocketInitiator, other))
+			end
+			made = transport.new(app, Quickfix::MemoryStoreFactory.new, settings(transport, making))
+			assert_equal(1, app.made.size, name)
+			second = app.made[0]
+			assert_kind_of(Quickfix::SocketInitiator, second, name)
+			assert_equal(1, looking.seen.size, name)
+			theirs, its = looking.seen[0]
+			assert_nil(theirs, "#{name}: the other constructor's session")
+			assert(owner(its).equal?(second), "#{name}: its own session")
+			assert_equal([0, 0, 0], Quickfix._constructions, name)
+			assert(Quickfix._destroyTransport(second), name)
+			assert(Quickfix._destroyTransport(made), name)
+			assert_ended(its, name)
+		end
+	end
+
+	# Holds the thread set here at the next Quickfix._sessionAddresses it calls, once: in a transport's constructor, once
+	# C++ has made the transport and before its sessions are made in Ruby. Hands the transport over through held, and
+	# waits for release.
+	module HeldConstruction
+		class << self
+			attr_accessor :thread, :held, :release
+		end
+
+		def _sessionAddresses(transport)
+			if HeldConstruction.thread.equal?(Thread.current)
+				HeldConstruction.thread = nil
+				HeldConstruction.held << transport
+				HeldConstruction.release.pop
+			end
+			super
+		end
+	end
+	Quickfix.singleton_class.prepend(HeldConstruction)
+
+	def test_a_transport_is_not_deleted_until_its_constructor_is_done
+		TRANSPORTS.each do |transport|
+			name = short(transport)
+			sender = "VD#{name}"
+			HeldConstruction.held = Queue.new
+			HeldConstruction.release = Queue.new
+			constructing = Thread.new do
+				HeldConstruction.thread = Thread.current
+				transport.new(App.new, Quickfix::MemoryStoreFactory.new, settings(transport, sender))
+			end
+			made = nil
+			begin
+				made = HeldConstruction.held.pop(timeout: 30)
+				assert_not_nil(made, "#{name}: the constructor was not held")
+				assert_false(Quickfix._destroyTransport(made), "#{name}: deleted while constructing")
+				assert_nil(Quickfix::Session.lookupSession(sessionID(sender)), "#{name}: handed out while constructing")
+			ensure
+				HeldConstruction.release << true
+			end
+			assert(constructing.value.equal?(made), name)
+			assert_equal([0, 0, 0], Quickfix._constructions, name)
+			view = Quickfix::Session.lookupSession(sessionID(sender))
+			assert(owner(view).equal?(made), name)
+			assert(Quickfix._destroyTransport(made), name)
+			assert_ended(view, name)
+		end
+	ensure
+		HeldConstruction.thread = nil
+	end
+
+	# Raises Raised from the next TransportViews.endDangling, once.
+	module RaisingEndDangling
+		class Raised < StandardError; end
+
+		class << self
+			attr_accessor :armed
+		end
+
+		def endDangling
+			if RaisingEndDangling.armed
+				RaisingEndDangling.armed = false
+				raise Raised
+			end
+			super
+		end
+	end
+	Quickfix::TransportViews.singleton_class.prepend(RaisingEndDangling)
+
+	def test_nothing_is_left_constructing_when_a_constructors_end_raises
+		# VEB exists already, so a transport with VEA and VEB raises at VEB, and its ensure ends VEA's views.
+		holder = Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
+		                                      settings(Quickfix::SocketAcceptor, 'VEB'))
+		RaisingEndDangling.armed = true
+		assert_raise(RaisingEndDangling::Raised) do
+			Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
+			                             settings(Quickfix::SocketAcceptor, 'VEA', 'VEB'))
+		end
+		assert_equal([0, 0, 0], Quickfix._constructions)
+		assert(Quickfix._destroyTransport(holder))
+	ensure
+		RaisingEndDangling.armed = false
+	end
+
 	def test_a_script_log_is_reached_through_a_view
 		# The engine's Log for a Ruby one is an adapter, which the transport frees: getLog's view of it ends, and the
 		# script's own Log is untouched.

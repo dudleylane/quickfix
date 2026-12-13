@@ -161,13 +161,26 @@ module Quickfix
 		# the session's transport if none is given. A proxy that owns its object,
 		# such as a script's own Log, is not a view. With no owner given, the view
 		# of a session made (Quickfix._made) whose transport OWNERS then does not
-		# have is ended, and nil returned. So is the view of what a delete being
-		# made will free (Quickfix._dying), unless this thread is making every
-		# such delete (DELETING): the delete's own callbacks run on it. In this
-		# order: the view is kept first; whether its session is made is read
-		# before OWNERS, as constructed writes OWNERS, then Quickfix._made, then
-		# walks SESSIONS; and whether it will be freed last, as _destroyTransport
-		# marks it, then ends the views.
+		# have is ended, and nil returned. So is the view of a session neither made
+		# nor owned while a transport's constructor runs (KeepsArguments), unless
+		# onCreate was told of it on this thread, by a constructor running here
+		# (Quickfix._constructingElsewhere): onCreate runs on the thread that called
+		# the constructor, before its transport has its sessions. A constructor
+		# whose application is not the script's -- a NullApplication, or a
+		# SynchronizedApplication of one -- tells no thread of its sessions, so a
+		# log that looks one up meanwhile gets nil, on its own thread too. So is
+		# the view of what a delete being made will free (Quickfix._dying), unless
+		# this thread is making every such delete (DELETING): the delete's own
+		# callbacks run on it. No transport is deleted while its constructor runs
+		# (_destroyTransport), so what a delete frees is made and owned, unless
+		# the constructor's ensure raised before it made them. In this order: the
+		# view is kept first; whether its session is made is read before OWNERS,
+		# as constructed writes OWNERS, then Quickfix._made, then walks SESSIONS;
+		# whether it will be freed after the view is kept, as _destroyTransport
+		# marks it, then ends the views; and whether a constructor elsewhere may
+		# be making it after made and OWNERS, as KeepsArguments counts a
+		# constructor out only once its sessions are made, or freed and the free
+		# counted.
 		def self.keep(view, owner, views)
 			address = view && Quickfix._viewAddress(view)
 			return view unless address
@@ -177,7 +190,7 @@ module Quickfix
 			dying = Quickfix._dyingAt(address)
 			mine = dying > 0 && Thread.current.thread_variable_get(DELETING)
 			dying -= mine[address] if mine
-			if dying > 0 || (!owner && made)
+			if dying > 0 || (!owner && (made || Quickfix._constructingElsewhere(address)))
 				Quickfix._endView(view)
 				return nil
 			end
@@ -247,20 +260,38 @@ module Quickfix
 	# are pinned from C++ too, until its C++ object is deleted. And its views
 	# (TransportViews): in ensure, so that a kill landing once the transport
 	# exists still gives them their owner. A transport that exists has a
-	# session; one whose constructor raised has none.
+	# session; one whose constructor raised has none. The constructor counts as
+	# running (Quickfix._constructionStarted), and the transport as constructing
+	# (@quickfixConstructing), from before super until the ensure has done that,
+	# or has raised trying (Quickfix._constructionEnded). _destroyTransport
+	# refuses a transport still constructing: from its C++ constructor's return
+	# another thread can reach it, through ObjectSpace as the exit hook does,
+	# and the mask defers interrupts, not other threads. The ensure masks
+	# itself, as _destroyTransport's does, so an interrupt arriving meanwhile
+	# waits for it; super keeps the caller's mask.
 	module KeepsArguments
 		def initialize(*args)
 			@quickfixCloseMutex = Thread::Mutex.new # serialises #close (#207)
+			told = nil
+			Thread.handle_interrupt(UNINTERRUPTED) do
+				@quickfixConstructing = true
+				told = Quickfix._constructionStarted
+			end
 			super
 		ensure
-			sessions = Quickfix._sessionAddresses(self)
-			if sessions.empty?
-				TransportViews.sessionsFreed
-				TransportViews.endDangling
-			else
-				@quickfixArguments = args
-				Quickfix.send(is_a?(Initiator) ? :_quickfixPinInitiator : :_quickfixPinAcceptor, self, args[1], args[3])
-				TransportViews.constructed(self, sessions)
+			Thread.handle_interrupt(UNINTERRUPTED) do
+				sessions = Quickfix._sessionAddresses(self)
+				if sessions.empty?
+					TransportViews.sessionsFreed
+					TransportViews.endDangling
+				else
+					@quickfixArguments = args
+					Quickfix.send(is_a?(Initiator) ? :_quickfixPinInitiator : :_quickfixPinAcceptor, self, args[1], args[3])
+					TransportViews.constructed(self, sessions)
+				end
+			ensure
+				Quickfix._constructionEnded(told) if told
+				@quickfixConstructing = false
 			end
 		end
 	end
@@ -307,18 +338,23 @@ module Quickfix
 				TransportViews.found(args) { super }
 			end
 
+			# Only a session lookupSession hands out is registered: C++ would keep the
+			# registration of one whose view is refused, and an unregister goes by
+			# SessionID, which can name another session by then. Anything but a
+			# SessionID goes to C++ unchecked, which raises as before.
 			def registerSession(*args)
-				TransportViews.found(args) { super }
+				TransportViews.found(args) { super } if !args.first.is_a?(Quickfix::SessionID) || lookupSession(*args)
 			end
 		end)
 	end
 
-	# Deletes transport, as at exit, unless its block() or poll() is still running:
-	# false then. The views of what its destructor frees are ended before it runs, and
-	# again after, since a Ruby store or log factory runs inside it (#197). From before
-	# the first end until this returns, what it will free is marked (Quickfix._dying),
-	# and so is it for this thread (TransportViews::DELETING), whose views of it alone
-	# are kept meanwhile (TransportViews.keep).
+	# Deletes transport, as at exit, unless its constructor (KeepsArguments) or its
+	# block() or poll() is still running: false then. The views of what its
+	# destructor frees are ended before it runs, and again after, since a Ruby store
+	# or log factory runs inside it (#197). From before the first end until this
+	# returns, what it will free is marked (Quickfix._dying), and so is it for this
+	# thread (TransportViews::DELETING), whose views of it alone are kept meanwhile
+	# (TransportViews.keep).
 	#
 	# The delete runs without the GVL (#267), so another thread's Thread#raise or
 	# Thread#kill can arrive while it runs, and Ruby delivers it as _destroyAcceptor
@@ -331,6 +367,7 @@ module Quickfix
 	# returns can still be killed, at exit too.
 	def self._destroyTransport(transport)
 		initiator = transport.is_a?(Initiator)
+		return false if transport.instance_variable_get(:@quickfixConstructing)
 		return false if Quickfix.send(initiator ? :_initiatorBlocking : :_acceptorBlocking, transport)
 		addresses = Quickfix._transportAddresses(transport)
 		sessions = Quickfix._sessionAddresses(transport)

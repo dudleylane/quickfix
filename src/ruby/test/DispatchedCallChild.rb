@@ -32,7 +32,7 @@ end
 
 # The acceptor's application. Each callback runs the block set for it, if any.
 class App < Quickfix::Application
-	attr_accessor :on_fromapp, :on_toapp, :on_fromadmin
+	attr_accessor :on_fromapp, :on_toapp, :on_fromadmin, :on_create
 	attr_reader :creates
 
 	def initialize
@@ -40,7 +40,7 @@ class App < Quickfix::Application
 		@creates = 0
 	end
 
-	def onCreate(sessionID); @creates += 1; end
+	def onCreate(sessionID); @creates += 1; @on_create&.call(sessionID); end
 	def onLogon(sessionID); end
 	def onLogout(sessionID); end
 	def toAdmin(message, sessionID); end
@@ -215,18 +215,21 @@ when 'skips'
 	end
 	puts "received=#{received(peerApp)}"
 when 'construct'
-	# A transport made inside a callback with the same wrapper: its session's onCreate takes the wrapper's mutex.
+	# A transport made inside a callback with the same wrapper: its session's onCreate takes the wrapper's mutex. The
+	# constructor is handed to the connection thread, and its onCreate comes back to this callbacks thread, which looks
+	# up the session it is making there.
 	made = []
+	app.on_create = lambda { |id| RESULTS << "oncreate_kept=#{!Quickfix::Session.lookupSession(id).nil?}" }
 	app.on_fromapp = lambda do |id|
 		before = app.creates
 		made << Quickfix::SocketInitiator.new(sync, Quickfix::MemoryStoreFactory.new,
 			settings(dir, 'made', initiator_body(free_port, 'MADE', 'OTHER')), quiet)
 		RESULTS << 'constructed=true'
 		RESULTS << "oncreate=#{app.creates - before}"
+		RESULTS << "constructions=#{Quickfix._constructions.inspect}"
 	end
 	Quickfix::Session.sendToTarget(order('C1'), PEER)
-	puts result
-	puts result
+	4.times { puts result }
 when 'kill'
 	# A Thread#kill landing in the reply's toApp, on the connection's callbacks thread while the reply is handed to the
 	# connection thread: the reply is sent, no callback runs after it on that thread -- the reply's onOutgoing among

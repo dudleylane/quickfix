@@ -60,12 +60,15 @@ class DispatchedCallTestCase < Test::Unit::TestCase
 		assert_ended(lines, status, output)
 	end
 
-	# A transport made inside a callback with the same wrapper calls its session's onCreate through it.
+	# A transport made inside a callback with the same wrapper calls its session's onCreate through it, back on the
+	# callbacks thread, which is handed the session it is making.
 	def test_a_transport_is_made_inside_a_callback_with_the_same_wrapper
 		lines, status, output = runChild('construct')
 		assert_equal('true', lines['logged_on'], output)
+		assert_equal('true', lines['oncreate_kept'], output)
 		assert_equal('true', lines['constructed'], output)
 		assert_equal('1', lines['oncreate'], output)
+		assert_equal('[0, 0, 0]', lines['constructions'], output)
 		assert_ended(lines, status, output)
 	end
 

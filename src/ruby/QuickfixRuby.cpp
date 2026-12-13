@@ -2560,6 +2560,7 @@ template <typename T> T SwigValueInit() {
 #include <mutex>
 #include <set>
 #include <thread>
+#include <vector>
 #include <cstdio>
 #include <unistd.h>
 
@@ -3533,6 +3534,28 @@ void withGvl(const std::function<void()> &callback)
   }
 }
 
+// The transport constructors running (#197; quickfix_ruby.rb's KeepsArguments and TransportViews.keep): how many on
+// every thread (s_running) and on this one (t_running), and the sessions RubyApplication::onCreate has told the script
+// of on this thread while one of its constructors runs (t_told). A constructor's callbacks run on the Ruby thread that
+// called it (withGvl; one that a worker's callback calls is handed to its engine thread, whose callbacks come back to
+// that worker), so these are that thread's. Thread-local, as t_runningDispatch is: a Ruby thread is one native thread
+// here, not M:N. Touched only with the GVL held.
+namespace QuickfixConstructions
+{
+unsigned long s_running = 0;
+thread_local unsigned long t_running = 0;
+thread_local std::vector<const void *> t_told;
+
+// With the GVL, on the thread that runs the script's onCreate: it is told of session.
+void told(const void *session)
+{
+  if (t_running > 0 && session)
+  {
+    t_told.push_back(session);
+  }
+}
+} // namespace QuickfixConstructions
+
 // One adapter per Ruby object, kept for the life of the process: an acceptor or
 // initiator holds a reference to it, and Ruby gives no hook for when that ends.
 // Created while the caller holds the GVL, which serialises the maps.
@@ -3563,7 +3586,13 @@ public:
 
   void onCreate(const FIX::SessionID &sessionID) override
   {
-    withGvl([&]() { m_application.onCreate(sessionID); });
+    // The session just made, which the registry holds from before onCreate (Session.cpp). Read before the GVL, as
+    // onLogon reads it: the registry's lock needs no GVL.
+    const void *session = FIX::Session::lookupSession(sessionID);
+    withGvl([&]() {
+      QuickfixConstructions::told(session);
+      m_application.onCreate(sessionID);
+    });
   }
   void onLogon(const FIX::SessionID &sessionID) override
   {
@@ -8820,6 +8849,63 @@ VALUE quickfixDyingAt(VALUE, VALUE address)
 {
   const auto found = QuickfixOwned::s_dying.find(sessionAt(address));
   return ULONG2NUM(found == QuickfixOwned::s_dying.end() ? 0 : found->second);
+}
+
+// Quickfix._constructionStarted: a transport's constructor is about to run on this thread (KeepsArguments). Returns
+// the mark Quickfix._constructionEnded takes once it is over. Never allocates.
+VALUE quickfixConstructionStarted(VALUE)
+{
+  ++QuickfixConstructions::s_running;
+  ++QuickfixConstructions::t_running;
+  return ULONG2NUM(QuickfixConstructions::t_told.size());
+}
+
+// Quickfix._constructionEnded(mark): the constructor that Quickfix._constructionStarted counted, and that returned
+// mark, is over however it went, and what onCreate was told of since is forgotten. Never allocates.
+VALUE quickfixConstructionEnded(VALUE, VALUE mark)
+{
+  const unsigned long told = NUM2ULONG(mark);
+  if (told < QuickfixConstructions::t_told.size())
+  {
+    QuickfixConstructions::t_told.resize(told);
+  }
+  if (QuickfixConstructions::t_running > 0)
+  {
+    --QuickfixConstructions::t_running;
+  }
+  if (QuickfixConstructions::s_running > 0)
+  {
+    --QuickfixConstructions::s_running;
+  }
+  return Qnil;
+}
+
+// Quickfix._constructingElsewhere(address): whether a transport's constructor is running, on any thread, and the
+// session at address is not one that onCreate was told of on this thread while one of its own runs.
+VALUE quickfixConstructingElsewhere(VALUE, VALUE address)
+{
+  if (QuickfixConstructions::s_running == 0)
+  {
+    return Qfalse;
+  }
+  const void *session = sessionAt(address);
+  for (const void *told : QuickfixConstructions::t_told)
+  {
+    if (told == session)
+    {
+      return Qfalse;
+    }
+  }
+  return Qtrue;
+}
+
+// Quickfix._constructions: [the transport constructors running on every thread, those on this one, the sessions
+// onCreate was told of on this one while they run].
+VALUE quickfixConstructions(VALUE)
+{
+  return rb_ary_new_from_args(3, ULONG2NUM(QuickfixConstructions::s_running),
+                              ULONG2NUM(QuickfixConstructions::t_running),
+                              ULONG2NUM(QuickfixConstructions::t_told.size()));
 }
 
 // Quickfix._liveSessions: the sessions that exist.
@@ -144543,6 +144629,10 @@ SWIGEXPORT void Init_quickfix(void) {
   rb_define_module_function(mQuickfix, "_dying", RUBY_METHOD_FUNC(quickfixDying), 1);
   rb_define_module_function(mQuickfix, "_dyingOver", RUBY_METHOD_FUNC(quickfixDyingOver), 1);
   rb_define_module_function(mQuickfix, "_dyingAt", RUBY_METHOD_FUNC(quickfixDyingAt), 1);
+  rb_define_module_function(mQuickfix, "_constructionStarted", RUBY_METHOD_FUNC(quickfixConstructionStarted), 0);
+  rb_define_module_function(mQuickfix, "_constructionEnded", RUBY_METHOD_FUNC(quickfixConstructionEnded), 1);
+  rb_define_module_function(mQuickfix, "_constructingElsewhere", RUBY_METHOD_FUNC(quickfixConstructingElsewhere), 1);
+  rb_define_module_function(mQuickfix, "_constructions", RUBY_METHOD_FUNC(quickfixConstructions), 0);
   rb_define_module_function(mQuickfix, "_liveSessions", RUBY_METHOD_FUNC(quickfixLiveSessions), 0);
   rb_define_module_function(mQuickfix, "_viewAddress", RUBY_METHOD_FUNC(quickfixViewAddress), 1);
   rb_define_module_function(mQuickfix, "_viewNumber", RUBY_METHOD_FUNC(quickfixViewNumber), 0);
