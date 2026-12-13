@@ -9316,6 +9316,9 @@ def _madeCount():
 def _markedCount():
     return _quickfix._markedCount()
 
+def _mayKeep(view, session):
+    return _quickfix._mayKeep(view, session)
+
 def _inCallback():
     return _quickfix._inCallback()
 

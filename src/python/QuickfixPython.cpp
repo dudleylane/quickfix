@@ -7491,76 +7491,56 @@ static Map s_views;
 static size_t s_entries = 0;
 static size_t s_pruneAt = 64;
 
-// What is made, each address addressesOf gives, counted.
-static std::unordered_map<const void *, size_t> s_made;
-// What the Teardowns under way will free: an address => the thread that marked it first, and how many times.
-struct Mark
+// What is made, counted: the sessions, and the transports' own logs.
+typedef std::unordered_map<const void *, size_t> Made;
+static Made s_madeSessions;
+static Made s_madeLogs;
+// What a Teardown under way will free, sorted, and its thread.
+struct Marking
 {
   std::thread::id thread;
-  size_t count = 0;
+  Addresses addresses;
 };
-static std::unordered_map<const void *, Mark> s_marks;
+static std::vector<const Marking *> s_markings;
 // How many transport constructors this thread is inside.
 static thread_local int t_constructing = 0;
 
-static void make(const Addresses &addresses)
+// The transport's own log, which addressesOf gives last.
+template <typename Transport> Addresses logOf(Transport &transport) { return Addresses(1, transport.getLog()); }
+
+static void make(Made &made, const Addresses &addresses)
 {
   for (const void *address : addresses)
     if (address)
-      ++s_made[address];
+      ++made[address];
 }
 
-static void unmake(const Addresses &addresses)
+static void unmake(Made &made, const Addresses &addresses)
 {
   for (const void *address : addresses)
   {
-    auto made = s_made.find(address);
-    if (made != s_made.end() && --made->second == 0)
-      s_made.erase(made);
+    auto entry = made.find(address);
+    if (entry != made.end() && --entry->second == 0)
+      made.erase(entry);
   }
 }
 
-// Unmarks the first count of addresses.
-static void unmark(const Addresses &addresses, size_t count)
+// Whether a view of address may be handed out on this thread now (above), as a session's or as a transport log's: 1
+// or 0, or -1, with a Python exception set, if that could not be found out.
+static int mayKeep(const void *address, bool session)
 {
-  for (size_t i = 0; i < count; ++i)
-  {
-    auto entry = s_marks.find(addresses[i]);
-    if (entry != s_marks.end() && --entry->second.count == 0)
-      s_marks.erase(entry);
-  }
-}
-
-// Marks addresses as this thread's to free, all or none.
-static void mark(const Addresses &addresses)
-{
-  size_t marked = 0;
-  try
-  {
-    for (; marked < addresses.size(); ++marked)
+  bool marked = false;
+  for (const Marking *marking : s_markings)
+    if (std::binary_search(marking->addresses.begin(), marking->addresses.end(), address))
     {
-      Mark &entry = s_marks[addresses[marked]];
-      if (entry.count++ == 0)
-        entry.thread = std::this_thread::get_id();
+      if (marking->thread != std::this_thread::get_id())
+        return 0;
+      marked = true;
     }
-  }
-  catch (...)
-  {
-    unmark(addresses, marked);
-    throw;
-  }
-}
-
-// Whether a view of address may be handed out on this thread now (above): 1 or 0, or -1, with a Python exception
-// set, if that could not be found out.
-static int mayKeep(const void *address)
-{
-  auto marked = s_marks.find(address);
-  if (marked != s_marks.end())
-    return marked->second.thread == std::this_thread::get_id() ? 1 : 0;
-  if (s_made.find(address) != s_made.end())
+  const Made &made = session ? s_madeSessions : s_madeLogs;
+  if (marked || made.find(address) != made.end())
     return 1;
-  if (t_constructing == 0)
+  if (t_constructing == 0 || !session)
     return 0;
   try
   {
@@ -7616,7 +7596,7 @@ int registerView(PyObject *view, const void *address, bool session)
   }
   if (proxy->own)
     return 1;
-  int keep = mayKeep(address);
+  int keep = mayKeep(address, session);
   if (keep <= 0)
     return keep;
   try
@@ -7666,22 +7646,31 @@ static void endViews(const Addresses &addresses)
 template <typename Transport> class Teardown
 {
 public:
-  explicit Teardown(Transport &transport) : m_addresses(addressesOf(transport))
+  explicit Teardown(Transport &transport) : m_sessions(sessionsOf(transport)), m_log(logOf(transport))
   {
-    mark(m_addresses);
-    unmake(m_addresses);
-    endViews(m_addresses);
+    m_marking.thread = std::this_thread::get_id();
+    m_marking.addresses = addressesOf(transport);
+    std::sort(m_marking.addresses.begin(), m_marking.addresses.end());
+    // The last step that can throw, so one that does leaves everything as it was.
+    s_markings.push_back(&m_marking);
+    unmake(s_madeSessions, m_sessions);
+    unmake(s_madeLogs, m_log);
+    endViews(m_marking.addresses);
   }
   ~Teardown()
   {
-    endViews(m_addresses);
-    unmark(m_addresses, m_addresses.size());
+    endViews(m_marking.addresses);
+    auto marking = std::find(s_markings.begin(), s_markings.end(), &m_marking);
+    if (marking != s_markings.end())
+      s_markings.erase(marking);
   }
   Teardown(const Teardown &) = delete;
   Teardown &operator=(const Teardown &) = delete;
 
 private:
-  Addresses m_addresses;
+  Addresses m_sessions;
+  Addresses m_log;
+  Marking m_marking;
 };
 
 // A transport's constructor, which sets result: one that returns has made what the transport has. One that throws
@@ -7701,7 +7690,10 @@ public:
       try
       {
         if (m_result)
-          make(addressesOf(*m_result));
+        {
+          make(s_madeSessions, sessionsOf(*m_result));
+          make(s_madeLogs, logOf(*m_result));
+        }
       }
       catch (...)
       {
@@ -7736,8 +7728,28 @@ size_t quickfixTestTransportViewCount()
   QuickfixTransportViews::prune();
   return QuickfixTransportViews::s_entries;
 }
-size_t quickfixTestMadeCount() { return QuickfixTransportViews::s_made.size(); }
-size_t quickfixTestMarkedCount() { return QuickfixTransportViews::s_marks.size(); }
+size_t quickfixTestMadeCount()
+{
+  return QuickfixTransportViews::s_madeSessions.size() + QuickfixTransportViews::s_madeLogs.size();
+}
+size_t quickfixTestMarkedCount()
+{
+  size_t marked = 0;
+  for (const QuickfixTransportViews::Marking *marking : QuickfixTransportViews::s_markings)
+    marked += marking->addresses.size();
+  return marked;
+}
+PyObject *quickfixTestMayKeep(PyObject *view, bool session)
+{
+  SwigPyObject *proxy = SWIG_Python_GetSwigThis(view);
+  if (!proxy)
+  {
+    PyErr_SetString(PyExc_TypeError, "not a view");
+    return NULL;
+  }
+  int keep = QuickfixTransportViews::mayKeep(proxy->ptr, session);
+  return keep < 0 ? NULL : PyBool_FromLong(keep);
+}
 
 
 namespace QuickfixInCallback
@@ -168478,6 +168490,42 @@ fail:
 }
 
 
+SWIGINTERN PyObject *_wrap__mayKeep(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  PyObject *arg1 = (PyObject *) 0 ;
+  bool arg2 ;
+  bool val2 ;
+  int ecode2 = 0 ;
+  PyObject *swig_obj[2] ;
+  PyObject *result = 0 ;
+  
+  (void)self;
+  if (!SWIG_Python_UnpackTuple(args, "_mayKeep", 2, 2, swig_obj)) SWIG_fail;
+  arg1 = swig_obj[0];
+  ecode2 = SWIG_AsVal_bool(swig_obj[1], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "_mayKeep" "', argument " "2"" of type '" "bool""'");
+  } 
+  arg2 = static_cast< bool >(val2);
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      result = (PyObject *)quickfixTestMayKeep(arg1,arg2);
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = result;
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
 SWIGINTERN PyObject *_wrap__inCallback(PyObject *self, PyObject *args) {
   PyObject *resultobj = 0;
   bool result;
@@ -169873,6 +169921,7 @@ static PyMethodDef SwigMethods[] = {
 	 { "_transportViewCount", _wrap__transportViewCount, METH_NOARGS, NULL},
 	 { "_madeCount", _wrap__madeCount, METH_NOARGS, NULL},
 	 { "_markedCount", _wrap__markedCount, METH_NOARGS, NULL},
+	 { "_mayKeep", _wrap__mayKeep, METH_VARARGS, NULL},
 	 { "_inCallback", _wrap__inCallback, METH_NOARGS, NULL},
 	 { "_quickfixPin", _wrap__quickfixPin, METH_VARARGS, NULL},
 	 { "_quickfixPinOwn", _wrap__quickfixPinOwn, METH_O, NULL},

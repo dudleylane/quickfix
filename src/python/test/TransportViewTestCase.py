@@ -251,6 +251,23 @@ class TransportViewTestCase(unittest.TestCase):
             self.assertEnded(view, name)
             holder.close()
 
+    def test_a_view_is_handed_out_only_as_what_is_made_there(self):
+        def kinds(view):
+            """Whether view may be handed out here as a session's view, and as a transport log's."""
+            return fix._mayKeep(view, True), fix._mayKeep(view, False)
+
+        for transport in TRANSPORTS:
+            name = transport.__name__
+            sender = 'VT' + name
+            # On the constructor's thread, the session it is making only as a session.
+            app = App(onCreated=lambda id: kinds(fix.Session.lookupSession(id)))
+            made = transport(app, fix.MemoryStoreFactory(), settings(transport, sender))
+            self.assertEqual([(True, False)], app.seen, f'{name}: from onCreate')
+            # Once made: a session only as a session, and the transport's log only as a log.
+            self.assertEqual((True, False), kinds(made.getSession(sessionID(sender))), f'{name}: its session')
+            self.assertEqual((False, True), kinds(made.getLog()), f'{name}: its log')
+            made.close()
+
     def test_a_script_log_is_returned_itself(self):
         # A Log a Python LogFactory made is the script's own object, which outlives the transport: not a view.
         factory = CountingLogFactory()
