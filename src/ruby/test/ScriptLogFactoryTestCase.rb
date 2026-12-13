@@ -28,6 +28,36 @@ class ScriptLogFactoryTestCase < Test::Unit::TestCase
 		assert_equal('0', lines['binding_held'], lines.inspect)
 	end
 
+	# A factory frozen before the transport is made: the binding writes nothing to it (#275), so the transport is made
+	# and closed, and this thread's callback count is not left stuck.
+	def test_a_frozen_factory
+		lines = child('frozen_factory')
+		assert_equal('ok', lines['made'], lines.inspect)
+		assert_equal('false', lines['in_callback'], lines.inspect)
+		assert_equal('2', lines['binding_held'], lines.inspect)
+		assert_equal('ok', lines['closed'], lines.inspect)
+		assert_equal('0', lines['binding_held_after_close'], lines.inspect)
+	end
+
+	# Everything reachable from the factory frozen once the transport is made, its one Log counted for the transport and
+	# its session: close's delete releases both and finishes.
+	def test_everything_the_factory_holds_frozen
+		lines = child('frozen_reachable')
+		assert_equal('1', lines['binding_held'], lines.inspect)
+		assert_equal('ok', lines['closed'], lines.inspect)
+		assert_equal('false', lines['in_callback'], lines.inspect)
+		assert_equal('0', lines['binding_held_after_close'], lines.inspect)
+	end
+
+	# The same, deleted by the GC: its free finishes, and GC.start raises nothing.
+	def test_everything_the_factory_holds_frozen_then_collected
+		lines = child('frozen_collected')
+		assert_equal('ok', lines['collected'], lines.inspect)
+		assert_equal('false', lines['registered'], lines.inspect)
+		assert_equal('false', lines['in_callback'], lines.inspect)
+		assert_equal('0', lines['binding_held_after_collect'], lines.inspect)
+	end
+
 	private
 
 	def child(mode)

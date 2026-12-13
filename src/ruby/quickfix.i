@@ -1512,6 +1512,123 @@ private:
   FIX::Log &m_log;
 };
 
+// The engine keeps each Log a factory creates until it destroys it, but nothing kept the script's Log, and the GC freed
+// it under the engine (#205). The binding keeps it: its Ruby object, by the factory's director and then by the C++ Log
+// the engine holds, counted per Log (a factory may return one Log for several sessions). It keeps them in C++, where no
+// script can reach them (#275): kept on the factory's own object, as they were, a factory frozen, or whatever it held
+// frozen, made the keep or the release raise, and the raise unwound the engine's frames from inside a constructor or a
+// destructor, by longjmp. The GC marks the objects through s_holder, a GC root whose mark function walks the map; it
+// is not write-barrier protected, so incremental and minor GCs mark it again. Touched only with the GVL held, as
+// withGvl holds it. keep and release call nothing in Ruby, so neither raises into Ruby, and no GC runs while they
+// change the map.
+namespace QuickfixLogs
+{
+struct Kept
+{
+  VALUE object = Qnil;
+  unsigned long count = 0;
+};
+static std::map<const FIX::LogFactory *, std::map<const FIX::Log *, Kept>> s_kept;
+
+static void mark(void *)
+{
+  for (auto &factory : s_kept)
+  {
+    for (auto &log : factory.second)
+    {
+      rb_gc_mark(log.second.object);
+    }
+  }
+}
+
+// Hidden (no class), so no script can reach it either. Its data is the map, so that the GC calls mark at all.
+static const rb_data_type_t s_holderType = {"quickfix kept logs", {mark, nullptr, nullptr, nullptr, {nullptr}},
+                                            nullptr, nullptr, 0};
+static VALUE s_holder = Qnil;
+
+// Gives a Log's Ruby object back the ownership its factory's create disowned, with SWIG's own inverse, so collecting it
+// deletes the C++ director the engine is done with (#213). swig_release_ownership returns what create recorded;
+// SWIG_Ruby_AcquirePtr writes dfree unconditionally, so only re-own when there is a record (datafree non-null) -- a
+// borrowed Log a factory never owned keeps dfree 0 and is not double-freed.
+static void reown(FIX::LogFactory &factory, FIX::Log *log, VALUE object)
+{
+  if (Swig::Director *director = dynamic_cast<Swig::Director *>(&factory))
+  {
+    swig_ruby_owntype own = director->swig_release_ownership(log);
+    if (own.datafree)
+    {
+      SWIG_Ruby_AcquirePtr(object, own);
+    }
+  }
+}
+
+// Keeps log, which factory's create has just returned. Only the insert can fail, with std::bad_alloc: then the Log goes
+// back to Ruby unkept, re-owned as a last release re-owns it, and the exception fails the create, so the engine never
+// holds a Log the binding does not keep. A Log kept already is only counted, which allocates nothing.
+static void keep(FIX::LogFactory &factory, FIX::Log *log)
+{
+  Swig::Director *director = dynamic_cast<Swig::Director *>(log);
+  if (!director)
+  {
+    return;
+  }
+  try
+  {
+    Kept &kept = s_kept[&factory][log];
+    if (kept.count == 0)
+    {
+      kept.object = director->swig_get_self();
+    }
+    ++kept.count;
+  }
+  catch (...)
+  {
+    auto found = s_kept.find(&factory);
+    if (found != s_kept.end() && found->second.empty())
+    {
+      s_kept.erase(found);
+    }
+    reown(factory, log, director->swig_get_self());
+    throw;
+  }
+}
+
+// Drops one count of log, and on the last the keep itself, re-owning the Log. Allocates nothing and cannot fail:
+// destroy runs in a transport's delete, from close(), the at_exit hook and the GC's free.
+static void release(FIX::LogFactory &factory, FIX::Log *log)
+{
+  auto found = s_kept.find(&factory);
+  if (found == s_kept.end())
+  {
+    return;
+  }
+  auto kept = found->second.find(log);
+  if (kept == found->second.end() || --kept->second.count > 0)
+  {
+    return;
+  }
+  VALUE object = kept->second.object;
+  found->second.erase(kept);
+  if (found->second.empty())
+  {
+    s_kept.erase(found);
+  }
+  reown(factory, log, object);
+}
+
+// Quickfix._logsKept(factory): how many Logs the binding keeps for factory, a LogFactory. For the tests.
+VALUE logsKept(VALUE, VALUE factory)
+{
+  void *pointer = nullptr;
+  if (!SWIG_IsOK(SWIG_ConvertPtr(factory, &pointer, SWIGTYPE_p_FIX__LogFactory, 0)) || !pointer)
+  {
+    rb_raise(rb_eTypeError, "Quickfix._logsKept takes a LogFactory");
+  }
+  auto found = s_kept.find(static_cast<const FIX::LogFactory *>(pointer));
+  return SIZET2NUM(found == s_kept.end() ? 0 : found->second.size());
+}
+} // namespace QuickfixLogs
+
 // The engine creates and destroys logs through the factory, so the factory
 // adapter wraps each log it creates and unwraps it on the way back.
 class RubyLogFactory : public FIX::LogFactory
@@ -1536,20 +1653,20 @@ public:
   FIX::Log *create() override
   {
     FIX::Log *log = nullptr;
-    withGvl([&]() { log = m_factory.create(); keepLog(m_factory, log); });
+    withGvl([&]() { log = m_factory.create(); QuickfixLogs::keep(m_factory, log); });
     return wrap(log);
   }
   FIX::Log *create(const FIX::SessionID &sessionID) override
   {
     FIX::Log *log = nullptr;
-    withGvl([&]() { log = m_factory.create(sessionID); keepLog(m_factory, log); });
+    withGvl([&]() { log = m_factory.create(sessionID); QuickfixLogs::keep(m_factory, log); });
     return wrap(log);
   }
   void destroy(FIX::Log *log) override
   {
     RubyLog *adapter = dynamic_cast<RubyLog *>(log);
     FIX::Log *inner = adapter ? &adapter->log() : log;
-    withGvl([&]() { m_factory.destroy(inner); releaseLog(m_factory, inner); });
+    withGvl([&]() { m_factory.destroy(inner); QuickfixLogs::release(m_factory, inner); });
     delete adapter;
   }
 
@@ -1559,85 +1676,6 @@ private:
   static FIX::Log *wrap(FIX::Log *log)
   {
     return log && dynamic_cast<Swig::Director *>(log) ? new RubyLog(*log) : log;
-  }
-
-  // The engine keeps each Log a factory creates until it destroys it, but nothing kept the script's Log, and the GC
-  // freed it under the engine (#205). Keep it alive from the factory's own Ruby object, which #201 pins for the
-  // transport's life, keyed by the C++ Log the engine holds and counted per address (a factory may return one Log
-  // for several sessions). Under the GVL, as withGvl holds it.
-  static VALUE logs(FIX::LogFactory &factory, bool make)
-  {
-    Swig::Director *director = dynamic_cast<Swig::Director *>(&factory);
-    if (!director)
-    {
-      return Qnil;
-    }
-    VALUE self = director->swig_get_self();
-    VALUE kept = rb_ivar_get(self, rb_intern("@quickfixLogs"));
-    if (!RB_TYPE_P(kept, T_HASH))
-    {
-      if (!make)
-      {
-        return Qnil;
-      }
-      kept = rb_hash_new();
-      rb_ivar_set(self, rb_intern("@quickfixLogs"), kept);
-    }
-    return kept;
-  }
-  static VALUE key(FIX::Log *log) { return ULL2NUM(static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(log))); }
-  static void keepLog(FIX::LogFactory &factory, FIX::Log *log)
-  {
-    Swig::Director *director = dynamic_cast<Swig::Director *>(log);
-    VALUE kept = logs(factory, true);
-    if (!director || NIL_P(kept))
-    {
-      return;
-    }
-    VALUE entry = rb_hash_aref(kept, key(log));
-    if (NIL_P(entry))
-    {
-      rb_hash_aset(kept, key(log), rb_ary_new_from_args(2, director->swig_get_self(), INT2FIX(1)));
-    }
-    else
-    {
-      rb_ary_store(entry, 1, INT2FIX(FIX2INT(rb_ary_entry(entry, 1)) + 1));
-    }
-  }
-  // Allocates nothing and raises nothing: destroy runs in the GC's teardown and the at_exit hook. On the release that
-  // drops the keep, give the Log's Ruby object back the ownership create disowned, with SWIG's own inverse, so
-  // collecting it deletes the C++ director the engine is now done with (#213). swig_release_ownership returns what
-  // create recorded; SWIG_Ruby_AcquirePtr writes dfree unconditionally, so only re-own when there is a record
-  // (datafree non-null) -- a borrowed Log a factory never owned keeps dfree 0 and is not double-freed.
-  static void releaseLog(FIX::LogFactory &factory, FIX::Log *log)
-  {
-    VALUE kept = logs(factory, false);
-    if (NIL_P(kept))
-    {
-      return;
-    }
-    VALUE entry = rb_hash_aref(kept, key(log));
-    if (NIL_P(entry))
-    {
-      return;
-    }
-    int count = FIX2INT(rb_ary_entry(entry, 1)) - 1;
-    if (count <= 0)
-    {
-      if (Swig::Director *director = dynamic_cast<Swig::Director *>(&factory))
-      {
-        swig_ruby_owntype own = director->swig_release_ownership(log);
-        if (own.datafree)
-        {
-          SWIG_Ruby_AcquirePtr(rb_ary_entry(entry, 0), own);
-        }
-      }
-      rb_hash_delete(kept, key(log));
-    }
-    else
-    {
-      rb_ary_store(entry, 1, INT2FIX(count));
-    }
   }
 
   FIX::LogFactory &m_factory;
@@ -2919,6 +2957,10 @@ QUICKFIX_RUBY_EXIT_ON_ERROR(FIX::LogFactory::destroy)
   rb_define_module_function(mQuickfix, "_liveSessions", RUBY_METHOD_FUNC(quickfixLiveSessions), 0);
   rb_define_module_function(mQuickfix, "_viewAddress", RUBY_METHOD_FUNC(quickfixViewAddress), 1);
   rb_define_module_function(mQuickfix, "_viewNumber", RUBY_METHOD_FUNC(quickfixViewNumber), 0);
+  rb_define_module_function(mQuickfix, "_logsKept", RUBY_METHOD_FUNC(QuickfixLogs::logsKept), 1);
+  // The kept Logs' holder (QuickfixLogs): a root before it exists, so no GC can take it in between.
+  rb_gc_register_address(&QuickfixLogs::s_holder);
+  QuickfixLogs::s_holder = TypedData_Wrap_Struct(0, &QuickfixLogs::s_holderType, &QuickfixLogs::s_kept);
   rb_gc_register_address(&s_gvlSkipHook);
   rb_define_module_function(mQuickfix, "_forceNextGvlSkip", RUBY_METHOD_FUNC(forceNextGvlSkip), -1);
   // The group views' map (QuickfixViews): a root before it exists, so no GC can take it in between.

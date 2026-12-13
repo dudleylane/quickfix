@@ -332,11 +332,13 @@ module Quickfix
 	# kept nothing referring to the script's object, so once the script dropped its
 	# own reference the GC freed the application and the next callback through the
 	# wrapper used freed memory (#208). Keep it on the wrapper's own object, the way
-	# KeepsArguments keeps a transport's arguments.
+	# KeepsArguments keeps a transport's arguments: before super, so a wrapper whose
+	# keep raises -- one a subclass froze before super -- has no C++ object to call
+	# through (#275).
 	module KeepsApplication
 		def initialize(application, *args)
-			super
 			@quickfixApplication = application
+			super
 		end
 	end
 	SynchronizedApplication.prepend(KeepsApplication)

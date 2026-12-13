@@ -6,6 +6,13 @@
 #   match: a LogFactory that keeps each created Log keyed by object_id and drops it in destroy by the same id. After
 #          the transport is destroyed it must hold 0 (destroy was handed the create object); unfixed, destroy gets a
 #          different proxy, so the delete misses and every log is still held.
+# The binding keeps the Logs where no script can reach them (#275). Kept on the factory's own object, as they were, a
+# frozen factory made the keep raise, and freezing what the factory held made the release raise; either raise
+# unwound the engine's frames from inside a constructor or a destructor, and left this thread's callback count stuck.
+#   frozen_factory:   a factory frozen before the transport is made.
+#   frozen_reachable: one Log for every create, and everything reachable from the factory frozen once the transport
+#                     is made; then close.
+#   frozen_collected: the same, the transport dropped, and its delete made by the GC.
 require 'quickfix_ruby'
 require 'socket'
 require 'tmpdir'
@@ -52,8 +59,32 @@ class SharedLogFactory < Quickfix::LogFactory
   def outstanding; @creates - @destroys; end
 end
 
-# The size of the binding's own keep map on the factory (empty once every log is released).
-def binding_held(factory); (factory.instance_variable_get(:@quickfixLogs)&.size) || 0; end
+# Returns one Log, made once, for every create, and writes nothing of its own there: it works frozen.
+class FrozenSharedLogFactory < Quickfix::LogFactory
+  def initialize; super; @log = QuietLog.new; end
+  def create(*args); @log; end
+  def destroy(log); end
+end
+
+# How many Logs the binding keeps for the factory (none once every log is released).
+def binding_held(factory); Quickfix._logsKept(factory); end
+
+# Freezes object and everything reachable from it through instance variables, Arrays and Hashes.
+def freeze_reachable(object, seen = {}.compare_by_identity)
+  return if seen[object]
+  seen[object] = true
+  object.instance_variables.each { |name| freeze_reachable(object.instance_variable_get(name), seen) }
+  object.each { |item| freeze_reachable(item, seen) } if object.is_a?(Array)
+  object.each { |key, value| freeze_reachable(key, seen); freeze_reachable(value, seen) } if object.is_a?(Hash)
+  object.freeze
+end
+
+def outcome
+  yield
+  'ok'
+rescue Exception => e
+  e.class.name
+end
 
 def free_port
   s = TCPServer.new('127.0.0.1', 0); p = s.addr[1]; s.close; p
@@ -108,6 +139,38 @@ when 'shared'
   puts "creates=#{creates}"                    # >= 2 (transport log + session log), all the same object
   puts "outstanding=#{factory.outstanding}"    # create - destroy (by identity); 0 means destroy got the shared log
   puts "binding_held=#{binding_held(factory)}" # the count-per-address keep released after the last destroy
+  puts 'survived=true'
+when 'frozen_factory'
+  factory = DroppingLogFactory.new.freeze
+  acc = nil
+  puts "made=#{outcome { acc = Quickfix::SocketAcceptor.new(App.new, mem, cfg('acceptor', port, 'ACC', 'CLI'), factory) }}"
+  puts "in_callback=#{Quickfix._inCallback}"
+  puts "binding_held=#{binding_held(factory)}"                   # the transport's Log and its session's
+  puts "closed=#{outcome { acc.close }}"
+  puts "binding_held_after_close=#{binding_held(factory)}"
+  puts 'survived=true'
+when 'frozen_reachable'
+  factory = FrozenSharedLogFactory.new
+  acc = Quickfix::SocketAcceptor.new(App.new, mem, cfg('acceptor', port, 'ACC', 'CLI'), factory)
+  puts "binding_held=#{binding_held(factory)}"                   # one Log, for the transport and its session
+  freeze_reachable(factory)
+  puts "closed=#{outcome { acc.close }}"
+  puts "in_callback=#{Quickfix._inCallback}"
+  puts "binding_held_after_close=#{binding_held(factory)}"
+  puts 'survived=true'
+when 'frozen_collected'
+  factory = FrozenSharedLogFactory.new
+  # Made and dropped on a thread of its own, whose stack is gone once it has ended: the GC scans a live thread's
+  # stack conservatively, and a stale reference left there would keep the transport alive.
+  Thread.new do
+    Quickfix::SocketAcceptor.new(App.new, mem, cfg('acceptor', port, 'ACC', 'CLI'), factory)
+    freeze_reachable(factory)
+    nil
+  end.join
+  puts "collected=#{outcome { 5.times { GC.start(full_mark: true, immediate_sweep: true) } }}"
+  puts "registered=#{!Quickfix::Session.lookupSession(Quickfix::SessionID.new('FIX.4.2', 'ACC', 'CLI')).nil?}"
+  puts "in_callback=#{Quickfix._inCallback}"
+  puts "binding_held_after_collect=#{binding_held(factory)}"
   puts 'survived=true'
 end
 $stdout.flush
