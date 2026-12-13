@@ -54,6 +54,36 @@ class ExitTestCase < Test::Unit::TestCase
 		checkParked('initiator', 1)
 	end
 
+	# A thread's close() is still stopping a logged-on acceptor when the exit pass
+	# runs (#276). The pass did not take close()'s mutex: its stop() returned with
+	# close()'s, and one of them deleted the transport while the other's stop() was
+	# still reading it, or found it gone and raised that it was still running. The
+	# pass now leaves it to the close(), which deletes it and returns.
+	def test_the_exit_pass_leaves_a_transport_another_thread_is_closing
+		checkClosing('pass', 'reactor')
+	end
+
+	def test_the_exit_pass_leaves_a_transport_another_thread_is_closing_threaded
+		checkClosing('pass', 'threaded')
+	end
+
+	# The script ends there: the hook leaves the transport, and the proc's pass
+	# deletes it once Ruby has ended the closing thread, after every at_exit hook.
+	def test_exit_while_another_thread_closes_a_transport
+		checkClosing('exit', 'reactor')
+	end
+
+	def test_exit_while_another_thread_closes_a_transport_threaded
+		checkClosing('exit', 'threaded')
+	end
+
+	# The last pass runs once Ruby has ended its other threads, so a mutex still
+	# held then is a fiber's that will never resume: it closes the transport
+	# without it, rather than leave it to be freed after its factories (#105).
+	def test_the_last_exit_pass_closes_a_transport_whose_mutex_a_fiber_holds
+		checkClosing('fiber', 'reactor')
+	end
+
 	def checkTransports(kind, script = 'ExitChild.rb')
 		Dir.mktmpdir do |dir|
 			status, output = runChild(script, dir, freePort.to_s, kind)
@@ -70,6 +100,33 @@ class ExitTestCase < Test::Unit::TestCase
 		assert(ordered?(output, 'hookDone', 'unwound'), "the callback ended after the hook\n#{output}")
 		assert(status.success?, "exit status #{status.inspect}\n#{output}")
 		output
+	end
+
+	def checkClosing(mode, family)
+		status, output = runChild('ExitWhileClosingChild.rb', freePort.to_s, mode, family)
+		assert_match(/^loggedOn=true$/, output)
+		case mode
+		when 'fiber'
+			assert_match(/^releasedAfterPass=false$/, output)
+			assert_match(/^idleReleasedAfterPass=true$/, output)
+			assert_match(/^idleClose=nil$/, output) # the pass let go of the mutex it took
+			assert_match(/^releasedAfterLastPass=true$/, output)
+		when 'pass'
+			assert_match(/^logoutSent=true$/, output) # close() is inside its stop(), waiting for the peer
+			assert_match(/^releasedAfterPass=false$/, output)
+			assert_match(/^close=nil$/, output)
+			assert_match(/^released=true$/, output)
+			assert_match(/^logDestroyed=other$/, output) # by the close()
+		else
+			assert_match(/^logoutSent=true$/, output)
+			# Deleted by the proc's pass, on the main thread once the hook has run, and only then.
+			lines = output.lines.map(&:chomp)
+			hookDone = lines.index('hookDone')
+			deletes = lines.each_index.select { |at| lines[at].start_with?('logDestroyed=') }
+			assert(hookDone && !deletes.empty? && deletes.all? { |at| at > hookDone && lines[at] == 'logDestroyed=main' },
+				"the transport deleted on the main thread after the hook\n#{output}")
+		end
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
 	end
 
 	# Whether output has a line first, and a line second after it.

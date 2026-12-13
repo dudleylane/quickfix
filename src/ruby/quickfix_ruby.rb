@@ -536,6 +536,17 @@ module Quickfix
 	# left, and any transport made after the hook ran (#224). A threaded transport's
 	# parked callback still hangs the hook's stop() (#240). One whose callback is
 	# stopping it waits for that stop(), and then for the thread it left (#269).
+	#
+	# Each pass closes a transport holding its close mutex, as #close does, so the
+	# two never close one transport at once (#276): a transport whose #close is
+	# running on another thread, the hook leaves to that #close, and to the proc,
+	# which runs once Ruby has ended that thread, releasing the mutex. Without it,
+	# the hook's stop() returned with that #close's, and one of the two deleted the
+	# transport while the other's stop() was still reading it, or found it gone and
+	# reported it still running. The proc takes the mutex when it can, and closes
+	# the transport without it when it cannot: no thread is left to hold it then,
+	# only a fiber that will never resume, and a transport left there would be
+	# freed after its factories.
 	@exitTimeout = 15
 
 	# How long each exit pass waits for a transport: _closeTransport's timeout, in
@@ -544,13 +555,22 @@ module Quickfix
 		@exitTimeout = seconds
 	end
 
-	# leave: transports this pass leaves alone; a test seam.
-	def self._closeAtExit(leave = [])
+	# leave: transports this pass leaves alone; a test seam. last: the proc's pass,
+	# after Ruby has ended its other threads.
+	def self._closeAtExit(leave = [], last = false)
 		[Initiator, Acceptor].each do |kind|
 			ObjectSpace.each_object(kind).to_a.each do |transport|
 				begin
 					next if Quickfix._released(transport) || leave.any? { |each| each.equal?(transport) }
-					Quickfix._closeTransport(transport, @exitTimeout)
+					# KeepsArguments makes the mutex before anything else, so one without it has no #close running.
+					mutex = transport.instance_variable_get(:@quickfixCloseMutex)
+					locked = mutex&.try_lock
+					next if mutex && !locked && !last
+					begin
+						Quickfix._closeTransport(transport, @exitTimeout) unless Quickfix._released(transport)
+					ensure
+						mutex.unlock if locked
+					end
 				rescue StandardError
 				end
 			end
@@ -559,7 +579,7 @@ module Quickfix
 
 	at_exit { _closeAtExit }
 	EXIT_PASS = Object.new
-	ObjectSpace.define_finalizer(EXIT_PASS, proc { _closeAtExit })
+	ObjectSpace.define_finalizer(EXIT_PASS, proc { _closeAtExit([], true) })
 
 	# The plain names Python has for these too (#139). Every transport keeps its
 	# arguments through KeepsArguments above, so they add nothing else.
