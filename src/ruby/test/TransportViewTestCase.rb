@@ -244,7 +244,8 @@ class TransportViewTestCase < Test::Unit::TestCase
 
 	def test_nothing_is_left_dying_when_a_delete_raises
 		# The first end comes before the delete, which is then not made: the transport lives on, its session owned.
-		# The second comes after it, in the ensure.
+		# The second comes after it, in the ensure, whose block is run again (Quickfix._uninterrupted): it still lets
+		# the owners go, and the end's exception is raised after.
 		[1, 2].each do |countdown|
 			sender = "VR#{countdown}"
 			made = Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
@@ -262,10 +263,7 @@ class TransportViewTestCase < Test::Unit::TestCase
 				assert_ended(view)
 			else
 				assert_nil(view, countdown.to_s)
-				# What the ensure would have done after the end that raised.
-				sessions.each do |address|
-					Quickfix::TransportViews::OWNERS[address] = nil if Quickfix::TransportViews::OWNERS[address].equal?(made)
-				end
+				assert(sessions.none? { |address| Quickfix::TransportViews::OWNERS[address].equal?(made) }, countdown.to_s)
 			end
 		end
 	ensure
@@ -514,20 +512,145 @@ class TransportViewTestCase < Test::Unit::TestCase
 	end
 	Quickfix::TransportViews.singleton_class.prepend(RaisingEndDangling)
 
+	# Raises once, after the delete, at a construction's end.
+	module RaisingConstructingDelete
+		class Raised < StandardError; end
+
+		class << self
+			attr_accessor :armed
+		end
+
+		def delete(key)
+			deleted = super
+			if RaisingConstructingDelete.armed
+				RaisingConstructingDelete.armed = false
+				raise Raised
+			end
+			deleted
+		end
+	end
+	Quickfix::KeepsArguments::CONSTRUCTING.singleton_class.prepend(RaisingConstructingDelete)
+
 	def test_nothing_is_left_constructing_when_a_constructors_end_raises
-		# VEB exists already, so a transport with VEA and VEB raises at VEB, and its ensure ends VEA's views.
+		# VEB exists already, so a transport with VEA and VEB raises at VEB, and its ensure ends VEA's views: run again
+		# after the end raised (Quickfix._uninterrupted), whose exception is raised after.
 		holder = Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
 		                                      settings(Quickfix::SocketAcceptor, 'VEB'))
+		app = App.new(true)
 		RaisingEndDangling.armed = true
 		assert_raise(RaisingEndDangling::Raised) do
-			Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
+			Quickfix::SocketAcceptor.new(app, Quickfix::MemoryStoreFactory.new,
 			                             settings(Quickfix::SocketAcceptor, 'VEA', 'VEB'))
 		end
+		assert_equal(1, app.taken.size)
+		assert_ended(app.taken[0])
 		assert_equal([0, 0, 0], Quickfix._constructions)
 		assert_empty(Quickfix::KeepsArguments::CONSTRUCTING)
 		assert(Quickfix._destroyTransport(holder))
 	ensure
 		RaisingEndDangling.armed = false
+	end
+
+	def test_nothing_is_left_constructing_when_ending_a_construction_raises
+		# VED exists already, so the constructor raises; its end is run again after the delete raised
+		# (Quickfix._uninterrupted), whose exception is raised after.
+		holder = Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
+		                                      settings(Quickfix::SocketAcceptor, 'VED'))
+		RaisingConstructingDelete.armed = true
+		assert_raise(RaisingConstructingDelete::Raised) do
+			Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
+			                             settings(Quickfix::SocketAcceptor, 'VEC', 'VED'))
+		end
+		assert_equal([0, 0, 0], Quickfix._constructions)
+		assert_empty(Quickfix::KeepsArguments::CONSTRUCTING)
+		assert(Quickfix._destroyTransport(holder))
+	ensure
+		RaisingConstructingDelete.armed = false
+	end
+
+	def test_a_block_run_uninterrupted_is_run_again_until_it_ends
+		runs = 0
+		raised = assert_raise(RuntimeError) do
+			Quickfix._uninterrupted do
+				runs += 1
+				raise "run #{runs}" if runs < 3
+			end
+		end
+		assert_equal(3, runs)
+		assert_equal('run 1', raised.message)
+		assert_equal(:ended, Quickfix._uninterrupted { :ended })
+	end
+
+	def test_a_block_run_uninterrupted_is_run_again_with_the_error_cleared
+		seen = []
+		assert_raise(RuntimeError) do
+			Quickfix._uninterrupted do
+				seen << $!
+				raise 'once' if seen.size == 1
+			end
+		end
+		assert_equal([nil, nil], seen)
+	end
+
+	def test_a_block_run_uninterrupted_that_always_raises_is_run_a_hundred_times
+		runs = 0
+		raised = assert_raise(RuntimeError) { Quickfix._uninterrupted { raise "run #{runs += 1}" } }
+		assert_equal(100, runs)
+		assert_equal('run 1', raised.message)
+	end
+
+	def test_a_throw_out_of_a_block_run_uninterrupted_goes_on_at_once
+		runs = 0
+		thrown = catch(:out) do
+			Quickfix._uninterrupted do
+				runs += 1
+				throw :out, :thrown
+			end
+		end
+		assert_equal(:thrown, thrown)
+		assert_equal(1, runs)
+	end
+
+	def test_a_block_run_uninterrupted_defers_an_interrupt_to_its_end
+		runs = 0
+		main = Thread.current
+		raised = assert_raise(RuntimeError) do
+			Quickfix._uninterrupted do
+				runs += 1
+				Thread.new { main.raise(RuntimeError, 'from another thread') }.join
+			end
+		end
+		assert_equal(1, runs)
+		assert_equal('from another thread', raised.message)
+	end
+
+	def test_a_construction_is_counted_once_and_ended_once
+		told = [nil]
+		2.times { Quickfix._constructionStarted(told) }
+		assert_equal([1, 1, 0], Quickfix._constructions)
+		2.times { Quickfix._constructionEnded(told) }
+		assert_equal([0, 0, 0], Quickfix._constructions)
+		assert_equal([nil], told)
+	ensure
+		Quickfix._constructionEnded(told)
+	end
+
+	def test_a_deletes_marks_are_made_once_and_ended_once
+		# Addresses no session can have; another delete's marks of them are left alone.
+		addresses = [8, 16]
+		mine = [nil]
+		other = [nil]
+		2.times { Quickfix._dying(addresses, mine) }
+		Quickfix._dying(addresses, other)
+		assert_equal([2, 2], addresses.map { |address| Quickfix._dyingAt(address) })
+		2.times { Quickfix._dyingOver(addresses, mine) }
+		assert_equal([1, 1], addresses.map { |address| Quickfix._dyingAt(address) })
+		assert_equal([nil], mine)
+		Quickfix._dyingOver(addresses, other)
+		assert_equal([0, 0], addresses.map { |address| Quickfix._dyingAt(address) })
+	ensure
+		Quickfix._dyingOver(addresses, mine)
+		Quickfix._dyingOver(addresses, other)
 	end
 
 	def self.variables(object)

@@ -59,7 +59,8 @@ module Quickfix
 	# The thread start() runs block() on. It is the transport's @quickfixThread
 	# before block() can run: one whose record raised never runs block(), and the
 	# raise is start()'s. The outcome is handed to the thread from an ensure that
-	# masks itself, as KeepsArguments' does. The thread is made inside the begin,
+	# runs to its end (_uninterrupted), as KeepsArguments' does; the thread reads
+	# one hand-off, so a second is never read. The thread is made inside the begin,
 	# so an interrupt arriving once it may exist, even before Thread.new returns
 	# it, cannot leave it waiting.
 	def self._startThread(transport)
@@ -70,7 +71,7 @@ module Quickfix
 			transport.instance_variable_set(:@quickfixThread, thread)
 			recorded = true
 		ensure
-			Thread.handle_interrupt(UNINTERRUPTED) { gate.push(recorded) }
+			_uninterrupted { gate.push(recorded) }
 		end
 		thread
 	end
@@ -287,8 +288,9 @@ module Quickfix
 	# _destroyTransport refuses a transport still constructing: from its C++
 	# constructor's return another thread can reach it, through ObjectSpace as
 	# the exit hook does, and the mask defers interrupts, not other threads. The
-	# ensure masks itself, as _destroyTransport's does, so an interrupt arriving
-	# meanwhile waits for it; super keeps the caller's mask. Once super has begun,
+	# ensure runs its work to its end (Quickfix._uninterrupted), as
+	# _destroyTransport's does, so an interrupt arriving meanwhile waits for it;
+	# super keeps the caller's mask. Once super has begun,
 	# nothing is written to the transport but start()'s record of its thread,
 	# whose refusal refuses the start (Quickfix._startThread): what the binding
 	# keeps of it from then on is in C++ or in this file's module tables.
@@ -300,25 +302,29 @@ module Quickfix
 		def initialize(*args)
 			@quickfixCloseMutex = Thread::Mutex.new # serialises #close (#207)
 			@quickfixArguments = args
-			told = nil
-			Thread.handle_interrupt(UNINTERRUPTED) do
+			told = [nil] # what Quickfix._constructionStarted fills and _constructionEnded empties
+			Quickfix._uninterrupted do
 				CONSTRUCTING[self] = true
-				told = Quickfix._constructionStarted
+				Quickfix._constructionStarted(told)
 			end
 			super
 		ensure
-			Thread.handle_interrupt(UNINTERRUPTED) do
-				sessions = Quickfix._sessionAddresses(self)
-				if sessions.empty?
-					TransportViews.sessionsFreed
-					TransportViews.endDangling
-				else
-					Quickfix.send(is_a?(Initiator) ? :_quickfixPinInitiator : :_quickfixPinAcceptor, self, args[1], args[3])
-					TransportViews.constructed(self, sessions)
+			begin
+				Quickfix._uninterrupted do
+					sessions = Quickfix._sessionAddresses(self)
+					if sessions.empty?
+						TransportViews.sessionsFreed
+						TransportViews.endDangling
+					else
+						Quickfix.send(is_a?(Initiator) ? :_quickfixPinInitiator : :_quickfixPinAcceptor, self, args[1], args[3])
+						TransportViews.constructed(self, sessions)
+					end
 				end
 			ensure
-				CONSTRUCTING.delete(self)
-				Quickfix._constructionEnded(told) if told
+				Quickfix._uninterrupted do
+					CONSTRUCTING.delete(self)
+					Quickfix._constructionEnded(told) if told
+				end
 			end
 		end
 	end
@@ -387,7 +393,7 @@ module Quickfix
 	# The delete runs without the GVL (#267), so another thread's Thread#raise or
 	# Thread#kill can arrive while it runs, and Ruby delivers it as _destroyAcceptor
 	# returns, before destroyed is set. So the second end is in an ensure, which
-	# masks itself against a further interrupt and asks whether this call's delete
+	# runs to its end (_uninterrupted) and asks whether this call's delete
 	# was made: the transport has given its pointer up (Quickfix._released), and
 	# this thread has made a delete since the call began (Quickfix._deletesMade,
 	# which a delete counts before it returns). Another thread's delete of it
@@ -405,23 +411,25 @@ module Quickfix
 		addresses = Quickfix._transportAddresses(transport)
 		sessions = Quickfix._sessionAddresses(transport)
 		deletes = Quickfix._deletesMade
+		dying = [nil] # what Quickfix._dying fills and _dyingOver empties
 		destroyed = nil
-		dying = false
 		begin
-			Thread.handle_interrupt(UNINTERRUPTED) { dying = Quickfix._dying(addresses) }
+			_uninterrupted { Quickfix._dying(addresses, dying) }
 			TransportViews.endAt(addresses)
 			destroyed = Quickfix.send(initiator ? :_destroyInitiator : :_destroyAcceptor, transport)
 		ensure
-			Thread.handle_interrupt(UNINTERRUPTED) do
-				if Quickfix._deletesMade != deletes && Quickfix._released(transport)
-					TransportViews.sessionsFreed
-					TransportViews.endAt(addresses)
-					sessions.each do |address|
-						TransportViews::OWNERS[address] = nil if TransportViews::OWNERS[address].equal?(transport)
+			begin
+				_uninterrupted do
+					if Quickfix._deletesMade != deletes && Quickfix._released(transport)
+						TransportViews.sessionsFreed
+						TransportViews.endAt(addresses)
+						sessions.each do |address|
+							TransportViews::OWNERS[address] = nil if TransportViews::OWNERS[address].equal?(transport)
+						end
 					end
 				end
 			ensure
-				Quickfix._dyingOver(addresses) if dying
+				_uninterrupted { Quickfix._dyingOver(addresses, dying) }
 			end
 		end
 		destroyed
@@ -429,6 +437,17 @@ module Quickfix
 
 	# Every interrupt deferred, Thread#kill's included (#267).
 	UNINTERRUPTED = { Object => :never }.freeze
+
+	# Runs the block with every interrupt deferred (UNINTERRUPTED), and to its
+	# end: again from its start each time it raises, and then raises the first
+	# exception it raised (Quickfix._toItsEnd). So each block given here can be run
+	# again from its start: what it starts or ends, it starts or ends once (the
+	# cells Quickfix._dying, _dyingOver, _constructionStarted and
+	# _constructionEnded take), and the rest it can do again: a second
+	# _sessionsFreed only makes TransportViews.found look again.
+	def self._uninterrupted(&block)
+		Thread.handle_interrupt(UNINTERRUPTED) { Quickfix._toItsEnd(&block) }
+	end
 
 	# Stops transport, waits up to timeout seconds for the thread #start made and for block() to
 	# finish, then deletes it (_destroyTransport: unregisters its sessions, lets its factories go

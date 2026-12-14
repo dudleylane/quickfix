@@ -477,6 +477,8 @@ namespace
 {
 // vm_core.h's TAG_FATAL, the tag Ruby ends a killed thread with.
 const int killTag = 8;
+// vm_core.h's TAG_RAISE, the tag a raised exception unwinds with (Quickfix._toItsEnd).
+const int raiseTag = 6;
 thread_local bool t_deferredKill = false;
 }
 
@@ -2576,13 +2578,27 @@ static void checkAddresses(VALUE addresses)
     sessionAt(RARRAY_AREF(addresses, i));
 }
 
-// Quickfix._dying(addresses): what is at addresses, Integers as _transportAddresses gives them, is what a delete
-// _destroyTransport is making will free, until Quickfix._dyingOver(addresses); each address is marked once more
-// (QuickfixOwned), for this thread too. All or none: running out of memory raises NoMemoryError with nothing marked.
-// Returns true.
-VALUE quickfixDying(VALUE, VALUE addresses)
+// A cell: a one-element Array that what starts something fills and what ends it empties (Quickfix._dying,
+// Quickfix._constructionStarted), so that a start or an end called again does nothing. Checked before anything is
+// counted, so that filling or emptying it cannot fail after.
+static void checkCell(VALUE cell)
+{
+  Check_Type(cell, T_ARRAY);
+  rb_check_frozen(cell);
+  if (RARRAY_LEN(cell) != 1)
+    rb_raise(rb_eArgError, "quickfix: a cell is an Array of one element");
+}
+
+// Quickfix._dying(addresses, cell): what is at addresses, Integers as _transportAddresses gives them, is what a delete
+// _destroyTransport is making will free, until Quickfix._dyingOver(addresses, cell); each address is marked once more
+// (QuickfixOwned), for this thread too, and cell is filled. All or none: running out of memory raises NoMemoryError
+// with nothing marked and cell empty. With cell filled already, marks nothing. Returns true.
+VALUE quickfixDying(VALUE, VALUE addresses, VALUE cell)
 {
   checkAddresses(addresses);
+  checkCell(cell);
+  if (RTEST(RARRAY_AREF(cell, 0)))
+    return Qtrue;
   const long count = RARRAY_LEN(addresses);
   long marked = 0;
   bool failed = false;
@@ -2607,14 +2623,20 @@ VALUE quickfixDying(VALUE, VALUE addresses)
     endDying(addresses, marked);
     rb_memerror();
   }
+  RARRAY_ASET(cell, 0, Qtrue);
   return Qtrue;
 }
 
-// Quickfix._dyingOver(addresses): ends the marks Quickfix._dying(addresses) made.
-VALUE quickfixDyingOver(VALUE, VALUE addresses)
+// Quickfix._dyingOver(addresses, cell): ends the marks Quickfix._dying(addresses, cell) made, and empties cell. With
+// cell empty, ends nothing.
+VALUE quickfixDyingOver(VALUE, VALUE addresses, VALUE cell)
 {
   checkAddresses(addresses);
+  checkCell(cell);
+  if (!RTEST(RARRAY_AREF(cell, 0)))
+    return Qnil;
   endDying(addresses, RARRAY_LEN(addresses));
+  RARRAY_ASET(cell, 0, Qnil);
   return Qnil;
 }
 
@@ -2656,19 +2678,30 @@ VALUE quickfixReleased(VALUE, VALUE transport)
   return !DATA_PTR(transport) && !RDATA(transport)->dfree ? Qtrue : Qfalse;
 }
 
-// Quickfix._constructionStarted: a transport's constructor is about to run on this thread (KeepsArguments). Returns
-// the mark Quickfix._constructionEnded takes once it is over. Never allocates.
-VALUE quickfixConstructionStarted(VALUE)
+// Quickfix._constructionStarted(cell): a transport's constructor is about to run on this thread (KeepsArguments). Fills
+// cell (checkCell) with the mark Quickfix._constructionEnded(cell) takes once it is over. With cell filled already,
+// counts nothing. Never allocates: the mark is a Fixnum.
+VALUE quickfixConstructionStarted(VALUE, VALUE cell)
 {
+  checkCell(cell);
+  if (!NIL_P(RARRAY_AREF(cell, 0)))
+    return Qnil;
+  const VALUE mark = ULONG2NUM(QuickfixConstructions::t_told.size());
   ++QuickfixConstructions::s_running;
   ++QuickfixConstructions::t_running;
-  return ULONG2NUM(QuickfixConstructions::t_told.size());
+  RARRAY_ASET(cell, 0, mark);
+  return Qnil;
 }
 
-// Quickfix._constructionEnded(mark): the constructor that Quickfix._constructionStarted counted, and that returned
-// mark, is over however it went, and what onCreate was told of since is forgotten. Never allocates.
-VALUE quickfixConstructionEnded(VALUE, VALUE mark)
+// Quickfix._constructionEnded(cell): the constructor that Quickfix._constructionStarted(cell) counted is over however
+// it went, and what onCreate was told of since is forgotten; cell is emptied. With cell empty, ends nothing. Never
+// allocates.
+VALUE quickfixConstructionEnded(VALUE, VALUE cell)
 {
+  checkCell(cell);
+  const VALUE mark = RARRAY_AREF(cell, 0);
+  if (NIL_P(mark))
+    return Qnil;
   const unsigned long told = NUM2ULONG(mark);
   if (told < QuickfixConstructions::t_told.size())
   {
@@ -2682,7 +2715,45 @@ VALUE quickfixConstructionEnded(VALUE, VALUE mark)
   {
     --QuickfixConstructions::s_running;
   }
+  RARRAY_ASET(cell, 0, Qnil);
   return Qnil;
+}
+
+namespace
+{
+// The most runs Quickfix._toItsEnd gives a block: one that raised this many times in a row is not going to end.
+const unsigned toItsEndRuns = 100;
+
+VALUE yieldToBlock(VALUE) { return rb_yield(Qnil); }
+} // namespace
+
+// Quickfix._toItsEnd { ... }: runs the block to its end, again from its start each time it raises, and then raises the
+// first exception it raised; after toItsEndRuns runs that each raised, raises that. Any other jump out of it, a throw
+// or a kill, goes on at once. Between runs no Ruby runs, and $! is cleared, as Ruby asks of an rb_protect caller that
+// goes on. Its blocks (quickfix_ruby.rb's _uninterrupted) can each be run again from its start. Nothing here needs
+// unwinding: the frame holds no C++ object.
+VALUE quickfixToItsEnd(VALUE)
+{
+  rb_need_block();
+  VALUE first = Qnil;
+  for (unsigned run = 1;; ++run)
+  {
+    int state = 0;
+    const VALUE result = rb_protect(yieldToBlock, Qnil, &state);
+    if (state == 0)
+    {
+      if (!NIL_P(first))
+        rb_exc_raise(first);
+      return result;
+    }
+    if (state != raiseTag)
+      rb_jump_tag(state);
+    if (NIL_P(first))
+      first = rb_errinfo();
+    rb_set_errinfo(Qnil);
+    if (run == toItsEndRuns)
+      rb_exc_raise(first);
+  }
 }
 
 // Quickfix._constructingElsewhere(address): whether a transport's constructor is running, on any thread, and the
@@ -2977,14 +3048,15 @@ QUICKFIX_RUBY_EXIT_ON_ERROR(FIX::LogFactory::destroy)
   rb_define_module_function(mQuickfix, "_madeSession", RUBY_METHOD_FUNC(quickfixMadeSession), 1);
   rb_define_module_function(mQuickfix, "_frees", RUBY_METHOD_FUNC(quickfixFrees), 0);
   rb_define_module_function(mQuickfix, "_sessionsFreed", RUBY_METHOD_FUNC(quickfixSessionsFreed), 0);
-  rb_define_module_function(mQuickfix, "_dying", RUBY_METHOD_FUNC(quickfixDying), 1);
-  rb_define_module_function(mQuickfix, "_dyingOver", RUBY_METHOD_FUNC(quickfixDyingOver), 1);
+  rb_define_module_function(mQuickfix, "_dying", RUBY_METHOD_FUNC(quickfixDying), 2);
+  rb_define_module_function(mQuickfix, "_dyingOver", RUBY_METHOD_FUNC(quickfixDyingOver), 2);
   rb_define_module_function(mQuickfix, "_dyingAt", RUBY_METHOD_FUNC(quickfixDyingAt), 1);
   rb_define_module_function(mQuickfix, "_dyingElsewhere", RUBY_METHOD_FUNC(quickfixDyingElsewhere), 1);
   rb_define_module_function(mQuickfix, "_deletesMade", RUBY_METHOD_FUNC(quickfixDeletesMade), 0);
   rb_define_module_function(mQuickfix, "_released", RUBY_METHOD_FUNC(quickfixReleased), 1);
-  rb_define_module_function(mQuickfix, "_constructionStarted", RUBY_METHOD_FUNC(quickfixConstructionStarted), 0);
+  rb_define_module_function(mQuickfix, "_constructionStarted", RUBY_METHOD_FUNC(quickfixConstructionStarted), 1);
   rb_define_module_function(mQuickfix, "_constructionEnded", RUBY_METHOD_FUNC(quickfixConstructionEnded), 1);
+  rb_define_module_function(mQuickfix, "_toItsEnd", RUBY_METHOD_FUNC(quickfixToItsEnd), 0);
   rb_define_module_function(mQuickfix, "_constructingElsewhere", RUBY_METHOD_FUNC(quickfixConstructingElsewhere), 1);
   rb_define_module_function(mQuickfix, "_constructions", RUBY_METHOD_FUNC(quickfixConstructions), 0);
   rb_define_module_function(mQuickfix, "_liveSessions", RUBY_METHOD_FUNC(quickfixLiveSessions), 0);
