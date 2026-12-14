@@ -54,6 +54,31 @@ class ExitTestCase < Test::Unit::TestCase
 		checkParked('initiator', 1)
 	end
 
+	# A threaded transport's stop() waits for the callbacks its connection threads
+	# run, so the hook's stop() never returned, and Ruby never ended the parked
+	# callback: the process hung (#240). The hook now leaves a transport whose
+	# stop() has not returned by its deadline, as it leaves a reactor one.
+	def test_exit_with_a_callback_parked_in_a_threaded_acceptor
+		checkParked('threaded', 1)
+	end
+
+	def test_exit_with_a_callback_parked_in_a_threaded_initiator
+		checkParked('threadedinitiator', 1)
+	end
+
+	# The hook keeps the close mutex of a transport it leaves with its stop() still
+	# running: a close() made after the hook would otherwise take it, and delete
+	# the transport before that stop() had read it for the last time (#276). On
+	# the main thread such a close() raises, and the proc's pass deletes the
+	# transport.
+	def test_close_after_the_hook_left_a_transport_stopping
+		status, output = runChild('ParkedExitChild.rb', freePort.to_s, 'threaded', '1', 'late', wait: 120)
+		assert_match(/^parked=true$/, output)
+		assert_match(/^lateClose=ThreadError$/, output)
+		assert(ordered?(output, 'hookDone', 'unwound'), "the callback ended after the hook\n#{output}")
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
 	# A thread's close() is still stopping a logged-on acceptor when the exit pass
 	# runs (#276). The pass did not take close()'s mutex: its stop() returned with
 	# close()'s, and one of them deleted the transport while the other's stop() was

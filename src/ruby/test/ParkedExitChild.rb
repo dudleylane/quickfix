@@ -1,10 +1,24 @@
-# Run by ExitTestCase in a process of its own: a reactor transport whose callback is still running -- parked in
-# onLogon, never returning -- when the script ends. The at_exit hook cannot close it, only wait, and Ruby then
-# freed it in no order after its factories and application, crashing in its destructor (#224).
-#   ParkedExitChild.rb PORT MODE [EXIT_TIMEOUT]
+# Run by ExitTestCase in a process of its own: a transport whose callback is still running -- parked in onLogon,
+# never returning -- when the script ends. The at_exit hook cannot close it, only wait. Ruby then freed a reactor
+# transport in no order after its factories and application, crashing in its destructor (#224); a threaded
+# transport's stop(), which waits for the callback, held the hook, and the process never ended (#240).
+#   ParkedExitChild.rb PORT MODE [EXIT_TIMEOUT [late]]
 # MODE: start (SocketAcceptor#start), block (#block on a thread of the script's), poll (a poll() loop on one),
-# initiator (SocketInitiator#start against a raw peer here). EXIT_TIMEOUT sets the exit passes' wait.
-# Registered before quickfix_ruby's hook, so this runs after it: the hook has given up on the transport.
+# initiator (SocketInitiator#start against a raw peer here), threaded (ThreadedSocketAcceptor#start),
+# threadedinitiator (ThreadedSocketInitiator#start against a raw peer). EXIT_TIMEOUT sets the exit passes' wait.
+# late: the callback returns after 4 s, and the script closes the transport after the hook has left it with its
+# stop() still running, printing what close() returned or the class of what it raised (#240, #276).
+$late = ARGV[3] == 'late'
+# Registered before quickfix_ruby's hook, so these run after it: the hook has given up on the transport.
+at_exit do
+	next unless $late
+	result = begin
+		$transport.close.inspect
+	rescue Exception => e
+		e.class.name
+	end
+	puts "lateClose=#{result}"
+end
 at_exit { puts 'hookDone' }
 require 'quickfix_ruby'
 require 'socket'
@@ -19,7 +33,7 @@ class App < Quickfix::Application
 	def onCreate(sessionID); end
 	def onLogon(sessionID)
 		$parked = true
-		sleep
+		$late ? sleep(4) : sleep
 	ensure
 		# Ruby ends the parked callback when it kills its threads, after every at_exit hook.
 		puts 'unwound'
@@ -53,7 +67,7 @@ end
 
 store = Quickfix::MemoryStoreFactory.new
 logs = Quickfix::ScreenLogFactory.new(false, false, false)
-if mode == 'initiator'
+if %w[initiator threadedinitiator].include?(mode)
 	server = TCPServer.new('127.0.0.1', port)
 	Thread.new do
 		peer = server.accept
@@ -61,15 +75,17 @@ if mode == 'initiator'
 		peer.write(logonWire('SV', 'CL'))
 		sleep
 	end
-	transport = Quickfix::SocketInitiator.new(App.new, store, settings("ConnectionType=initiator\n" \
+	kind = mode == 'initiator' ? Quickfix::SocketInitiator : Quickfix::ThreadedSocketInitiator
+	transport = kind.new(App.new, store, settings("ConnectionType=initiator\n" \
 		"SocketConnectHost=127.0.0.1\nSocketConnectPort=#{port}\nReconnectInterval=1\n" \
 		"[SESSION]\nBeginString=FIX.4.2\nSenderCompID=CL\nTargetCompID=SV\n"), logs)
 	transport.start
 else
-	transport = Quickfix::SocketAcceptor.new(App.new, store, settings("ConnectionType=acceptor\n" \
+	kind = mode == 'threaded' ? Quickfix::ThreadedSocketAcceptor : Quickfix::SocketAcceptor
+	transport = kind.new(App.new, store, settings("ConnectionType=acceptor\n" \
 		"SocketAcceptPort=#{port}\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC\nTargetCompID=INI\n"), logs)
 	case mode
-	when 'start' then transport.start
+	when 'start', 'threaded' then transport.start
 	when 'block' then Thread.new { transport.block }
 	when 'poll' then Thread.new { loop { break unless transport.poll; sleep 0.01 } }
 	else abort "unknown mode #{mode}"
@@ -86,3 +102,4 @@ end
 deadline = Time.now + 20
 sleep 0.05 until $parked || Time.now > deadline
 puts "parked=#{$parked}"
+$transport = transport

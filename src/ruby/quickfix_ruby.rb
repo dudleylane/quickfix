@@ -520,10 +520,16 @@ module Quickfix
 			# stack, a use-after-free. Checking before the mutex also means a callback that reaches close()
 			# while another thread holds it raises rather than blocking on it, which on a threaded transport
 			# is the connection thread this callback's stop() would then wait for (#111). owned? refuses a
-			# reentrant close() on the thread already in one -- the non-reentrant mutex would deadlock it.
-			if Quickfix._inCallback || @quickfixCloseMutex.owned?
+			# reentrant close() on the thread already in one -- the non-reentrant mutex would deadlock it -- and one
+			# on the main thread once the at_exit hook has kept the mutex of a transport it left stopping (#240).
+			if Quickfix._inCallback
 				raise ThreadError, "#{self.class}#close cannot be called from inside an engine callback: it " \
 					"would delete the transport under the callback's own stack. Close it from another thread."
+			end
+			if @quickfixCloseMutex.owned?
+				raise ThreadError, "#{self.class}#close cannot be called on a thread already closing it: on the " \
+					"main thread, once the at_exit hook has left it stopping, the binding deletes it after Ruby " \
+					"ends its threads."
 			end
 			@quickfixCloseMutex.synchronize do
 				return if Quickfix._released(self)
@@ -547,14 +553,19 @@ module Quickfix
 	# returns.
 	#
 	# The hook cannot close a transport whose callback is still running -- one that
-	# will not return, under block() or poll(): it can only wait, and then leave it.
-	# After the at_exit hooks Ruby kills its other threads, which ends such a callback
-	# and the block() or poll() under it (#147), and then frees everything; but in
-	# between it runs every finalizer proc, while every object is still alive. The
-	# proc on EXIT_PASS runs the pass again there, and deletes in order what the hook
-	# left, and any transport made after the hook ran (#224). A threaded transport's
-	# parked callback still hangs the hook's stop() (#240). One whose callback is
-	# stopping it waits for that stop(), and then for the thread it left (#269).
+	# will not return, under block() or poll(), or on a threaded transport's
+	# connection thread: it can only wait, and then leave it. A threaded transport's
+	# stop() waits for the callbacks its connection threads run, so the hook runs
+	# each stop() on a thread of its own and waits for it no longer than for the
+	# rest (#240): run on the hook's thread, the stop() of a transport whose
+	# callback never returned held the hook for ever, and Ruby never got past it.
+	# After the at_exit hooks Ruby kills its other threads, which ends such a
+	# callback and the block() or poll() under it (#147), or lets the stop() waiting
+	# for it return, and then frees everything; but in between it runs every
+	# finalizer proc, while every object is still alive. The proc on EXIT_PASS runs
+	# the pass again there, and deletes in order what the hook left, and any
+	# transport made after the hook ran (#224). One whose callback is stopping it
+	# waits for that stop(), and then for the thread it left (#269).
 	#
 	# Each pass closes a transport holding its close mutex, as #close does, so the
 	# two never close one transport at once (#276): a transport whose #close is
@@ -562,9 +573,12 @@ module Quickfix
 	# which runs once Ruby has ended that thread, releasing the mutex. Without it,
 	# the hook's stop() returned with that #close's, and one of the two deleted the
 	# transport while the other's stop() was still reading it, or found it gone and
-	# reported it still running. The proc takes the mutex when it can, and closes
-	# the transport without it when it cannot: no thread is left to hold it then,
-	# only a fiber that will never resume, and a transport left there would be
+	# reported it still running. For the same reason the hook keeps the mutex of a
+	# transport it leaves with its stop() still running (#240): a #close on the
+	# main thread then raises, and one on another thread waits until Ruby ends it.
+	# The proc takes the mutex when it can, and closes the transport without it
+	# when it cannot: no thread is left to hold it then, only a fiber that will
+	# never resume, or the hook that kept it, and a transport left there would be
 	# freed after its factories.
 	@exitTimeout = 15
 
@@ -586,7 +600,15 @@ module Quickfix
 					locked = mutex&.try_lock
 					next if mutex && !locked && !last
 					begin
-						Quickfix._closeTransport(transport, @exitTimeout) unless Quickfix._released(transport)
+						next if Quickfix._released(transport)
+						# A stop() past the deadline still runs on its thread, and reads the transport once the
+						# engine's stop() returns: the pass keeps the mutex, so no #close deletes the transport
+						# under it (#276), and leaves it to the proc's pass.
+						if !last && !Quickfix._stoppedWithin(transport, @exitTimeout)
+							locked = false
+							next
+						end
+						Quickfix._closeTransport(transport, @exitTimeout)
 					ensure
 						mutex.unlock if locked
 					end
@@ -594,6 +616,19 @@ module Quickfix
 				end
 			end
 		end
+	end
+
+	# Whether transport's stop(), run on a thread of its own, returned within timeout seconds; what it raised is
+	# raised here. The hook's pass leaves a transport whose stop() has not returned to the proc's, which Ruby runs once
+	# it has ended the callback holding the stop() up (#240). The proc's pass stops on its own thread: no callback
+	# runs by then.
+	def self._stoppedWithin(transport, timeout)
+		stopper = Thread.new do
+			Thread.current.report_on_exception = false
+			transport.stop
+		end
+		stopper.name = 'quickfix exit stop'
+		!stopper.join(timeout).nil?
 	end
 
 	at_exit { _closeAtExit }
