@@ -223,33 +223,95 @@ class TransportViewTestCase(unittest.TestCase):
             self.assertEqual(0, fix._markedCount(), name)
 
     def test_what_a_constructor_is_making_is_handed_out_only_on_its_thread(self):
-        def both(id):
-            return fix.Session.lookupSession(id), elsewhere(lambda: fix.Session.lookupSession(id))
+        def each(id):
+            return (fix.Session.lookupSession(id), elsewhere(lambda: fix.Session.lookupSession(id)),
+                    elsewhere(lambda: fix.Session.registerSession(id)))
 
         for transport in TRANSPORTS:
             name = transport.__name__
             # VCB exists already, so a transport with VCA and VCB makes VCA and then raises at VCB, freeing VCA.
             existing, making = 'VCB' + name, 'VCA' + name
             holder = transport(App(), fix.MemoryStoreFactory(), settings(transport, existing))
-            app = App(onCreated=both)
+            app = App(onCreated=each)
             with self.assertRaises(fix.ConfigError, msg=name):
                 transport(app, fix.MemoryStoreFactory(), settings(transport, making, existing))
-            [(own, other)] = app.seen
+            [(own, other, registered)] = app.seen
             self.assertIsInstance(own, fix.Session, f'{name}: the constructor\'s thread')
             self.assertEnded(own, name)
             self.assertIsNone(other, f'{name}: another thread')
-            # One that returns: from then on, what it made is handed out on any thread.
-            app = App(onCreated=both)
+            self.assertIsNone(registered, f'{name}: registered on another thread')
+            self.assertEqual(0, fix._toldCount(), name)
+            # One that returns: from then on, what it made is handed out on any thread, and was not registered meanwhile.
+            app = App(onCreated=each)
             made = transport(app, fix.MemoryStoreFactory(), settings(transport, making))
-            [(own, other)] = app.seen
+            [(own, other, registered)] = app.seen
             self.assertIsInstance(own, fix.Session, f'{name}: the constructor\'s thread')
             self.assertIsNone(other, f'{name}: another thread')
+            self.assertIsNone(registered, f'{name}: registered on another thread')
+            self.assertFalse(fix.Session.isSessionRegistered(sessionID(making)), f'{name}: left registered')
+            self.assertEqual(0, fix._toldCount(), name)
             view = elsewhere(lambda: fix.Session.lookupSession(sessionID(making)))
             self.assertEqual(making, view.getSessionID().getSenderCompID().getValue(), name)
             made.close()
             self.assertEnded(own, name)
             self.assertEnded(view, name)
             holder.close()
+
+    def test_what_a_constructor_is_making_is_not_handed_out_to_another(self):
+        for transport in TRANSPORTS:
+            name = transport.__name__
+            making, other = 'VXA' + name, 'VXB' + name
+            # While transport makes VXA, another thread makes a SocketInitiator with VXB, whose onCreate looks up both.
+            looking = App(onCreated=lambda id: (fix.Session.lookupSession(sessionID(making)),
+                                                fix.Session.lookupSession(sessionID(other))))
+
+            def makeOther(id):
+                try:
+                    return elsewhere(lambda: fix.SocketInitiator(looking, fix.MemoryStoreFactory(),
+                                                                 settings(fix.SocketInitiator, other)))
+                except Exception as e:  # one a callback lets out ends the process
+                    return e
+
+            app = App(onCreated=makeOther)
+            made = transport(app, fix.MemoryStoreFactory(), settings(transport, making))
+            [second] = app.seen
+            self.assertIsInstance(second, fix.SocketInitiator, name)
+            [(theirs, its)] = looking.seen
+            self.assertIsNone(theirs, f'{name}: the other constructor\'s session')
+            self.assertEqual(other, its.getSessionID().getSenderCompID().getValue(), f'{name}: its own session')
+            self.assertEqual(0, fix._toldCount(), name)
+            second.close()
+            made.close()
+            self.assertEnded(its, name)
+
+    def test_a_constructor_inside_onCreate_leaves_what_onCreate_was_told_of(self):
+        for transport in TRANSPORTS:
+            name = transport.__name__
+            making, inner = 'VNA' + name, 'VNB' + name
+            innerApp = App(take=True)
+            made = []
+
+            # From transport's onCreate, makes a SocketInitiator with VNB on the same thread, then looks VNA up again.
+            def makeInner(id):
+                try:
+                    made.append(fix.SocketInitiator(innerApp, fix.MemoryStoreFactory(),
+                                                    settings(fix.SocketInitiator, inner)))
+                    return fix._toldCount(), fix.Session.lookupSession(id)
+                except Exception as e:  # one a callback lets out ends the process
+                    return e
+
+            app = App(onCreated=makeInner)
+            made.append(transport(app, fix.MemoryStoreFactory(), settings(transport, making)))
+            [(told, again)] = app.seen
+            self.assertEqual(1, told, name)
+            self.assertEqual(making, again.getSessionID().getSenderCompID().getValue(), name)
+            [taken] = innerApp.taken
+            self.assertEqual(inner, taken.getSessionID().getSenderCompID().getValue(), name)
+            self.assertEqual(0, fix._toldCount(), name)
+            for each in made:
+                each.close()
+            self.assertEnded(again, name)
+            self.assertEnded(taken, name)
 
     def test_a_view_is_handed_out_only_as_what_is_made_there(self):
         def kinds(view):

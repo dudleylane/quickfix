@@ -7478,6 +7478,7 @@ size_t quickfixTestViewCount()
 }
 
 
+#include <string_view>
 #include <thread>
 namespace QuickfixTransportViews
 {
@@ -7502,8 +7503,31 @@ struct Marking
   Addresses addresses;
 };
 static std::vector<const Marking *> s_markings;
-// How many transport constructors this thread is inside.
+// How many transport constructors this thread is inside, and the sessions onCreate has told the script of on it while
+// they run, which Construction forgets as each ends.
 static thread_local int t_constructing = 0;
+static thread_local std::vector<const void *> t_told;
+
+// Whether a director method is onCreate, by its name (the SessionID directorin in ../quickfix.i).
+constexpr bool isOnCreate(std::string_view method) { return method == "onCreate"; }
+
+// With the GIL, on the thread whose onCreate is about to tell the script of the session id names, which the registry
+// holds from before onCreate (Session.cpp): recorded while a constructor runs on this thread. One that cannot be
+// recorded is not handed out to this thread by mayKeep, which is the safe way to be wrong. Nothing may escape: it runs
+// inside the session's constructor.
+inline void told(const FIX::SessionID &id)
+{
+  if (t_constructing == 0)
+    return;
+  try
+  {
+    if (const FIX::Session *session = FIX::Session::lookupSession(id))
+      t_told.push_back(session);
+  }
+  catch (...)
+  {
+  }
+}
 
 // The transport's own log, which addressesOf gives last.
 template <typename Transport> Addresses logOf(Transport &transport) { return Addresses(1, transport.getLog()); }
@@ -7540,7 +7564,7 @@ static int mayKeep(const void *address, bool session)
   const Made &made = session ? s_madeSessions : s_madeLogs;
   if (marked || made.find(address) != made.end())
     return 1;
-  if (t_constructing == 0 || !session)
+  if (t_constructing == 0 || !session || std::find(t_told.begin(), t_told.end(), address) == t_told.end())
     return 0;
   try
   {
@@ -7678,13 +7702,18 @@ private:
 template <typename Transport> class Construction
 {
 public:
-  explicit Construction(Transport *const &result) : m_result(result), m_exceptions(std::uncaught_exceptions())
+  explicit Construction(Transport *const &result)
+      : m_result(result), m_exceptions(std::uncaught_exceptions()), m_told(t_told.size())
   {
     ++t_constructing;
   }
   ~Construction()
   {
-    --t_constructing;
+    // What its constructor's onCreate was told of is forgotten, and everything once no constructor runs on this thread.
+    if (--t_constructing == 0)
+      t_told.clear();
+    else if (m_told < t_told.size())
+      t_told.resize(m_told);
     if (std::uncaught_exceptions() <= m_exceptions)
     {
       try
@@ -7719,7 +7748,27 @@ public:
 private:
   Transport *const &m_result;
   int m_exceptions;
+  size_t m_told;
 };
+
+// Whether Session.registerSession may register the session id names, on this thread now: only one a lookup would
+// hand out (mayKeep), since C++ would keep the registration of one whose view is refused, and an unregister goes by
+// SessionID, which can name another session by then. 1 or 0, or -1, with a Python exception set. With the GIL, which
+// the registration holds too (%nothread), so nothing mayKeep goes by changes in between.
+inline int mayRegister(const FIX::SessionID &id)
+{
+  const FIX::Session *session = nullptr;
+  try
+  {
+    session = FIX::Session::lookupSession(id);
+  }
+  catch (...)
+  {
+    PyErr_NoMemory();
+    return -1;
+  }
+  return session ? mayKeep(session, true) : 0;
+}
 }
 
 
@@ -7738,6 +7787,10 @@ size_t quickfixTestMarkedCount()
   for (const QuickfixTransportViews::Marking *marking : QuickfixTransportViews::s_markings)
     marked += marking->addresses.size();
   return marked;
+}
+size_t quickfixTestToldCount()
+{
+  return QuickfixTransportViews::t_told.size();
 }
 PyObject *quickfixTestMayKeep(PyObject *view, bool session)
 {
@@ -8076,6 +8129,7 @@ FIX::Log *SwigDirector_LogFactory::create(FIX::SessionID const &arg0) {
   {
     swig::SwigVar_PyObject obj0;
     obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(arg0)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN);
+    if constexpr (QuickfixTransportViews::isOnCreate("create")) QuickfixTransportViews::told(arg0);
     if (!swig_get_self()) {
       Swig::DirectorException::raise("'self' uninitialized, maybe you forgot to call LogFactory.__init__.");
     }
@@ -8348,6 +8402,7 @@ void SwigDirector_Application::onCreate(FIX::SessionID const &arg0) {
   {
     swig::SwigVar_PyObject obj0;
     obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(arg0)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN);
+    if constexpr (QuickfixTransportViews::isOnCreate("onCreate")) QuickfixTransportViews::told(arg0);
     if (!swig_get_self()) {
       Swig::DirectorException::raise("'self' uninitialized, maybe you forgot to call Application.__init__.");
     }
@@ -8382,6 +8437,7 @@ void SwigDirector_Application::onLogon(FIX::SessionID const &arg0) {
   {
     swig::SwigVar_PyObject obj0;
     obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(arg0)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN);
+    if constexpr (QuickfixTransportViews::isOnCreate("onLogon")) QuickfixTransportViews::told(arg0);
     if (!swig_get_self()) {
       Swig::DirectorException::raise("'self' uninitialized, maybe you forgot to call Application.__init__.");
     }
@@ -8416,6 +8472,7 @@ void SwigDirector_Application::onLogout(FIX::SessionID const &arg0) {
   {
     swig::SwigVar_PyObject obj0;
     obj0 = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(arg0)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN);
+    if constexpr (QuickfixTransportViews::isOnCreate("onLogout")) QuickfixTransportViews::told(arg0);
     if (!swig_get_self()) {
       Swig::DirectorException::raise("'self' uninitialized, maybe you forgot to call Application.__init__.");
     }
@@ -8453,6 +8510,7 @@ void SwigDirector_Application::toAdmin(FIX::Message &arg0,FIX::SessionID const &
     QuickfixCallbackFrame _qfCallbackFrame(obj0);
     swig::SwigVar_PyObject obj1;
     obj1 = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(arg1)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN);
+    if constexpr (QuickfixTransportViews::isOnCreate("toAdmin")) QuickfixTransportViews::told(arg1);
     if (!swig_get_self()) {
       Swig::DirectorException::raise("'self' uninitialized, maybe you forgot to call Application.__init__.");
     }
@@ -8490,6 +8548,7 @@ void SwigDirector_Application::toApp(FIX::Message &arg0,FIX::SessionID const &ar
     QuickfixCallbackFrame _qfCallbackFrame(obj0);
     swig::SwigVar_PyObject obj1;
     obj1 = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(arg1)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN);
+    if constexpr (QuickfixTransportViews::isOnCreate("toApp")) QuickfixTransportViews::told(arg1);
     if (!swig_get_self()) {
       Swig::DirectorException::raise("'self' uninitialized, maybe you forgot to call Application.__init__.");
     }
@@ -8533,6 +8592,7 @@ void SwigDirector_Application::fromAdmin(FIX::Message const &arg0,FIX::SessionID
     QuickfixCallbackFrame _qfCallbackFrame(obj0);
     swig::SwigVar_PyObject obj1;
     obj1 = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(arg1)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN);
+    if constexpr (QuickfixTransportViews::isOnCreate("fromAdmin")) QuickfixTransportViews::told(arg1);
     if (!swig_get_self()) {
       Swig::DirectorException::raise("'self' uninitialized, maybe you forgot to call Application.__init__.");
     }
@@ -8582,6 +8642,7 @@ void SwigDirector_Application::fromApp(FIX::Message const &arg0,FIX::SessionID c
     QuickfixCallbackFrame _qfCallbackFrame(obj0);
     swig::SwigVar_PyObject obj1;
     obj1 = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(arg1)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN);
+    if constexpr (QuickfixTransportViews::isOnCreate("fromApp")) QuickfixTransportViews::told(arg1);
     if (!swig_get_self()) {
       Swig::DirectorException::raise("'self' uninitialized, maybe you forgot to call Application.__init__.");
     }
@@ -138055,17 +138116,14 @@ SWIGINTERN PyObject *_wrap_Session_registerSession(PyObject *self, PyObject *arg
   }
   arg1 = reinterpret_cast< FIX::SessionID * >(argp1);
   {
-    if(!tryPythonException([&]() mutable 
+    if(!tryPythonException([&]() mutable
         {
-      {
-        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            result = (FIX::Session *)FIX::Session::registerSession((FIX::SessionID const &)*arg1);
-            SWIG_PYTHON_THREAD_END_ALLOW;
-          }
+      if (int may = QuickfixTransportViews::mayRegister(*arg1); may <= 0) return may == 0;
+          result = (FIX::Session *)FIX::Session::registerSession((FIX::SessionID const &)*arg1);
           return true;
         fail:
           return false;
-        })) 
+        }))
     {
       SWIG_fail;
     }
@@ -168490,6 +168548,31 @@ fail:
 }
 
 
+SWIGINTERN PyObject *_wrap__toldCount(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  size_t result;
+  
+  (void)self;
+  if (!SWIG_Python_UnpackTuple(args, "_toldCount", 0, 0, 0)) SWIG_fail;
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      result = quickfixTestToldCount();
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_size_t(static_cast< size_t >(result));
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
 SWIGINTERN PyObject *_wrap__mayKeep(PyObject *self, PyObject *args) {
   PyObject *resultobj = 0;
   PyObject *arg1 = (PyObject *) 0 ;
@@ -169921,6 +170004,7 @@ static PyMethodDef SwigMethods[] = {
 	 { "_transportViewCount", _wrap__transportViewCount, METH_NOARGS, NULL},
 	 { "_madeCount", _wrap__madeCount, METH_NOARGS, NULL},
 	 { "_markedCount", _wrap__markedCount, METH_NOARGS, NULL},
+	 { "_toldCount", _wrap__toldCount, METH_NOARGS, NULL},
 	 { "_mayKeep", _wrap__mayKeep, METH_VARARGS, NULL},
 	 { "_inCallback", _wrap__inCallback, METH_NOARGS, NULL},
 	 { "_quickfixPin", _wrap__quickfixPin, METH_VARARGS, NULL},

@@ -527,6 +527,11 @@ QUICKFIX_VIEWS_EXCEPTION(decl, BEFORE)
     }
   }
 }
+// Session.registerSession registers only a session a lookup would hand out (QuickfixTransportViews::mayRegister),
+// returning None for any other, with the GIL held from the check through the registration.
+%nothread FIX::Session::registerSession;
+QUICKFIX_VIEWS_EXCEPTION(FIX::Session::registerSession,
+                         if (int may = QuickfixTransportViews::mayRegister(*arg1); may <= 0) return may == 0;)
 %typemap(ret, noblock=1) FIX::Log *getLog {
   if ($1 && $result && !dynamic_cast<Swig::Director *>($1)) {
     int kept = QuickfixTransportViews::registerView($result, $1, false);
@@ -793,9 +798,11 @@ size_t quickfixTestViewCount()
 // Teardown's first end, which ends its views. Two threads are let off: the one a Teardown runs on keeps its views of
 // what only its own Teardowns will free (s_markings), since the destructor's own callbacks run on it, and the
 // Teardown's second end ends them; and one inside a transport's constructor keeps its views of the sessions that
-// exist (t_constructing), since onCreate runs on it before its sessions are made, and Construction ends them if the
-// constructor throws.
+// onCreate has told the script of on it while that constructor runs (t_told), since onCreate runs on it before its
+// sessions are made, and Construction ends them if the constructor throws. Session.registerSession registers only a
+// session a lookup would hand out there and then (mayRegister).
 %{
+#include <string_view>
 #include <thread>
 namespace QuickfixTransportViews
 {
@@ -820,8 +827,31 @@ struct Marking
   Addresses addresses;
 };
 static std::vector<const Marking *> s_markings;
-// How many transport constructors this thread is inside.
+// How many transport constructors this thread is inside, and the sessions onCreate has told the script of on it while
+// they run, which Construction forgets as each ends.
 static thread_local int t_constructing = 0;
+static thread_local std::vector<const void *> t_told;
+
+// Whether a director method is onCreate, by its name (the SessionID directorin in ../quickfix.i).
+constexpr bool isOnCreate(std::string_view method) { return method == "onCreate"; }
+
+// With the GIL, on the thread whose onCreate is about to tell the script of the session id names, which the registry
+// holds from before onCreate (Session.cpp): recorded while a constructor runs on this thread. One that cannot be
+// recorded is not handed out to this thread by mayKeep, which is the safe way to be wrong. Nothing may escape: it runs
+// inside the session's constructor.
+inline void told(const FIX::SessionID &id)
+{
+  if (t_constructing == 0)
+    return;
+  try
+  {
+    if (const FIX::Session *session = FIX::Session::lookupSession(id))
+      t_told.push_back(session);
+  }
+  catch (...)
+  {
+  }
+}
 
 // The transport's own log, which addressesOf gives last.
 template <typename Transport> Addresses logOf(Transport &transport) { return Addresses(1, transport.getLog()); }
@@ -858,7 +888,7 @@ static int mayKeep(const void *address, bool session)
   const Made &made = session ? s_madeSessions : s_madeLogs;
   if (marked || made.find(address) != made.end())
     return 1;
-  if (t_constructing == 0 || !session)
+  if (t_constructing == 0 || !session || std::find(t_told.begin(), t_told.end(), address) == t_told.end())
     return 0;
   try
   {
@@ -996,13 +1026,18 @@ private:
 template <typename Transport> class Construction
 {
 public:
-  explicit Construction(Transport *const &result) : m_result(result), m_exceptions(std::uncaught_exceptions())
+  explicit Construction(Transport *const &result)
+      : m_result(result), m_exceptions(std::uncaught_exceptions()), m_told(t_told.size())
   {
     ++t_constructing;
   }
   ~Construction()
   {
-    --t_constructing;
+    // What its constructor's onCreate was told of is forgotten, and everything once no constructor runs on this thread.
+    if (--t_constructing == 0)
+      t_told.clear();
+    else if (m_told < t_told.size())
+      t_told.resize(m_told);
     if (std::uncaught_exceptions() <= m_exceptions)
     {
       try
@@ -1037,19 +1072,42 @@ public:
 private:
   Transport *const &m_result;
   int m_exceptions;
+  size_t m_told;
 };
+
+// Whether Session.registerSession may register the session id names, on this thread now: only one a lookup would
+// hand out (mayKeep), since C++ would keep the registration of one whose view is refused, and an unregister goes by
+// SessionID, which can name another session by then. 1 or 0, or -1, with a Python exception set. With the GIL, which
+// the registration holds too (%nothread), so nothing mayKeep goes by changes in between.
+inline int mayRegister(const FIX::SessionID &id)
+{
+  const FIX::Session *session = nullptr;
+  try
+  {
+    session = FIX::Session::lookupSession(id);
+  }
+  catch (...)
+  {
+    PyErr_NoMemory();
+    return -1;
+  }
+  return session ? mayKeep(session, true) : 0;
+}
 }
 %}
 // For the tests: fix._transportViewCount() is how many views of transports are registered and still held;
 // fix._madeCount() how many sessions and logs are made; fix._markedCount() how many addresses the Teardowns under way
-// have marked; and fix._mayKeep(view, session) whether a view of what view views may be handed out on this thread
-// now, as a session's or as a transport log's (QuickfixTransportViews). It keeps nothing.
+// have marked; fix._toldCount() how many sessions onCreate has told the script of on this thread while its
+// constructors run; and fix._mayKeep(view, session) whether a view of what view views may be handed out on this
+// thread now, as a session's or as a transport log's (QuickfixTransportViews). It keeps nothing.
 %rename(_transportViewCount) quickfixTestTransportViewCount;
 %nothread quickfixTestTransportViewCount;
 %rename(_madeCount) quickfixTestMadeCount;
 %nothread quickfixTestMadeCount;
 %rename(_markedCount) quickfixTestMarkedCount;
 %nothread quickfixTestMarkedCount;
+%rename(_toldCount) quickfixTestToldCount;
+%nothread quickfixTestToldCount;
 %rename(_mayKeep) quickfixTestMayKeep;
 %nothread quickfixTestMayKeep;
 %inline %{
@@ -1068,6 +1126,10 @@ size_t quickfixTestMarkedCount()
   for (const QuickfixTransportViews::Marking *marking : QuickfixTransportViews::s_markings)
     marked += marking->addresses.size();
   return marked;
+}
+size_t quickfixTestToldCount()
+{
+  return QuickfixTransportViews::t_told.size();
 }
 PyObject *quickfixTestMayKeep(PyObject *view, bool session)
 {

@@ -602,11 +602,21 @@ typedef FIX::SessionSettings SessionSettings;
 #endif
 }
 
-// A SessionID handed to Python or Ruby is its own copy, freed with its proxy (QuickfixBinding::handOver).
-#if defined(SWIGPYTHON) || defined(SWIGRUBY)
+// A SessionID handed to Python or Ruby is its own copy, freed with its proxy (QuickfixBinding::handOver). Python's
+// onCreate also tells the transport views which session the script is told of (QuickfixTransportViews::told in
+// python/quickfix.i), before the script is: $symname is the director method's name here. Ruby's RubyApplication does
+// the same from its onCreate.
+#if defined(SWIGPYTHON)
+%typemap(directorin, noblock=1) const FIX::SessionID & {
+  $input = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver($1)), $descriptor(FIX::SessionID *), SWIG_POINTER_OWN);
+  if constexpr (QuickfixTransportViews::isOnCreate("$symname")) QuickfixTransportViews::told($1);
+}
+#elif defined(SWIGRUBY)
 %typemap(directorin, noblock=1) const FIX::SessionID & {
   $input = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver($1)), $descriptor(FIX::SessionID *), SWIG_POINTER_OWN);
 }
+#endif
+#if defined(SWIGPYTHON) || defined(SWIGRUBY)
 %typemap(out, noblock=1) const FIX::SessionID & {
   $result = SWIG_NewPointerObj(SWIG_as_voidptr(QuickfixBinding::handOver(*$1)), $descriptor(FIX::SessionID *), SWIG_POINTER_OWN);
 }
