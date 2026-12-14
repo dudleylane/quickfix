@@ -1333,7 +1333,7 @@ void withGvl(const std::function<void()> &callback)
 // of on this thread while one of its constructors runs (t_told). A constructor's callbacks run on the Ruby thread that
 // called it (withGvl; one that a worker's callback calls is handed to its engine thread, whose callbacks come back to
 // that worker), so these are that thread's. Thread-local, as t_runningDispatch is: a Ruby thread is one native thread
-// here, not M:N. Touched only with the GVL held.
+// here, as Init refuses M:N (#277). Touched only with the GVL held.
 namespace QuickfixConstructions
 {
 unsigned long s_running = 0;
@@ -1869,6 +1869,39 @@ VALUE quickfixTestEndView(VALUE, VALUE view) { return quickfixEndView(view) ? Qt
 }
 %enddef
 
+// Ruby's M:N thread scheduler (#277), which RUBY_MN_THREADS above zero turns on for the main Ractor from Ruby 3.3,
+// runs Ruby threads on a shared pool of native threads: a Ruby thread switched out -- at the end of its timeslice, in
+// a wait, or taking the GVL back after a call made without it -- may resume on another native thread, and another Ruby
+// thread may then run on its own. The binding keeps each Ruby thread's state in C++ thread_locals, which belong to the
+// native thread: the dispatch a worker's callback runs for, the callback's and GVL-free call's frames, the count
+// close() refuses by, a held kill. Under M:N a worker switched out inside a callback left its dispatch, a frame on the
+// waiting engine thread's stack, to the next Ruby thread on its native thread, whose binding call was handed to that
+// frame after it had returned, and the process crashed within a second. So the binding refuses to load under M:N, as
+// the VM reports it: " +MN" in RUBY_DESCRIPTION (version.c, from 3.3), its own decision, made once at boot. The
+// refusal comes here, before ../quickfix.i defines any class and before the SIGINT reset further down, so a refused
+// load leaves nothing of the binding behind. Ruby 3.4's rb_thread_lock_native_thread could instead keep each Ruby
+// thread that enters the binding on a native thread of its own.
+%{
+#include <string_view>
+namespace
+{
+bool mnThreadsOn()
+{
+  VALUE description = rb_const_get(rb_cObject, rb_intern("RUBY_DESCRIPTION"));
+  return RB_TYPE_P(description, T_STRING) &&
+         std::string_view(RSTRING_PTR(description), RSTRING_LEN(description)).find(" +MN") != std::string_view::npos;
+}
+}
+%}
+%init %{
+  if (mnThreadsOn())
+  {
+    rb_raise(rb_eLoadError, "quickfix: the Ruby binding does not run under Ruby's M:N thread scheduler, which "
+                            "RUBY_DESCRIPTION reports as +MN: unset RUBY_MN_THREADS. The binding keeps per-thread "
+                            "state in C++, one copy per native thread, and M:N moves Ruby threads between them.");
+  }
+%}
+
 %include ../quickfix.i
 
 // #256, #263: a threaded initiator's first poll() connects each session on a thread of its own, and a threaded
@@ -2005,7 +2038,7 @@ std::unordered_map<const void *, unsigned long> s_dying;
 // The marks of s_dying that this thread's deletes made, so that a delete's own callbacks, which run on its thread,
 // tell them from another thread's (Quickfix._dyingElsewhere); and how many deletes destroyTransport has made on this
 // thread, which _destroyTransport compares across its call (Quickfix._deletesMade). Thread-local, as
-// QuickfixConstructions' are: a Ruby thread is one native thread here, not M:N (#277).
+// QuickfixConstructions' are: a Ruby thread is one native thread here, as Init refuses M:N (#277).
 thread_local std::unordered_map<const void *, unsigned long> t_dying;
 thread_local unsigned long long t_deletes = 0;
 

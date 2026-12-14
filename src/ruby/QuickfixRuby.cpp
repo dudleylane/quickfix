@@ -3539,7 +3539,7 @@ void withGvl(const std::function<void()> &callback)
 // of on this thread while one of its constructors runs (t_told). A constructor's callbacks run on the Ruby thread that
 // called it (withGvl; one that a worker's callback calls is handed to its engine thread, whose callbacks come back to
 // that worker), so these are that thread's. Thread-local, as t_runningDispatch is: a Ruby thread is one native thread
-// here, not M:N. Touched only with the GVL held.
+// here, as Init refuses M:N (#277). Touched only with the GVL held.
 namespace QuickfixConstructions
 {
 unsigned long s_running = 0;
@@ -3904,6 +3904,18 @@ bool quickfixEndView(VALUE view)
 // Quickfix._endView(view) ends view, and says whether it could: for the tests, and for quickfix_ruby.rb's
 // TransportViews (#197).
 VALUE quickfixTestEndView(VALUE, VALUE view) { return quickfixEndView(view) ? Qtrue : Qfalse; }
+
+
+#include <string_view>
+namespace
+{
+bool mnThreadsOn()
+{
+  VALUE description = rb_const_get(rb_cObject, rb_intern("RUBY_DESCRIPTION"));
+  return RB_TYPE_P(description, T_STRING) &&
+         std::string_view(RSTRING_PTR(description), RSTRING_LEN(description)).find(" +MN") != std::string_view::npos;
+}
+}
 
 
 #ifdef __cplusplus
@@ -8323,7 +8335,7 @@ std::unordered_map<const void *, unsigned long> s_dying;
 // The marks of s_dying that this thread's deletes made, so that a delete's own callbacks, which run on its thread,
 // tell them from another thread's (Quickfix._dyingElsewhere); and how many deletes destroyTransport has made on this
 // thread, which _destroyTransport compares across its call (Quickfix._deletesMade). Thread-local, as
-// QuickfixConstructions' are: a Ruby thread is one native thread here, not M:N (#277).
+// QuickfixConstructions' are: a Ruby thread is one native thread here, as Init refuses M:N (#277).
 thread_local std::unordered_map<const void *, unsigned long> t_dying;
 thread_local unsigned long long t_deletes = 0;
 
@@ -137074,6 +137086,14 @@ SWIGEXPORT void Init_quickfix(void) {
   }
   
   SWIG_RubyInitializeTrackings();
+  
+  if (mnThreadsOn())
+  {
+    rb_raise(rb_eLoadError, "quickfix: the Ruby binding does not run under Ruby's M:N thread scheduler, which "
+      "RUBY_DESCRIPTION reports as +MN: unset RUBY_MN_THREADS. The binding keeps per-thread "
+      "state in C++, one copy per native thread, and M:N moves Ruby threads between them.");
+  }
+  
   
   SwigClassGC_VALUE.klass = rb_define_class_under(mQuickfix, "GC_VALUE", rb_cObject);
   SWIG_TypeClientData(SWIGTYPE_p_swig__GC_VALUE, (void *) &SwigClassGC_VALUE);
