@@ -2031,6 +2031,7 @@ SWIGINTERN FIX::DataDictionary *FIX_DataDictionary_getGroupDictionary(FIX::DataD
 
 #include <atomic>
 #include <mutex>
+#include <string_view>
 #include <unordered_map>
 
 namespace QuickfixViews
@@ -2291,6 +2292,56 @@ template <typename Transport> static Transport &transport(jlong cPtr)
 {
   return *reinterpret_cast<Transport *>(static_cast<std::uintptr_t>(cPtr));
 }
+
+// How many transport constructors this thread is inside, and the sessions onCreate has told the application of on it
+// while they run, which Construction forgets as each ends: Views.mayKeep hands out a session's view on a thread inside
+// a constructor only if it is one of these (toldHere). Kept here rather than in Java because the record is made here,
+// before the upcall, and a virtual thread inside a constructor is pinned to its carrier while the constructor's native
+// frame is on its stack: from the record to the forget, this thread's state is that thread's.
+static thread_local int t_constructing = 0;
+static thread_local std::vector<const void *> t_told;
+
+// Whether a director method is onCreate, by its name (the SessionID directorin above).
+constexpr bool isOnCreate(std::string_view method) { return method == "onCreate"; }
+
+// On the thread whose onCreate is about to tell the application of the session id names, which the registry holds
+// from before onCreate (Session.cpp): recorded while a constructor runs on this thread. One that cannot be recorded is
+// not handed out to this thread, which is the safe way to be wrong. Nothing may escape: it runs inside the session's
+// constructor.
+inline void told(const FIX::SessionID &id)
+{
+  if (t_constructing == 0)
+    return;
+  try
+  {
+    if (const FIX::Session *session = FIX::Session::lookupSession(id))
+      t_told.push_back(session);
+  }
+  catch (...)
+  {
+  }
+}
+
+// A transport's constructor, in its JNI wrapper (QUICKFIX_JAVA_CONSTRUCTION): counted while it runs; as it ends,
+// returning or throwing, it forgets what its onCreate was told of, and everything once no constructor runs on this
+// thread.
+class Construction
+{
+public:
+  Construction() : m_told(t_told.size()) { ++t_constructing; }
+  ~Construction()
+  {
+    if (--t_constructing == 0)
+      t_told.clear();
+    else if (m_told < t_told.size())
+      t_told.resize(m_told);
+  }
+  Construction(const Construction &) = delete;
+  Construction &operator=(const Construction &) = delete;
+
+private:
+  size_t m_told;
+};
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL Java_com_dudleylane_quickfix_Views_addressesOf(JNIEnv *jenv, jclass, jlong cPtr,
@@ -2314,6 +2365,20 @@ extern "C" JNIEXPORT jlongArray JNICALL Java_com_dudleylane_quickfix_Views_sessi
 extern "C" JNIEXPORT jlongArray JNICALL Java_com_dudleylane_quickfix_Views_liveSessions(JNIEnv *jenv, jclass)
 {
   return QuickfixTransportViews::toJava(jenv, [] { return QuickfixTransportViews::liveSessions(); });
+}
+
+// Views.toldHere: whether onCreate has told the application of the session at session on this thread while a
+// transport's constructor runs on it. Views.toldCount, for the tests: how many it has told of.
+extern "C" JNIEXPORT jboolean JNICALL Java_com_dudleylane_quickfix_Views_toldHere(JNIEnv *, jclass, jlong session)
+{
+  using namespace QuickfixTransportViews;
+  const void *address = reinterpret_cast<const void *>(static_cast<std::uintptr_t>(session));
+  return t_constructing > 0 && std::find(t_told.begin(), t_told.end(), address) != t_told.end() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_dudleylane_quickfix_Views_toldCount(JNIEnv *, jclass)
+{
+  return static_cast<jint>(QuickfixTransportViews::t_told.size());
 }
 
 
@@ -2378,7 +2443,8 @@ FIX::Log *SwigDirector_LogFactory::create(FIX::SessionID const &arg0) {
   }
   swigjobj = swig_get_self(jenv);
   if (swigjobj && jenv->IsSameObject(swigjobj, NULL) == JNI_FALSE) {
-    *(FIX::SessionID **)&jarg0 = QuickfixJava::share(arg0); 
+    *(FIX::SessionID **)&jarg0 = QuickfixJava::share(arg0);
+    if constexpr (QuickfixTransportViews::isOnCreate("create")) QuickfixTransportViews::told(arg0); 
     jresult = (jlong) jenv->CallStaticLongMethod(Swig::jclass_quickfixJNI, Swig::director_method_ids[1], swigjobj, jarg0);
     {
       jthrowable swigerror = jenv->ExceptionOccurred();
@@ -2653,7 +2719,8 @@ void SwigDirector_Application::onCreate(FIX::SessionID const &arg0) {
   }
   swigjobj = swig_get_self(jenv);
   if (swigjobj && jenv->IsSameObject(swigjobj, NULL) == JNI_FALSE) {
-    *(FIX::SessionID **)&jarg0 = QuickfixJava::share(arg0); 
+    *(FIX::SessionID **)&jarg0 = QuickfixJava::share(arg0);
+    if constexpr (QuickfixTransportViews::isOnCreate("onCreate")) QuickfixTransportViews::told(arg0); 
     jenv->CallStaticVoidMethod(Swig::jclass_quickfixJNI, Swig::director_method_ids[8], swigjobj, jarg0);
     {
       jthrowable swigerror = jenv->ExceptionOccurred();
@@ -2683,7 +2750,8 @@ void SwigDirector_Application::onLogon(FIX::SessionID const &arg0) {
   }
   swigjobj = swig_get_self(jenv);
   if (swigjobj && jenv->IsSameObject(swigjobj, NULL) == JNI_FALSE) {
-    *(FIX::SessionID **)&jarg0 = QuickfixJava::share(arg0); 
+    *(FIX::SessionID **)&jarg0 = QuickfixJava::share(arg0);
+    if constexpr (QuickfixTransportViews::isOnCreate("onLogon")) QuickfixTransportViews::told(arg0); 
     jenv->CallStaticVoidMethod(Swig::jclass_quickfixJNI, Swig::director_method_ids[9], swigjobj, jarg0);
     {
       jthrowable swigerror = jenv->ExceptionOccurred();
@@ -2713,7 +2781,8 @@ void SwigDirector_Application::onLogout(FIX::SessionID const &arg0) {
   }
   swigjobj = swig_get_self(jenv);
   if (swigjobj && jenv->IsSameObject(swigjobj, NULL) == JNI_FALSE) {
-    *(FIX::SessionID **)&jarg0 = QuickfixJava::share(arg0); 
+    *(FIX::SessionID **)&jarg0 = QuickfixJava::share(arg0);
+    if constexpr (QuickfixTransportViews::isOnCreate("onLogout")) QuickfixTransportViews::told(arg0); 
     jenv->CallStaticVoidMethod(Swig::jclass_quickfixJNI, Swig::director_method_ids[10], swigjobj, jarg0);
     {
       jthrowable swigerror = jenv->ExceptionOccurred();
@@ -2745,7 +2814,8 @@ void SwigDirector_Application::toAdmin(FIX::Message &arg0,FIX::SessionID const &
   swigjobj = swig_get_self(jenv);
   if (swigjobj && jenv->IsSameObject(swigjobj, NULL) == JNI_FALSE) {
     *(FIX::Message **)&jarg0 = (FIX::Message *) &arg0; 
-    *(FIX::SessionID **)&jarg1 = QuickfixJava::share(arg1); 
+    *(FIX::SessionID **)&jarg1 = QuickfixJava::share(arg1);
+    if constexpr (QuickfixTransportViews::isOnCreate("toAdmin")) QuickfixTransportViews::told(arg1); 
     jenv->CallStaticVoidMethod(Swig::jclass_quickfixJNI, Swig::director_method_ids[11], swigjobj, jarg0, jarg1);
     {
       jthrowable swigerror = jenv->ExceptionOccurred();
@@ -2777,7 +2847,8 @@ void SwigDirector_Application::toApp(FIX::Message &arg0,FIX::SessionID const &ar
   swigjobj = swig_get_self(jenv);
   if (swigjobj && jenv->IsSameObject(swigjobj, NULL) == JNI_FALSE) {
     *(FIX::Message **)&jarg0 = (FIX::Message *) &arg0; 
-    *(FIX::SessionID **)&jarg1 = QuickfixJava::share(arg1); 
+    *(FIX::SessionID **)&jarg1 = QuickfixJava::share(arg1);
+    if constexpr (QuickfixTransportViews::isOnCreate("toApp")) QuickfixTransportViews::told(arg1); 
     jenv->CallStaticVoidMethod(Swig::jclass_quickfixJNI, Swig::director_method_ids[12], swigjobj, jarg0, jarg1);
     {
       jthrowable swigerror = jenv->ExceptionOccurred();
@@ -2813,7 +2884,8 @@ void SwigDirector_Application::fromAdmin(FIX::Message const &arg0,FIX::SessionID
   swigjobj = swig_get_self(jenv);
   if (swigjobj && jenv->IsSameObject(swigjobj, NULL) == JNI_FALSE) {
     *(FIX::Message **)&jarg0 = (FIX::Message *) &arg0; 
-    *(FIX::SessionID **)&jarg1 = QuickfixJava::share(arg1); 
+    *(FIX::SessionID **)&jarg1 = QuickfixJava::share(arg1);
+    if constexpr (QuickfixTransportViews::isOnCreate("fromAdmin")) QuickfixTransportViews::told(arg1); 
     jenv->CallStaticVoidMethod(Swig::jclass_quickfixJNI, Swig::director_method_ids[13], swigjobj, jarg0, jarg1);
     {
       jthrowable swigerror = jenv->ExceptionOccurred();
@@ -2865,7 +2937,8 @@ void SwigDirector_Application::fromApp(FIX::Message const &arg0,FIX::SessionID c
   swigjobj = swig_get_self(jenv);
   if (swigjobj && jenv->IsSameObject(swigjobj, NULL) == JNI_FALSE) {
     *(FIX::Message **)&jarg0 = (FIX::Message *) &arg0; 
-    *(FIX::SessionID **)&jarg1 = QuickfixJava::share(arg1); 
+    *(FIX::SessionID **)&jarg1 = QuickfixJava::share(arg1);
+    if constexpr (QuickfixTransportViews::isOnCreate("fromApp")) QuickfixTransportViews::told(arg1); 
     jenv->CallStaticVoidMethod(Swig::jclass_quickfixJNI, Swig::director_method_ids[14], swigjobj, jarg0, jarg1);
     {
       jthrowable swigerror = jenv->ExceptionOccurred();
@@ -94641,7 +94714,7 @@ SWIGEXPORT jboolean JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Session_1is
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Session_1registerSession(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Session_1registerSessionUnchecked(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
   jlong jresult = 0 ;
   FIX::SessionID *arg1 = 0 ;
   FIX::Session *result = 0 ;
@@ -104094,6 +104167,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1SocketIni
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::SocketInitiator *)new FIX::SocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
     }
     catch (const FIX::Exception &e)
@@ -104154,6 +104228,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1SocketIni
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::SocketInitiator *)new FIX::SocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
     }
     catch (const FIX::Exception &e)
@@ -104961,6 +105036,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1SocketAcc
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::SocketAcceptor *)new FIX::SocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
     }
     catch (const FIX::Exception &e)
@@ -105021,6 +105097,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1SocketAcc
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::SocketAcceptor *)new FIX::SocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
     }
     catch (const FIX::Exception &e)
@@ -107279,6 +107356,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1SSLSocket
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::SSLSocketAcceptor *)new FIX::SSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
     }
     catch (const FIX::Exception &e)
@@ -107339,6 +107417,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1SSLSocket
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::SSLSocketAcceptor *)new FIX::SSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
     }
     catch (const FIX::Exception &e)
@@ -107662,6 +107741,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1SSLSocket
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::SSLSocketInitiator *)new FIX::SSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
     }
     catch (const FIX::Exception &e)
@@ -107722,6 +107802,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1SSLSocket
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::SSLSocketInitiator *)new FIX::SSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
     }
     catch (const FIX::Exception &e)
@@ -113457,6 +113538,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1ThreadedS
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::ThreadedSocketAcceptor *)new FIX::ThreadedSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
     }
     catch (const FIX::Exception &e)
@@ -113517,6 +113599,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1ThreadedS
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::ThreadedSocketAcceptor *)new FIX::ThreadedSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
     }
     catch (const FIX::Exception &e)
@@ -113604,6 +113687,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1ThreadedS
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::ThreadedSocketInitiator *)new FIX::ThreadedSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
     }
     catch (const FIX::Exception &e)
@@ -113664,6 +113748,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1ThreadedS
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::ThreadedSocketInitiator *)new FIX::ThreadedSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
     }
     catch (const FIX::Exception &e)
@@ -113751,6 +113836,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1ThreadedS
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::ThreadedSSLSocketAcceptor *)new FIX::ThreadedSSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
     }
     catch (const FIX::Exception &e)
@@ -113811,6 +113897,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1ThreadedS
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::ThreadedSSLSocketAcceptor *)new FIX::ThreadedSSLSocketAcceptor(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
     }
     catch (const FIX::Exception &e)
@@ -114038,6 +114125,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1ThreadedS
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::ThreadedSSLSocketInitiator *)new FIX::ThreadedSSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3);
     }
     catch (const FIX::Exception &e)
@@ -114098,6 +114186,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1ThreadedS
   {
     try
     {
+      QuickfixTransportViews::Construction swigConstruction;
       result = (FIX::ThreadedSSLSocketInitiator *)new FIX::ThreadedSSLSocketInitiator(*arg1,*arg2,(FIX::SessionSettings const &)*arg3,*arg4);
     }
     catch (const FIX::Exception &e)

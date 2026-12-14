@@ -430,8 +430,11 @@ inline FIX::SessionID *share(const FIX::SessionID &sessionID)
 }
 }
 %}
+// onCreate also tells the transport views which session the application is told of (QuickfixTransportViews::told,
+// below), before the application is: $symname is the director method's name here.
 %typemap(directorin, descriptor="L$packagepath/$javaclassname;") const FIX::SessionID &
-%{ *(FIX::SessionID **)&$input = QuickfixJava::share($1); %}
+%{ *(FIX::SessionID **)&$input = QuickfixJava::share($1);
+  if constexpr (QuickfixTransportViews::isOnCreate("$symname")) QuickfixTransportViews::told($1); %}
 %typemap(javadirectorin) const FIX::SessionID & "$javaclassname.swigShare($jniinput)"
 %typemap(out) const FIX::SessionID & %{ *(FIX::SessionID **)&$result = QuickfixJava::share(*$1); %}
 %typemap(javaout) const FIX::SessionID & {
@@ -824,9 +827,26 @@ QUICKFIX_VIEWS_EXCEPTION(FIX::Message::setBytes, QuickfixViews::beforeClearingMe
 // ends those of the sessions it had made. A static lookup's view is given the transport that made its session; one
 // taken in onCreate, before that transport exists, once its constructor returns (Views.constructed). The javaconstruct
 // and javadestruct_derived below are each transport class's, the *Base classes a script can also make directly.
-%typemap(javacode) FIX::Session, FIX::Log, FIX::MessageStore %{
+%typemap(javacode) FIX::Log, FIX::MessageStore %{
   // What this proxy is a view into, if anything: kept reachable while this is (#197).
   protected Object swigOwner;
+%}
+// Session.registerSession registers only a session a lookup would hand out on this thread now, holding the lock that
+// lookup's check takes through the registration (Views.registering): C++ would keep the registration of one whose
+// view is refused, and an unregister goes by SessionID, which can name another session by then.
+%rename(registerSessionUnchecked) FIX::Session::registerSession;
+%javamethodmodifiers FIX::Session::registerSession "private";
+%typemap(javacode) FIX::Session %{
+  // What this proxy is a view into, if anything: kept reachable while this is (#197).
+  protected Object swigOwner;
+
+  /**
+   * Registers the session sessionID names, as a transport does when a connection logs it on, and returns its view:
+   * null if there is none, if it is registered already, or if a lookup would not hand it out on this thread now.
+   */
+  public static Session registerSession(SessionID sessionID) {
+    return Views.registering(() -> lookupSession(sessionID) == null ? null : registerSessionUnchecked(sessionID));
+  }
 %}
 %typemap(javaout) FIX::Session *lookupSession, FIX::Session *registerSession {
     long cPtr = $jnicall;
@@ -875,6 +895,19 @@ QUICKFIX_VIEWS_EXCEPTION(FIX::Message::setBytes, QuickfixViews::beforeClearingMe
     super.delete();
   }
 %enddef
+// Each transport's constructor runs inside a Construction (QuickfixTransportViews, below), which counts it on its
+// thread while it runs and forgets, as it ends, what its onCreate was told of.
+%define QUICKFIX_JAVA_CONSTRUCTION(Constructor)
+QUICKFIX_JAVA_EXCEPTION(Constructor, QuickfixTransportViews::Construction swigConstruction;)
+%enddef
+QUICKFIX_JAVA_CONSTRUCTION(FIX::SocketInitiator::SocketInitiator)
+QUICKFIX_JAVA_CONSTRUCTION(FIX::SocketAcceptor::SocketAcceptor)
+QUICKFIX_JAVA_CONSTRUCTION(FIX::ThreadedSocketInitiator::ThreadedSocketInitiator)
+QUICKFIX_JAVA_CONSTRUCTION(FIX::ThreadedSocketAcceptor::ThreadedSocketAcceptor)
+QUICKFIX_JAVA_CONSTRUCTION(FIX::SSLSocketInitiator::SSLSocketInitiator)
+QUICKFIX_JAVA_CONSTRUCTION(FIX::SSLSocketAcceptor::SSLSocketAcceptor)
+QUICKFIX_JAVA_CONSTRUCTION(FIX::ThreadedSSLSocketInitiator::ThreadedSSLSocketInitiator)
+QUICKFIX_JAVA_CONSTRUCTION(FIX::ThreadedSSLSocketAcceptor::ThreadedSSLSocketAcceptor)
 QUICKFIX_JAVA_TRANSPORT(FIX::SocketInitiator)
 QUICKFIX_JAVA_TRANSPORT(FIX::SocketAcceptor)
 QUICKFIX_JAVA_TRANSPORT(FIX::ThreadedSocketInitiator)
@@ -981,6 +1014,7 @@ QUICKFIX_JAVA_TRANSPORT(FIX::ThreadedSSLSocketAcceptor)
 %{
 #include <atomic>
 #include <mutex>
+#include <string_view>
 #include <unordered_map>
 
 namespace QuickfixViews
@@ -1241,6 +1275,56 @@ template <typename Transport> static Transport &transport(jlong cPtr)
 {
   return *reinterpret_cast<Transport *>(static_cast<std::uintptr_t>(cPtr));
 }
+
+// How many transport constructors this thread is inside, and the sessions onCreate has told the application of on it
+// while they run, which Construction forgets as each ends: Views.mayKeep hands out a session's view on a thread inside
+// a constructor only if it is one of these (toldHere). Kept here rather than in Java because the record is made here,
+// before the upcall, and a virtual thread inside a constructor is pinned to its carrier while the constructor's native
+// frame is on its stack: from the record to the forget, this thread's state is that thread's.
+static thread_local int t_constructing = 0;
+static thread_local std::vector<const void *> t_told;
+
+// Whether a director method is onCreate, by its name (the SessionID directorin above).
+constexpr bool isOnCreate(std::string_view method) { return method == "onCreate"; }
+
+// On the thread whose onCreate is about to tell the application of the session id names, which the registry holds
+// from before onCreate (Session.cpp): recorded while a constructor runs on this thread. One that cannot be recorded is
+// not handed out to this thread, which is the safe way to be wrong. Nothing may escape: it runs inside the session's
+// constructor.
+inline void told(const FIX::SessionID &id)
+{
+  if (t_constructing == 0)
+    return;
+  try
+  {
+    if (const FIX::Session *session = FIX::Session::lookupSession(id))
+      t_told.push_back(session);
+  }
+  catch (...)
+  {
+  }
+}
+
+// A transport's constructor, in its JNI wrapper (QUICKFIX_JAVA_CONSTRUCTION): counted while it runs; as it ends,
+// returning or throwing, it forgets what its onCreate was told of, and everything once no constructor runs on this
+// thread.
+class Construction
+{
+public:
+  Construction() : m_told(t_told.size()) { ++t_constructing; }
+  ~Construction()
+  {
+    if (--t_constructing == 0)
+      t_told.clear();
+    else if (m_told < t_told.size())
+      t_told.resize(m_told);
+  }
+  Construction(const Construction &) = delete;
+  Construction &operator=(const Construction &) = delete;
+
+private:
+  size_t m_told;
+};
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL Java_com_dudleylane_quickfix_Views_addressesOf(JNIEnv *jenv, jclass, jlong cPtr,
@@ -1264,5 +1348,19 @@ extern "C" JNIEXPORT jlongArray JNICALL Java_com_dudleylane_quickfix_Views_sessi
 extern "C" JNIEXPORT jlongArray JNICALL Java_com_dudleylane_quickfix_Views_liveSessions(JNIEnv *jenv, jclass)
 {
   return QuickfixTransportViews::toJava(jenv, [] { return QuickfixTransportViews::liveSessions(); });
+}
+
+// Views.toldHere: whether onCreate has told the application of the session at session on this thread while a
+// transport's constructor runs on it. Views.toldCount, for the tests: how many it has told of.
+extern "C" JNIEXPORT jboolean JNICALL Java_com_dudleylane_quickfix_Views_toldHere(JNIEnv *, jclass, jlong session)
+{
+  using namespace QuickfixTransportViews;
+  const void *address = reinterpret_cast<const void *>(static_cast<std::uintptr_t>(session));
+  return t_constructing > 0 && std::find(t_told.begin(), t_told.end(), address) != t_told.end() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_dudleylane_quickfix_Views_toldCount(JNIEnv *, jclass)
+{
+  return static_cast<jint>(QuickfixTransportViews::t_told.size());
 }
 %}

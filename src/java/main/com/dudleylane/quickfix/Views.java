@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * The views the binding hands out of objects that a call from Java can destroy (#196). A view is a proxy that owns
@@ -158,9 +159,10 @@ final class Views {
     // delete()'s first end, which ends its views. A session's store and log are its own state, so their views are
     // handed out as their session's would be. Two threads are let off: the one a delete() runs on keeps its views of
     // what that delete() will free (its Marking), since the destructor's own callbacks run on it, and the second end
-    // ends them; and one inside a transport's constructor keeps its views of the sessions that exist, since onCreate
-    // runs on it before its sessions are made, and constructing() ends them if the constructor throws. Anything else
-    // is not handed out: the call returns null, as for what does not exist.
+    // ends them; and one inside a transport's constructor keeps its views of the sessions its onCreate has been told
+    // of while that constructor runs (toldHere), since onCreate runs on it before its sessions are made, and
+    // constructing() ends them if the constructor throws. Anything else is not handed out: the call returns null, as
+    // for what does not exist. Session.registerSession registers only a session a lookup would hand out (registering).
 
     /** A kept view: weak, so a view the GC collects leaves the set. session is its session's address, or 0. */
     private static final class Kept extends WeakReference<Object> {
@@ -198,14 +200,19 @@ final class Views {
     private static final HashMap<Long, Count> madeSessions = new HashMap<>();
     private static final HashMap<Long, Count> madeLogs = new HashMap<>();
     private static final ArrayList<Marking> markings = new ArrayList<>();
-    // How many transport constructors this thread is inside.
-    private static final ThreadLocal<int[]> constructingDepth = ThreadLocal.withInitial(() -> new int[1]);
 
     private static native long[] addressesOf(long transport, boolean initiator);
 
     private static native long[] sessionsOf(long transport, boolean initiator);
 
     private static native long[] liveSessions();
+
+    // Whether onCreate has told the application of the session at session on this thread while a transport's
+    // constructor runs on it (quickfix.i's QuickfixTransportViews, which counts the constructors and records what
+    // onCreate is told of); and, for the tests, by reflection, how many sessions it has told of.
+    private static native boolean toldHere(long session);
+
+    private static native int toldCount();
 
     // Holding transportLock: drops the views the GC has collected.
     private static void drain() {
@@ -235,7 +242,7 @@ final class Views {
         if (marked || (session != 0 ? madeSessions : madeLogs).containsKey(judged)) {
             return true;
         }
-        if (constructingDepth.get()[0] == 0 || session == 0) {
+        if (session == 0 || !toldHere(session)) {
             return false;
         }
         long[] live = liveSessions();
@@ -382,8 +389,6 @@ final class Views {
 
     /** A transport's constructor: one that throws has freed the sessions it made, and ends their views. */
     static long constructing(LongSupplier make) {
-        int[] depth = constructingDepth.get();
-        ++depth[0];
         try {
             return make.getAsLong();
         } catch (RuntimeException | Error e) {
@@ -395,8 +400,18 @@ final class Views {
                 e.addSuppressed(suppressed);
             }
             throw e;
-        } finally {
-            --depth[0];
+        }
+    }
+
+    /**
+     * Session.registerSession: register, which looks its session up and registers it only if the lookup hands it
+     * out, runs holding transportLock, so that nothing the lookup's check went by changes before the registration --
+     * a session it hands out is freed only by a delete, which marks it under transportLock first, or by this thread.
+     * A lookup it refuses ends its new view under the lock, which no other thread has.
+     */
+    static Session registering(Supplier<Session> register) {
+        synchronized (transportLock) {
+            return register.get();
         }
     }
 

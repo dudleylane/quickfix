@@ -306,6 +306,17 @@ public class TransportViewTests {
         return (Integer) count.invoke(null);
     }
 
+    /** How many sessions onCreate has told the application of on this thread while its constructors run. */
+    static int toldCount() {
+        try {
+            Method count = Class.forName("com.dudleylane.quickfix.Views").getDeclaredMethod("toldCount");
+            count.setAccessible(true);
+            return (Integer) count.invoke(null);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     /** The count once the views earlier tests dropped are collected: the same twice, a GC apart. */
     static int settledTransportViewCount() throws Exception {
         int last = -1;
@@ -537,18 +548,25 @@ public class TransportViewTests {
         }
     }
 
-    /** From onCreate: this thread's view of the session, its store's and its log's, and another thread's view. */
+    /**
+     * From onCreate: this thread's view of the session, its store's and its log's, another thread's view, and what
+     * another thread's registerSession returns.
+     */
     static Object onBothThreads(SessionID id) {
         try {
             Session own = Session.lookupSession(id);
             return new Object[] {own, own == null ? null : own.getStore(), own == null ? null : own.getLog(),
-                                 elsewhere(() -> Session.lookupSession(id))};
+                                 elsewhere(() -> Session.lookupSession(id)),
+                                 elsewhere(() -> Session.registerSession(id))};
         } catch (Throwable e) {
             return e;
         }
     }
 
-    /** What onBothThreads returned in app's only onCreate, checked: this thread's three views, then another's. */
+    /**
+     * What onBothThreads returned in app's only onCreate, checked: this thread's three views, then another's, and
+     * another's registration.
+     */
     static Object[] seenOnBothThreads(App app, String what) {
         Check.equal(1, app.seen.size(), what + ": onCreate");
         if (app.seen.get(0) instanceof Throwable e) {
@@ -559,6 +577,7 @@ public class TransportViewTests {
         Check.isTrue(seen[1] instanceof MessageStore, what + ": the constructor's thread's getStore()");
         Check.isTrue(seen[2] instanceof Log, what + ": the constructor's thread's getLog()");
         Check.isTrue(seen[3] == null, what + ": another thread's lookup");
+        Check.isTrue(seen[4] == null, what + ": another thread's registerSession");
         return seen;
     }
 
@@ -575,10 +594,14 @@ public class TransportViewTests {
             for (int i = 0; i < 3; ++i) {
                 ended(taken[i], name + ": after the constructor threw");
             }
-            // One that returns: from then on, what it made is handed out on any thread.
+            Check.equal(0, toldCount(), name + ": told, after the constructor threw");
+            // One that returns: from then on, what it made is handed out on any thread, and nothing registered it
+            // meanwhile.
             App app = new App(TransportViewTests::onBothThreads);
             Object made = kind.make(app, new MemoryStoreFactory(), settings(kind, making));
             Object[] own = seenOnBothThreads(app, name);
+            Check.isTrue(!Session.isSessionRegistered(id(making)), name + ": registered by another thread meanwhile");
+            Check.equal(0, toldCount(), name + ": told, after the constructor returned");
             Session view = elsewhere(() -> Session.lookupSession(id(making)));
             Check.isTrue(view != null && owner(view) == made, name + ": another thread's lookup, once made");
             Check.equal(making, view.getSessionID().getSenderCompID().getValue(), name + ": another thread's view");
@@ -588,6 +611,106 @@ public class TransportViewTests {
                 ended(each, name + ": after close()");
             }
             close(holder);
+        }
+    }
+
+    /** What onCreated returned in app's only onCreate, or the AssertionError it threw. */
+    static Object seenOnce(App app, String what) {
+        Check.equal(1, app.seen.size(), what + ": onCreate");
+        if (app.seen.get(0) instanceof Throwable e) {
+            throw new AssertionError(what + ": in onCreate", e);
+        }
+        return app.seen.get(0);
+    }
+
+    public void testWhatAConstructorIsMakingIsNotHandedOutToAnother() throws Exception {
+        Kind initiator = KINDS.get(1);
+        for (Kind kind : KINDS) {
+            String name = kind.name(), making = "VXA" + name, other = "VXB" + name;
+            // While kind's transport makes VXA, another thread makes a SocketInitiator with VXB, whose onCreate looks
+            // up both.
+            App looking = new App(id -> new Session[] {Session.lookupSession(id(making)),
+                                                       Session.lookupSession(id(other))});
+            App app = new App(id -> {
+                try {
+                    return elsewhere(() -> initiator.make(looking, new MemoryStoreFactory(),
+                                                          settings(initiator, other)));
+                } catch (Throwable e) { // one a callback lets out ends the process
+                    return e;
+                }
+            });
+            Object made = kind.make(app, new MemoryStoreFactory(), settings(kind, making));
+            Object second = seenOnce(app, name);
+            Session[] seen = (Session[]) seenOnce(looking, name + ": the other transport");
+            Check.isTrue(seen[0] == null, name + ": the other constructor's session");
+            Check.isTrue(seen[1] != null, name + ": its own session");
+            Check.equal(other, seen[1].getSessionID().getSenderCompID().getValue(), name + ": its own session's view");
+            Check.equal(0, toldCount(), name + ": told, after");
+            close(second);
+            close(made);
+            ended(seen[1], name + ": its own session's view, after close()");
+        }
+    }
+
+    public void testAConstructorInsideOnCreateLeavesWhatOnCreateWasToldOf() throws Exception {
+        Kind initiator = KINDS.get(1);
+        for (Kind kind : KINDS) {
+            String name = kind.name(), making = "VNA" + name, inner = "VNB" + name;
+            App innerApp = new App(true);
+            List<Object> made = new ArrayList<>();
+            // From kind's onCreate, makes a SocketInitiator with VNB on the same thread, then looks VNA up again.
+            App app = new App(id -> {
+                try {
+                    made.add(initiator.make(innerApp, new MemoryStoreFactory(), settings(initiator, inner)));
+                    return new Object[] {toldCount(), Session.lookupSession(id)};
+                } catch (Throwable e) { // one a callback lets out ends the process
+                    return e;
+                }
+            });
+            made.add(kind.make(app, new MemoryStoreFactory(), settings(kind, making)));
+            Object[] seen = (Object[]) seenOnce(app, name);
+            Check.equal(1, seen[0], name + ": told, once the inner constructor returned");
+            Session again = (Session) seen[1];
+            Check.isTrue(again != null, name + ": its session, once the inner constructor returned");
+            Check.equal(making, again.getSessionID().getSenderCompID().getValue(), name + ": its session's view");
+            Check.equal(1, innerApp.taken.size(), name + ": the inner onCreate");
+            Session taken = innerApp.taken.get(0);
+            Check.isTrue(taken != null, name + ": the inner onCreate's lookup");
+            Check.equal(inner, taken.getSessionID().getSenderCompID().getValue(), name + ": the inner session's view");
+            Check.equal(0, toldCount(), name + ": told, after");
+            for (Object each : made) {
+                close(each);
+            }
+            ended(again, name + ": after close()");
+            ended(taken, name + ": the inner session's view, after close()");
+        }
+    }
+
+    public void testAConstructorOnAVirtualThreadHandsOutWhatItsOnCreateIsToldOf() throws Exception {
+        // A virtual thread stays on its carrier while a transport's constructor, a native call, runs on it: its
+        // onCreate's views are handed out there, as on a platform thread, and not on another thread.
+        for (Kind kind : KINDS) {
+            String name = kind.name() + " on a virtual thread", making = "VVA" + kind.name();
+            App app = new App(TransportViewTests::onBothThreads);
+            Object[] made = new Object[1];
+            Throwable[] thrown = new Throwable[1];
+            Thread thread = Thread.ofVirtual().start(() -> {
+                try {
+                    made[0] = kind.make(app, new MemoryStoreFactory(), settings(kind, making));
+                } catch (Throwable e) {
+                    thrown[0] = e;
+                }
+            });
+            thread.join();
+            if (thrown[0] != null) {
+                throw new AssertionError(name, thrown[0]);
+            }
+            Object[] own = seenOnBothThreads(app, name);
+            Check.isTrue(!Session.isSessionRegistered(id(making)), name + ": registered by another thread meanwhile");
+            close(made[0]);
+            for (int i = 0; i < 3; ++i) {
+                ended(own[i], name + ": after close()");
+            }
         }
     }
 

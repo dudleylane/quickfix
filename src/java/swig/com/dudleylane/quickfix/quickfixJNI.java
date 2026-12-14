@@ -6455,7 +6455,7 @@ public class quickfixJNI {
   public final static native long Session_lookupSession__SWIG_1(String jarg1, boolean jarg2);
   public final static native long Session_lookupSession__SWIG_2(String jarg1);
   public final static native boolean Session_isSessionRegistered(long jarg1, SessionID jarg1_);
-  public final static native long Session_registerSession(long jarg1, SessionID jarg1_);
+  public final static native long Session_registerSessionUnchecked(long jarg1, SessionID jarg1_);
   public final static native void Session_unregisterSession(long jarg1, SessionID jarg1_);
   public final static native long Session_numSessions();
   public final static native boolean Session_isSessionTime(long jarg1, Session jarg1_, long jarg2, UtcTimeStamp jarg2_);

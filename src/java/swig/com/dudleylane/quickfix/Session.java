@@ -51,6 +51,14 @@ public class Session {
   // What this proxy is a view into, if anything: kept reachable while this is (#197).
   protected Object swigOwner;
 
+  /**
+   * Registers the session sessionID names, as a transport does when a connection logs it on, and returns its view:
+   * null if there is none, if it is registered already, or if a lookup would not hand it out on this thread now.
+   */
+  public static Session registerSession(SessionID sessionID) {
+    return Views.registering(() -> lookupSession(sessionID) == null ? null : registerSessionUnchecked(sessionID));
+  }
+
   public void logon() {
     quickfixJNI.Session_logon(swigCPtr, this);
   }
@@ -162,8 +170,8 @@ public class Session {
     return quickfixJNI.Session_isSessionRegistered(SessionID.getCPtr(arg0), arg0);
   }
 
-  public static Session registerSession(SessionID arg0) {
-    long cPtr = quickfixJNI.Session_registerSession(SessionID.getCPtr(arg0), arg0);
+  private static Session registerSessionUnchecked(SessionID arg0) {
+    long cPtr = quickfixJNI.Session_registerSessionUnchecked(SessionID.getCPtr(arg0), arg0);
     return cPtr == 0 ? null : Views.session(new Session(cPtr, false), cPtr, null);
   }
 
