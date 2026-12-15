@@ -73,8 +73,11 @@ public:
     /// initiator stays stopped until a start() or block(), so a loop that keeps polling after false never undoes its
     /// own stop() (#235).
     /// A threaded initiator (ThreadedSocketInitiator, ThreadedSSLSocketInitiator) never returns true from poll(): each
-    /// session the first connects runs on a thread of its own, between polls, until stop(), and no later poll()
-    /// connects a session, so one whose first attempt failed, or whose connection dropped, stays down (#280).
+    /// session runs on a thread of its own, between polls, until stop(). A poll() reconnects instead, as start() does:
+    /// once a wall-clock second, it starts again a session that is down -- its attempt failed, or its connection
+    /// dropped -- once the session's own ReconnectInterval has passed (#280). So poll one on after false for as long as
+    /// it should run: a loop that polls only while poll() returns true polls it once, and a session that then goes down
+    /// stays down.
     bool poll() EXCEPT(ConfigError, RuntimeError);
 
     /// Stop initiator. force skips stop()'s own wait, up to 10 s, for the sessions to log out first. A reactor

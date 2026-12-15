@@ -183,8 +183,9 @@ private:
     static THREAD_PROC socketThread(void *p);
 
     HostDetailsProvider m_hostDetailsProvider;
-    // Unused since #125: each session's reconnect timing is in Initiator. Kept
-    // so the layout does not change before the next soname bump.
+    // The wall-clock second of onPoll()'s last connect() pass (#280); each session's own reconnect timing is in
+    // Initiator (#125). m_reconnectInterval is unused since #125, kept so the layout does not change before the next
+    // soname bump.
     time_t m_lastConnect;
     int m_reconnectInterval;
     bool m_noDelay;    // unused since #150, which reads SocketNodelay per session; kept for the class layout

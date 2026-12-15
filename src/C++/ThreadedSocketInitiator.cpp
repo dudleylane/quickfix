@@ -89,7 +89,23 @@ void ThreadedSocketInitiator::onStart()
     }
 }
 
-bool ThreadedSocketInitiator::onPoll() { return false; }
+bool ThreadedSocketInitiator::onPoll()
+{
+    // Each session runs on a thread of its own, so a poll() has no event loop to run. It reconnects instead, as
+    // onStart()'s loop does (#280): the same connect() pass, which starts only the sessions whose own
+    // ReconnectInterval has passed (#125), and as often, once a wall-clock second. Before, only the first poll()
+    // connected anything, and a session whose attempt failed, or whose connection dropped, stayed down. Once a second,
+    // not on every call: a ReconnectInterval of 0 spaces nothing in connect(), and a pass costs many times the rest of
+    // a poll(). Not once stopped: a poll() never undoes a stop() (#235). Still false, there being nothing else for a
+    // poll() to run.
+    const time_t second = ::time(0);
+    if (second != m_lastConnect && !isStopped())
+    {
+        m_lastConnect = second;
+        connect();
+    }
+    return false;
+}
 
 void ThreadedSocketInitiator::onStop()
 {

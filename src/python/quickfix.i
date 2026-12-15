@@ -632,9 +632,11 @@ QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::start, QuickfixBlocking::Guard _qfBlock
 // block() that returned with it running -- a threaded acceptor's, which returns once its listeners are started (#263)
 // -- or the poll() that initialized a threaded initiator, and released by the stop() that stopped it. pythonappend
 // runs only once the call has returned, not when it raises, so a refused call leaves the pin as it was. A threaded
-// initiator's poll() always returns false, its onPoll() driving nothing, and a reactor initiator's returns true while
-// it runs, so only a false return is checked: a poll loop's own calls cost nothing more. A stop() made on one of the
-// threads the engine runs the transport on pins it first, before the engine call (#263; _quickfixPinOwn, below).
+// initiator's poll() always returns false -- its sessions run on threads of their own, which a poll() only starts again
+// for a session that is down (#280), and each poll() that leaves it running pins it -- and a reactor initiator's
+// returns true while it runs, so only a false return is checked: a poll loop's own calls cost nothing more. A stop()
+// made on one of the threads the engine runs the transport on pins it first, before the engine call (#263;
+// _quickfixPinOwn, below).
 %feature("pythonappend") FIX::Acceptor::start %{_quickfixPin(self, False)%}
 %feature("pythonappend") FIX::Initiator::start %{_quickfixPin(self, False)%}
 %feature("pythonappend") FIX::Acceptor::block %{_quickfixPin(self, False)%}

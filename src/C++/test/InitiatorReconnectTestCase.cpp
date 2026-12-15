@@ -17,11 +17,14 @@
 #include <cerrno>
 #include <chrono>
 #include <dlfcn.h>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sstream>
+#include <string>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
@@ -156,8 +159,16 @@ SessionSettings retrying(const std::string &host, int port, const std::string &e
     return SessionSettings(config);
 }
 
-// True once the session has made three attempts, a second apart; false if 30 s pass first.
-bool threeAttempts(AttemptLogFactory &logFactory)
+// How a check runs the initiator: start(), or poll() -- the first call, and every 10 ms while the check waits.
+enum class Drive
+{
+    start,
+    poll
+};
+
+// True once the session has made three attempts, a second apart; false if 30 s pass first. pollOnce, if given, is
+// called every 10 ms meanwhile.
+bool threeAttempts(AttemptLogFactory &logFactory, const std::function<void()> &pollOnce = {})
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (logFactory.attempts("RETRY") < 3)
@@ -166,13 +177,41 @@ bool threeAttempts(AttemptLogFactory &logFactory)
         {
             return false;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (pollOnce)
+        {
+            pollOnce();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(pollOnce ? 10 : 50));
     }
     return true;
 }
 
-template <typename InitiatorType> void checkGoesOnRetrying(const std::string &extra)
+// Polls a stopped initiator every 10 ms for 2.5 s -- the session's interval passing twice over -- and returns whether
+// it made no attempt meanwhile: a poll() never undoes a stop() (#235).
+template <typename InitiatorType> bool noAttemptWhilePolled(AttemptLogFactory &logFactory, InitiatorType &initiator)
 {
+    const int before = logFactory.attempts("RETRY");
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
+    while (std::chrono::steady_clock::now() < until)
+    {
+        initiator.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return logFactory.attempts("RETRY") == before;
+}
+
+template <typename InitiatorType> void checkGoesOnRetrying(const std::string &extra, Drive drive = Drive::start)
+{
+    auto run = [drive](InitiatorType &initiator) -> std::function<void()>
+    {
+        if (drive == Drive::start)
+        {
+            initiator.start();
+            return {};
+        }
+        initiator.poll();
+        return [&initiator]() { initiator.poll(); };
+    };
     {
         NullApplication application;
         MemoryStoreFactory storeFactory;
@@ -182,27 +221,160 @@ template <typename InitiatorType> void checkGoesOnRetrying(const std::string &ex
         attemptsAtFailure = -1;
         socketsFailed = 0;
         socketFailures = 1; // after the test's own sockets: the first attempt's
-        initiator.start();
-        const bool retried = threeAttempts(logFactory);
+        const bool retried = threeAttempts(logFactory, run(initiator));
         initiator.stop(true);
         socketFailures = 0;
+        const bool stayedStopped = drive == Drive::start || noAttemptWhilePolled(logFactory, initiator);
 
         CHECK(socketsFailed == 1);
         CHECK(attemptsAtFailure >= 0);
         CHECK(attemptsAtFailure <= 1);
         CHECK(retried);
+        CHECK(stayedStopped);
     }
     {
         NullApplication application;
         MemoryStoreFactory storeFactory;
         AttemptLogFactory logFactory;
         InitiatorType initiator(application, storeFactory, retrying("224.0.0.1", closedPort(), extra), logFactory);
-        initiator.start();
-        const bool retried = threeAttempts(logFactory);
+        const bool retried = threeAttempts(logFactory, run(initiator));
         initiator.stop(true);
 
         CHECK(retried);
     }
+}
+
+// A ReconnectInterval of 0 spaces nothing in connect(), and a threaded initiator's start() loop makes one pass a second
+// whatever the interval: polled every millisecond for 2.5 s, a threaded initiator attempts its session about once a
+// second too, not at every poll() (#280). A reactor initiator's poll() sweeps at every poll() that finds nothing
+// ready, and so attempts every few polls (#283).
+template <typename InitiatorType> void checkAPolledIntervalOfZeroRetriesOnceASecond(const std::string &extra)
+{
+    NullApplication application;
+    MemoryStoreFactory storeFactory;
+    AttemptLogFactory logFactory;
+    std::stringstream config;
+    config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << closedPort()
+           << "\nNonStopSession=Y\nUseDataDictionary=N\nHeartBtInt=30\nReconnectInterval=0\nLogonTimeout=60\n"
+           << extra << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=RECONNECT\nTargetCompID=EVERY\n";
+    InitiatorType initiator(application, storeFactory, SessionSettings(config), logFactory);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
+    while (std::chrono::steady_clock::now() < until)
+    {
+        initiator.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    initiator.stop(true);
+
+    // Three or four wall-clock seconds, a pass in each, and the first poll()'s own.
+    const int attempts = logFactory.attempts("EVERY");
+    INFO(attempts << " attempts in 2.5 s");
+    CHECK(attempts >= 2);
+    CHECK(attempts <= 6);
+}
+
+// Accepts each connection on a loopback port, reads until the session's Logon has arrived, and closes the connection.
+class DroppingListener
+{
+public:
+    DroppingListener()
+    {
+        m_listener = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ::bind(m_listener, reinterpret_cast<sockaddr *>(&address), sizeof(address));
+        ::listen(m_listener, 4);
+        socklen_t length = sizeof(address);
+        ::getsockname(m_listener, reinterpret_cast<sockaddr *>(&address), &length);
+        m_port = ntohs(address.sin_port);
+        m_thread = std::thread([this]() { run(); });
+    }
+    ~DroppingListener()
+    {
+        m_done = true;
+        m_thread.join();
+        ::close(m_listener);
+    }
+    DroppingListener(const DroppingListener &) = delete;
+    DroppingListener &operator=(const DroppingListener &) = delete;
+
+    int port() const { return m_port; }
+    // The connections that carried a Logon before they were closed.
+    int logons() const { return m_logons; }
+
+private:
+    void run()
+    {
+        while (!m_done)
+        {
+            pollfd ready{m_listener, POLLIN, 0};
+            if (::poll(&ready, 1, 20) != 1)
+            {
+                continue;
+            }
+            const int peer = ::accept(m_listener, nullptr, nullptr);
+            if (peer < 0)
+            {
+                continue;
+            }
+            std::string received;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!m_done && received.find("\00135=A\001") == std::string::npos &&
+                   std::chrono::steady_clock::now() < deadline)
+            {
+                pollfd readable{peer, POLLIN, 0};
+                if (::poll(&readable, 1, 20) != 1)
+                {
+                    continue;
+                }
+                char bytes[4096];
+                const ssize_t size = ::recv(peer, bytes, sizeof(bytes), 0);
+                if (size <= 0)
+                {
+                    break;
+                }
+                received.append(bytes, size);
+            }
+            if (received.find("\00135=A\001") != std::string::npos)
+            {
+                ++m_logons;
+            }
+            ::close(peer);
+        }
+    }
+
+    int m_listener = -1;
+    int m_port = 0;
+    std::atomic<bool> m_done{false};
+    std::atomic<int> m_logons{0};
+    std::thread m_thread;
+};
+
+// A session whose connection is dropped once it has sent its Logon: polled on, a threaded initiator connects it again,
+// and it sends its Logon on the new connection (#280). The plain transport only, its peer a raw socket.
+void checkAPolledThreadedTransportReconnectsADroppedSession()
+{
+    DroppingListener listener;
+    NullApplication application;
+    MemoryStoreFactory storeFactory;
+    AttemptLogFactory logFactory;
+    std::stringstream config;
+    config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << listener.port()
+           << "\nNonStopSession=Y\nUseDataDictionary=N\nHeartBtInt=30\nReconnectInterval=1\n"
+           << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=RECONNECT\nTargetCompID=DROP\n";
+    ThreadedSocketInitiator initiator(application, storeFactory, SessionSettings(config), logFactory);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (listener.logons() < 2 && std::chrono::steady_clock::now() < deadline)
+    {
+        initiator.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    const int logons = listener.logons();
+    initiator.stop(true);
+
+    INFO(logFactory.attempts("DROP") << " attempts");
+    CHECK(logons >= 2);
 }
 
 #if (HAVE_SSL > 0)
@@ -231,6 +403,45 @@ TEST_CASE("InitiatorReconnectTests")
 
     SECTION("theThreadedSSLTransportGoesOnRetrying") { checkGoesOnRetrying<ThreadedSSLSocketInitiator>(tlsSettings()); }
 #endif
+
+    // Driven by poll() too, polled on after false (#280); stopped, an initiator retries nothing however long it is
+    // polled (#235). Only the first poll() of a threaded initiator connected anything; the reactors retried from their
+    // sweep.
+    SECTION("thePolledReactorGoesOnRetrying") { checkGoesOnRetrying<SocketInitiator>("", Drive::poll); }
+
+    SECTION("thePolledThreadedTransportGoesOnRetrying")
+    {
+        checkGoesOnRetrying<ThreadedSocketInitiator>("", Drive::poll);
+    }
+
+#if (HAVE_SSL > 0)
+    SECTION("thePolledSSLReactorGoesOnRetrying")
+    {
+        checkGoesOnRetrying<SSLSocketInitiator>(tlsSettings(), Drive::poll);
+    }
+
+    SECTION("thePolledThreadedSSLTransportGoesOnRetrying")
+    {
+        checkGoesOnRetrying<ThreadedSSLSocketInitiator>(tlsSettings(), Drive::poll);
+    }
+#endif
+
+    SECTION("aPolledThreadedTransportRetriesAnIntervalOfZeroOnceASecond")
+    {
+        checkAPolledIntervalOfZeroRetriesOnceASecond<ThreadedSocketInitiator>("");
+    }
+
+#if (HAVE_SSL > 0)
+    SECTION("aPolledThreadedSSLTransportRetriesAnIntervalOfZeroOnceASecond")
+    {
+        checkAPolledIntervalOfZeroRetriesOnceASecond<ThreadedSSLSocketInitiator>(tlsSettings());
+    }
+#endif
+
+    SECTION("aPolledThreadedTransportReconnectsADroppedSession")
+    {
+        checkAPolledThreadedTransportReconnectsADroppedSession();
+    }
 
     SECTION("anIntervalThatIsNotANumberFailsAtConstruction")
     {

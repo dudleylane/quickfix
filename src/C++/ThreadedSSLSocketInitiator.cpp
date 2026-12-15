@@ -246,7 +246,18 @@ void ThreadedSSLSocketInitiator::onStart()
     }
 }
 
-bool ThreadedSSLSocketInitiator::onPoll() { return false; }
+bool ThreadedSSLSocketInitiator::onPoll()
+{
+    // As ThreadedSocketInitiator::onPoll() (#280): the connect() pass onStart()'s loop makes, once a wall-clock second,
+    // until the initiator is stopped; still false.
+    const time_t second = ::time(0);
+    if (second != m_lastConnect && !isStopped())
+    {
+        m_lastConnect = second;
+        connect();
+    }
+    return false;
+}
 
 void ThreadedSSLSocketInitiator::onStop()
 {
