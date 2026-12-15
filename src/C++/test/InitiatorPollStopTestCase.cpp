@@ -498,12 +498,13 @@ bool logOnStarted(Listener &listener, Peer &peer, CountingApplication &app)
 #if (HAVE_SSL > 0)
 std::string certsPath() { return TestSettings::specPath + "/../bin/cfg/certs/"; }
 
-SessionSettings sslInitiatorSettings(uint16_t port, const std::string &extra = "")
+SessionSettings sslInitiatorSettings(uint16_t port, const std::string &extra = "", int reconnectInterval = 30)
 {
     const std::string certs = certsPath();
     std::stringstream input;
     input << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-          << "\nReconnectInterval=30\nHeartBtInt=30\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n"
+          << "\nReconnectInterval=" << reconnectInterval
+          << "\nHeartBtInt=30\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n"
           << "CertificationAuthoritiesFile=" << certs << "certs/cacert.pem\n"
           << "ClientCertificateFile=" << certs << "127_0_0_1_client.crt\n"
           << "ClientCertificateKeyFile=" << certs << "127_0_0_1_client.key\n"
@@ -1288,7 +1289,7 @@ TEST_CASE("InitiatorPollStopSSLLogsOut")
     Listener listener;
     CountingApplication application;
     MemoryStoreFactory factory;
-    SSLSocketInitiator object(application, factory, sslInitiatorSettings(listener.port()));
+    SSLSocketInitiator object(application, factory, sslInitiatorSettings(listener.port(), "", 1));
     TlsPeer peer;
     REQUIRE(peer.loaded);
     REQUIRE(tlsLogOnThroughPoll(object, listener, peer, application));
@@ -1310,6 +1311,19 @@ TEST_CASE("InitiatorPollStopSSLLogsOut")
     CHECK_FALSE(session->isLoggedOn());
     CHECK(session->isEnabled());
     CHECK(ownSocketsTo(listener.port()) == 0);
+
+    // Finished: poll() goes on returning false and connects nothing, though ReconnectInterval passes, as
+    // SocketInitiator's does (#235).
+    bool polledTrue = false;
+    const auto after = Clock::now();
+    while (Clock::now() - after < milliseconds(1500))
+    {
+        polledTrue = object.poll() || polledTrue;
+        std::this_thread::sleep_for(milliseconds(10));
+    }
+    CHECK_FALSE(polledTrue);
+    CHECK(object.isStopped());
+    CHECK(listener.discardWaiting() == 0);
 }
 
 TEST_CASE("InitiatorPollStopSSLSilentPeerEndsAtTheCutoff")

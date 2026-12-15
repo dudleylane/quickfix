@@ -422,6 +422,18 @@ TEST_CASE("PollStopGracefulLogout")
     CHECK(polledFalse);                     // the stopped poll() loop ended
     CHECK(application.logouts.load() == 1); // onLogout arrived from poll(), before destruction
 
+    // Finished, the stop is final for poll() (#235): it goes on returning false and binds nothing, so a loop that
+    // keeps polling after false never undoes its own stop(). start() or block() runs the acceptor again.
+    bool polledTrue = false;
+    for (int i = 0; i < 20; ++i)
+    {
+        polledTrue = object.poll() || polledTrue;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK_FALSE(polledTrue);
+    CHECK(object.isStopped());
+    CHECK(portIsFree(port));
+
     destroySocket(socket);
 }
 
@@ -1357,6 +1369,17 @@ TEST_CASE("PollStopSSLSilentPeerDrains")
     CHECK(hasLogout(reply));                // the acceptor sent a Logout over TLS
     CHECK(polledFalse);                     // the stopped poll() loop ended
     CHECK(application.logouts.load() == 1); // onLogout arrived from poll()
+
+    // And stays ended (#235), as SocketAcceptor's does.
+    bool polledTrue = false;
+    for (int i = 0; i < 20; ++i)
+    {
+        polledTrue = object.poll() || polledTrue;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK_FALSE(polledTrue);
+    CHECK(object.isStopped());
+    CHECK(portIsFree(port));
 
     SSL_free(ssl);
     SSL_CTX_free(ctx);
