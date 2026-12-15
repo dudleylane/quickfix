@@ -464,12 +464,12 @@ void Acceptor::stop(bool force)
             m_startCancelled = true;
         }
         // Whether this stop() hands its teardown to the next poller below (#203): a reactor acceptor poll() drives,
-        // stopped without force. Known now, for a start() that meets this stop() under way: that start() waits for it
+        // forced or not (#232). Known now, for a start() that meets this stop() under way: that start() waits for it
         // and finishes the drain (#251). What decides it holds while this stop() runs -- no start gets past
         // beginStart(), and no first poll() begins initializing -- but for a first poll() already initializing as it
         // began, which nothing marks (#253): finished meanwhile, it clears m_firstPoll, and this stop() then leaves a
         // drain it did not record here.
-        m_stopLeavesDrain = pollDrainsStop() && !force && !m_firstPoll && m_threadid == 0;
+        m_stopLeavesDrain = pollDrainsStop() && !m_firstPoll && m_threadid == 0;
         m_stopping = true;
     }
     // Released on every way out, after the sessions are logged on again below: the last touch of this, so a
@@ -509,10 +509,12 @@ void Acceptor::stop(bool force)
     // poll() drives them: m_threadid == 0 rules out a start() thread (which this
     // stop must still join), and m_firstPoll being clear -- only poll() clears it,
     // and start() and block() set it again (#222) -- rules out block(), whose own
-    // onStart() tail drains. A forced stop, and
-    // every other transport, tear down at once below, as before. m_threadid is read
-    // under m_stopMutex, where start() records it (#233).
-    if (pollDrainsStop() && !m_firstPoll && !force)
+    // onStart() tail drains. A forced stop() hands it over too (#232): force skips
+    // only the wait below, which this path does not make, and the teardown below
+    // would log the sessions on again at once, discarding the Logout with no thread
+    // to send it. Every other transport tears down at once below, as before.
+    // m_threadid is read under m_stopMutex, where start() records it (#233).
+    if (pollDrainsStop() && !m_firstPoll)
     {
         std::lock_guard<std::mutex> lock(m_stopMutex);
         if (m_threadid == 0)

@@ -73,16 +73,17 @@ public:
     /// Poll the acceptor. The first call initializes it, as does the first after a start() or block() run has stopped
     /// (#222); one made while a stop() is still under way returns false instead, and leaves that to the next (#251). A
     /// reactor acceptor (SocketAcceptor, SSLSocketAcceptor) then runs one pass of its event loop, and returns true
-    /// until it is stopped. After a stop() without force (for stop(true), see #232), the next polls finish the stop
-    /// (#203) and return false once it is done, and so does every poll() after that, initializing nothing: the acceptor
-    /// stays stopped, its port closed, until a start() or block(), so a loop that keeps polling after false never
-    /// undoes its own stop() (#235).
+    /// until it is stopped. After a stop(), forced or not (#232), the next polls finish the stop (#203) and return
+    /// false once it is done, and so does every poll() after that, initializing nothing: the acceptor stays stopped,
+    /// its port closed, until a start() or block(), so a loop that keeps polling after false never undoes its own
+    /// stop() (#235).
     /// A threaded acceptor (ThreadedSocketAcceptor, ThreadedSSLSocketAcceptor) runs under start() or block(), not
     /// poll(): poll() never returns true on it, the first binding its ports but accepting no connection on them, and
     /// stop() closes them.
     bool poll() EXCEPT(ConfigError, RuntimeError);
 
-    /// Stop acceptor.
+    /// Stop acceptor. force skips stop()'s own wait, up to 10 s, for the sessions to log out first. A reactor acceptor
+    /// poll() drives makes no such wait: stop(), forced or not, leaves the logout to the polls after it (#203, #232).
     void stop(bool force = false);
 
     /// Check to see if any sessions are currently logged on

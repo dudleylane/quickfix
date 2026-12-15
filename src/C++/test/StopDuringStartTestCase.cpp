@@ -932,7 +932,8 @@ void checkAStartTakingOverFromPollWhileAStopIsUnderWay(bool viaBlock, bool fromO
 // A start() or block() that meets a stop() which leaves a drain -- one handing its teardown to the next poller (#221)
 // -- waits for that stop() to hand over, finishes the drain and returns cancelled (#251). Returned at once, as from any
 // other teardown, it left the drain to a poll() that may never come: the session disabled for good, the peer never
-// logged out. A forced stop() leaves no drain, and a start() that meets one returns at once.
+// logged out. A forced stop() leaves the same drain on the poll() path (#232), and a start() that meets one waits for
+// it the same way; it used to leave none, and the start returned at once.
 void checkAStartMeetingAStopThatLeavesADrain(bool viaBlock, bool force)
 {
     INFO((viaBlock ? "block()" : "start()") << (force ? ", stop(true)" : ", stop()"));
@@ -967,14 +968,14 @@ void checkAStartMeetingAStopThatLeavesADrain(bool viaBlock, bool force)
     {
         Starter<DrainingInitiator> starter(rig, viaBlock);
         REQUIRE(waitFor([&starter]() { return starter.calling(); }));
-        // At once after a forced stop(); not at all while one that leaves a drain is held, here for a second, by when
-        // the start has long reached the transport's lock.
-        returnedWhileHeld = starter.returned(std::chrono::seconds(force ? 5 : 1));
+        // Not at all while a stop() that leaves a drain is held, forced or not, here for a second, by when the start
+        // has long reached the transport's lock.
+        returnedWhileHeld = starter.returned(std::chrono::seconds(1));
         transport.release();
         CHECK(starter.returned(std::chrono::seconds(5)));
         CHECK(starter.error() == "");
     }
-    CHECK(returnedWhileHeld == force);
+    CHECK_FALSE(returnedWhileHeld);
     REQUIRE(waitFor([stopReturned]() { return stopReturned->load(); }));
 
     // Stopped and not started again, its drain finished: the session enabled, nothing pending.
@@ -1332,7 +1333,7 @@ TEST_CASE("InitiatorStartDuringStopTests")
         checkAStartMeetingAStopThatLeavesADrain(false, false);
         checkAStartMeetingAStopThatLeavesADrain(true, false);
     }
-    SECTION("aStartMeetingAForcedStopReturnsAtOnce")
+    SECTION("aStartMeetingAForcedStopWaitsAndFinishesItsDrain")
     {
         checkAStartMeetingAStopThatLeavesADrain(false, true);
         checkAStartMeetingAStopThatLeavesADrain(true, true);

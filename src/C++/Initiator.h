@@ -68,16 +68,18 @@ public:
     /// Poll the initiator. The first call initializes it and connects its sessions, as does the first after a start()
     /// or block() run has stopped (#221); one made while a stop() is still under way returns false instead, and leaves
     /// that to the next (#251). A reactor initiator (SocketInitiator, SSLSocketInitiator) then runs one pass of its
-    /// event loop, and returns true until it is stopped. After a stop() without force (for stop(true), see #232), the
-    /// next polls finish the stop (#221) and return false once it is done, and so does every poll() after that,
-    /// connecting nothing: the initiator stays stopped until a start() or block(), so a loop that keeps polling after
-    /// false never undoes its own stop() (#235).
+    /// event loop, and returns true until it is stopped. After a stop(), forced or not (#232), the next polls finish
+    /// the stop (#221) and return false once it is done, and so does every poll() after that, connecting nothing: the
+    /// initiator stays stopped until a start() or block(), so a loop that keeps polling after false never undoes its
+    /// own stop() (#235).
     /// A threaded initiator (ThreadedSocketInitiator, ThreadedSSLSocketInitiator) never returns true from poll(): each
     /// session the first connects runs on a thread of its own, between polls, until stop(), and no later poll()
     /// connects a session, so one whose first attempt failed, or whose connection dropped, stays down (#280).
     bool poll() EXCEPT(ConfigError, RuntimeError);
 
-    /// Stop initiator.
+    /// Stop initiator. force skips stop()'s own wait, up to 10 s, for the sessions to log out first. A reactor
+    /// initiator poll() drives makes no such wait: stop(), forced or not, leaves the logout to the polls after it
+    /// (#221, #232).
     void stop(bool force = false);
 
     /// Check to see if any sessions are currently logged on

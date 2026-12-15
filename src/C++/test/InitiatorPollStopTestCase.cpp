@@ -682,9 +682,12 @@ bool tlsLogOnStarted(Listener &listener, TlsPeer &peer, CountingApplication &app
 #endif
 } // namespace
 
+namespace
+{
 // The peer that answers the Logout is logged out from poll(), and the stopped poll() loop then ends. stop() itself
-// returns at once.
-TEST_CASE("InitiatorPollStopLogsOut")
+// returns at once. A forced stop() hands poll() the same drain (#232): it used to log the session on again at once,
+// discarding the Logout, and poll() then returned false at once with the session logged on and its connection open.
+void checkInitiatorPollStopLogsOut(bool force)
 {
     Listener listener;
     CountingApplication application;
@@ -696,7 +699,7 @@ TEST_CASE("InitiatorPollStopLogsOut")
     REQUIRE(session);
 
     const auto start = Clock::now();
-    object.stop();
+    object.stop(force);
     CHECK(Clock::now() - start < seconds(1));
     // The logout is left to poll().
     CHECK(session->isLoggedOn());
@@ -722,6 +725,11 @@ TEST_CASE("InitiatorPollStopLogsOut")
     CHECK_FALSE(polledTrue);
     CHECK(listener.discardWaiting() == 0);
 }
+} // namespace
+
+TEST_CASE("InitiatorPollStopLogsOut") { checkInitiatorPollStopLogsOut(false); }
+
+TEST_CASE("InitiatorPollStopForcedLogsOut") { checkInitiatorPollStopLogsOut(true); }
 
 // A peer that never answers the Logout is cut off at the drain's 5 s cutoff, here well before its LogoutTimeout. The
 // cutoff is a member armed once; the local it replaces was re-armed on every call and never fired.
@@ -1083,11 +1091,14 @@ TEST_CASE("InitiatorPollStopEarlierStopsDoNotCancelALaterStart")
     object.stop();
 }
 
+namespace
+{
 // block() taking over an initiator poll() started, racing a stop() from another thread. However they interleave, once
 // both have returned and the initiator is stopped, no drain is left pending: the session is enabled. A stop() that
 // lands while block() takes over has its drain finished by block(), which it cancels; one that lands after is a stop()
-// of the running block(). block() rather than start(): a stop() racing start()'s thread spawn is #233.
-TEST_CASE("InitiatorPollStopDuringAHandOverLeavesNoDrain")
+// of the running block(). block() rather than start(): a stop() racing start()'s thread spawn is #233. A forced stop()
+// leaves the same drain on the poll() path (#232), so it races the take-over the same way.
+void checkAStopDuringAHandOverLeavesNoDrain(bool force)
 {
     int iterations = 0;
     int leftDisabled = 0;
@@ -1150,7 +1161,7 @@ TEST_CASE("InitiatorPollStopDuringAHandOverLeavesNoDrain")
                 {
                 }
                 spin(stopSpin);
-                object.stop();
+                object.stop(force);
             });
         while (ready.load() < 2)
         {
@@ -1215,6 +1226,11 @@ TEST_CASE("InitiatorPollStopDuringAHandOverLeavesNoDrain")
     CHECK(iterations >= 20);
     CHECK(leftDisabled == 0);
 }
+} // namespace
+
+TEST_CASE("InitiatorPollStopDuringAHandOverLeavesNoDrain") { checkAStopDuringAHandOverLeavesNoDrain(false); }
+
+TEST_CASE("InitiatorPollStopForcedDuringAHandOverLeavesNoDrain") { checkAStopDuringAHandOverLeavesNoDrain(true); }
 
 // Not a stop, but a check this file's peers make easy. Session::disconnect() from a thread other than the reactor's --
 // the application's own, or the HTTP admin server's session reset -- can only shut the socket down, and the reactor
@@ -1279,12 +1295,14 @@ TEST_CASE("InitiatorPollStopSSLHandshakeInProgress")
     CHECK(session->isEnabled());
 }
 
-// The three that follow are InitiatorPollStopLogsOut, InitiatorPollStopSilentPeerEndsAtTheCutoff and
-// InitiatorPollStopFinishedOnAnotherThreadClosesTheConnection again, for SSLSocketInitiator's own drain: the Logout
+// The cases that follow are InitiatorPollStopLogsOut, forced too (#232), InitiatorPollStopSilentPeerEndsAtTheCutoff
+// and InitiatorPollStopFinishedOnAnotherThreadClosesTheConnection again, for SSLSocketInitiator's own drain: the Logout
 // goes out over the TLS connection and the answer is read from it, or the session is still logged on at the cutoff and
 // the drain disconnects it over the live connection, or the drain is finished on another thread. A TLS peer stands in
 // for the raw socket.
-TEST_CASE("InitiatorPollStopSSLLogsOut")
+namespace
+{
+void checkInitiatorPollStopSSLLogsOut(bool force)
 {
     Listener listener;
     CountingApplication application;
@@ -1297,7 +1315,7 @@ TEST_CASE("InitiatorPollStopSSLLogsOut")
     REQUIRE(session);
 
     const auto start = Clock::now();
-    object.stop();
+    object.stop(force);
     CHECK(Clock::now() - start < seconds(1));
     CHECK(session->isLoggedOn());
     CHECK_FALSE(session->isEnabled());
@@ -1325,6 +1343,11 @@ TEST_CASE("InitiatorPollStopSSLLogsOut")
     CHECK(object.isStopped());
     CHECK(listener.discardWaiting() == 0);
 }
+} // namespace
+
+TEST_CASE("InitiatorPollStopSSLLogsOut") { checkInitiatorPollStopSSLLogsOut(false); }
+
+TEST_CASE("InitiatorPollStopSSLForcedLogsOut") { checkInitiatorPollStopSSLLogsOut(true); }
 
 TEST_CASE("InitiatorPollStopSSLSilentPeerEndsAtTheCutoff")
 {

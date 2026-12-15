@@ -374,9 +374,14 @@ bool refusedAsProcessing(const std::exception &e)
 }
 } // namespace
 
+namespace
+{
 // A peer that answers the Logout gets logged out from poll(), and the stopped
-// poll() loop ends at once. stop() does not block for the logout wait.
-TEST_CASE("PollStopGracefulLogout")
+// poll() loop ends at once. stop() does not block for the logout wait. A forced
+// stop() hands poll() the same drain (#232): it used to log the session on again
+// at once, discarding the Logout, and leave the peer connected, its session
+// active, until the drain's 5 s cutoff dropped it.
+void checkPollStopLogsOut(bool force)
 {
     const uint16_t port = freePort();
     SessionSettings settings = acceptorSettings(port);
@@ -388,13 +393,18 @@ TEST_CASE("PollStopGracefulLogout")
     socket_handle socket = createSocket(port, "127.0.0.1");
     REQUIRE(socket != INVALID_SOCKET_HANDLE);
     REQUIRE(logClientOn(object, socket, application));
+    Session *session = Session::lookupSession(SessionID("FIX.4.2", "ISLD", "TW"));
+    REQUIRE(session);
 
     const auto stopStart = std::chrono::steady_clock::now();
-    object.stop();
+    object.stop(force);
     const auto stopElapsed = std::chrono::steady_clock::now() - stopStart;
     // Poll mode drops the dead 10 s wait: no reactor thread drives the logout, so
     // stop() hands the drain to poll() and returns at once.
     CHECK(stopElapsed < std::chrono::seconds(2));
+    // The logout is left to poll(), the session disabled until it is done.
+    CHECK(session->isLoggedOn());
+    CHECK_FALSE(session->isEnabled());
 
     std::string received;
     bool answered = false;
@@ -418,9 +428,14 @@ TEST_CASE("PollStopGracefulLogout")
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
-    CHECK(hasLogout(received));             // the acceptor sent a Logout
-    CHECK(polledFalse);                     // the stopped poll() loop ended
+    CHECK(hasLogout(received)); // the acceptor sent a Logout
+    CHECK(answered);            // and the peer answered it
+    CHECK(polledFalse);         // the stopped poll() loop ended
+    // On the answer: the drain's 5 s cutoff, armed at its first poll and read in whole seconds, cannot fire in 4.
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(4));
     CHECK(application.logouts.load() == 1); // onLogout arrived from poll(), before destruction
+    CHECK_FALSE(session->isLoggedOn());
+    CHECK(session->isEnabled());
 
     // Finished, the stop is final for poll() (#235): it goes on returning false and binds nothing, so a loop that
     // keeps polling after false never undoes its own stop(). start() or block() runs the acceptor again.
@@ -436,6 +451,11 @@ TEST_CASE("PollStopGracefulLogout")
 
     destroySocket(socket);
 }
+} // namespace
+
+TEST_CASE("PollStopGracefulLogout") { checkPollStopLogsOut(false); }
+
+TEST_CASE("PollStopForcedLogsOut") { checkPollStopLogsOut(true); }
 
 // A silent peer still gets its Logout, and after the ~5 s drain poll() ends with
 // onLogout delivered -- not left for the destructor (which is #204's crash).
@@ -880,9 +900,9 @@ TEST_CASE("PollStartedThenStartIsRefused")
     CHECK(portIsFree(port));
 }
 
-// A forced stop() on the poll() path closes the listener and logs the sessions on again at once, leaving the peers
-// connected for the drain to drop -- up to 5 s while one stays logged on, as polling to false takes. start() finishes
-// that too, rather than overwrite the server with the peer's connection still on it.
+// A forced stop() on the poll() path leaves the drain any stop() there leaves (#232): the session disabled, its Logout
+// to send, the peer still connected. start() finishes it, as polling to false would -- up to 5 s while the peer, which
+// never answers here, stays logged on -- rather than overwrite the server with the peer's connection still on it.
 TEST_CASE("PollStopForcedThenStartRestarts")
 {
     const uint16_t port = freePort();
@@ -1288,11 +1308,16 @@ bool sslSessionEnabled()
 }
 } // namespace
 
+namespace
+{
 // The SSL acceptor shares the drain, but its onStop() is empty, so before #203 a
 // poll()-path stop() left its listener open and the session logged on. The drain
 // sends the Logout, ends poll(), and closes the server itself (onStart()'s tail
 // is the only other place that did). A silent TLS peer here drives the deadline.
-TEST_CASE("PollStopSSLSilentPeerDrains")
+// A forced stop() takes the same drain (#232); it used to log the session on
+// again at once, so that no Logout went out and the session stayed active, its
+// listener bound, until the cutoff.
+void checkSSLSilentPeerDrains(bool force)
 {
     const uint16_t port = freePort();
     REQUIRE(port > 32767);
@@ -1345,8 +1370,13 @@ TEST_CASE("PollStopSSLSilentPeerDrains")
         }
     }
     REQUIRE(application.logons.load() == 1);
+    Session *session = Session::lookupSession(SessionID("FIX.4.2", "SSLACCEPTOR", "TW"));
+    REQUIRE(session);
 
-    object.stop();
+    object.stop(force);
+    // The logout is left to poll(), the session disabled until it is done.
+    CHECK(session->isLoggedOn());
+    CHECK_FALSE(session->isEnabled());
 
     bool polledFalse = false;
     const auto drainStart = std::chrono::steady_clock::now();
@@ -1369,6 +1399,8 @@ TEST_CASE("PollStopSSLSilentPeerDrains")
     CHECK(hasLogout(reply));                // the acceptor sent a Logout over TLS
     CHECK(polledFalse);                     // the stopped poll() loop ended
     CHECK(application.logouts.load() == 1); // onLogout arrived from poll()
+    CHECK_FALSE(session->isLoggedOn());
+    CHECK(session->isEnabled());
 
     // And stays ended (#235), as SocketAcceptor's does.
     bool polledTrue = false;
@@ -1385,6 +1417,11 @@ TEST_CASE("PollStopSSLSilentPeerDrains")
     SSL_CTX_free(ctx);
     destroySocket(client);
 }
+} // namespace
+
+TEST_CASE("PollStopSSLSilentPeerDrains") { checkSSLSilentPeerDrains(false); }
+
+TEST_CASE("PollStopSSLForcedSilentPeerDrains") { checkSSLSilentPeerDrains(true); }
 
 // stop() then destroy without polling to false, on the SSL acceptor: its
 // destructor must free the listener too (its onStop() is empty, so before #203
@@ -1498,8 +1535,8 @@ TEST_CASE("PollStopSSLThenStartRestarts")
 
 // A forced stop() on the SSL acceptor closes nothing on the poll() path -- its onStop() is empty -- so a start() after
 // it failed to bind the port its own listener still held, and that listener leaked past destruction. start() now
-// finishes the stop: up to 5 s while the TLS peer, logged on again by the forced stop, stays connected, then it drops
-// the peer, closes the old server and binds.
+// finishes the stop, a drain as after any stop() there (#232): up to 5 s while the TLS peer, which never answers the
+// Logout, stays connected, then it drops the peer, closes the old server and binds.
 TEST_CASE("PollStopSSLForcedThenStartRestarts")
 {
     uint16_t port = freePort();

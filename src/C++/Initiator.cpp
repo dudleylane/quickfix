@@ -453,12 +453,12 @@ void Initiator::stop(bool force)
             m_startCancelled = true;
         }
         // Whether this stop() hands its teardown to the next poller below (#221): a reactor initiator poll() drives,
-        // stopped without force. Known now, for a start() that meets this stop() under way: that start() waits for it
+        // forced or not (#232). Known now, for a start() that meets this stop() under way: that start() waits for it
         // and finishes the drain (#251). What decides it holds while this stop() runs -- no start gets past
         // beginStart(), and no first poll() begins initializing -- but for a first poll() already initializing as it
         // began, which nothing marks (#253): finished meanwhile, it clears m_firstPoll, and this stop() then leaves a
         // drain it did not record here.
-        m_stopLeavesDrain = pollDrainsStop() && !force && !m_firstPoll && m_threadid == 0;
+        m_stopLeavesDrain = pollDrainsStop() && !m_firstPoll && m_threadid == 0;
         m_stopping = true;
     }
     // Released on every way out, after the sessions are logged on again below: the last touch of this, so a
@@ -501,8 +501,10 @@ void Initiator::stop(bool force)
     // the reactor acceptors. Only the reactor initiators drain in onPoll() (pollDrainsStop), and only when poll()
     // drives them: m_firstPoll being clear -- only poll() clears it, and start() and block() set it again -- rules out
     // block(), whose own onStart() tail drains, and m_threadid == 0 rules out a start() thread, which this stop must
-    // still join. A forced stop, and every other transport, tear down at once below, as before.
-    if (pollDrainsStop() && !force && !m_firstPoll)
+    // still join. A forced stop() hands it over too (#232): force skips only the wait below, which this path does not
+    // make, and the teardown below would leave the session logged on, its connection open and nothing reading it.
+    // Every other transport tears down at once below, as before.
+    if (pollDrainsStop() && !m_firstPoll)
     {
         // The sessions not connected are disabled too, so that a connection still being made cannot log on while the
         // drain runs; the drain's end enables them again with the rest.
