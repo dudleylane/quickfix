@@ -23,7 +23,9 @@
 // for the reactor acceptors. start() and block() finish a pending drain first, as #222 made the acceptors do. Each case
 // here plays the acceptor with a raw socket, TLS for SSLSocketInitiator. On the commit before #221 every case but the
 // stress case, which guards only the deferral #221 adds, fails by a bound, never by hanging: stop() takes 10 s there,
-// and the peer reads no Logout and sees no close.
+// and the peer reads no Logout and sees no close. The last case, InitiatorStopStartsNoSessionTests, holds the other
+// paths' stop() to what the poll() path's drain does: it starts no session that was down as it began, and a connection
+// being made as it began sends no Logon (#282).
 
 #include "config.h"
 
@@ -31,9 +33,11 @@
 #include <Initiator.h>
 #include <Session.h>
 #include <SocketInitiator.h>
+#include <ThreadedSocketInitiator.h>
 #include <Utility.h>
 #if (HAVE_SSL > 0)
 #include <SSLSocketInitiator.h>
+#include <ThreadedSSLSocketInitiator.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #endif
@@ -46,6 +50,7 @@
 #include <fstream>
 #include <functional>
 #include <netinet/in.h>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -92,11 +97,11 @@ public:
 
 // The acceptor the initiator connects to: a listening socket on a free loopback port, which the test reads and
 // answers by hand. A backlog of 0 lets one connection wait in the accept queue and holds the next one's connect in
-// flight until that one is accepted.
+// flight until that one is accepted. Made not listening, it holds its port and refuses every connection until listen().
 class Listener
 {
 public:
-    explicit Listener(int backlog = 16)
+    explicit Listener(int backlog = 16, bool listening = true)
     {
         m_fd = ::socket(AF_INET, SOCK_STREAM, 0);
         int one = 1;
@@ -108,7 +113,10 @@ public:
         socklen_t length = sizeof(address);
         ::getsockname(m_fd, reinterpret_cast<sockaddr *>(&address), &length);
         m_port = ntohs(address.sin_port);
-        ::listen(m_fd, backlog);
+        if (listening)
+        {
+            listen(backlog);
+        }
         socket_setnonblock(m_fd);
     }
     ~Listener() { ::close(m_fd); }
@@ -116,6 +124,7 @@ public:
     Listener &operator=(const Listener &) = delete;
 
     uint16_t port() const { return m_port; }
+    void listen(int backlog = 16) const { ::listen(m_fd, backlog); }
     // A connection waiting in the accept queue, or INVALID_SOCKET_HANDLE.
     socket_handle acceptNow() const
     {
@@ -498,18 +507,22 @@ bool logOnStarted(Listener &listener, Peer &peer, CountingApplication &app)
 #if (HAVE_SSL > 0)
 std::string certsPath() { return TestSettings::specPath + "/../bin/cfg/certs/"; }
 
-SessionSettings sslInitiatorSettings(uint16_t port, const std::string &extra = "", int reconnectInterval = 30)
+// The [DEFAULT] lines that give an SSL initiator the test certificates.
+std::string tlsInitiatorLines()
 {
     const std::string certs = certsPath();
+    return "CertificationAuthoritiesFile=" + certs + "certs/cacert.pem\nClientCertificateFile=" + certs +
+           "127_0_0_1_client.crt\nClientCertificateKeyFile=" + certs +
+           "127_0_0_1_client.key\nCertificateVerifyLevel=0\n";
+}
+
+SessionSettings sslInitiatorSettings(uint16_t port, const std::string &extra = "", int reconnectInterval = 30)
+{
     std::stringstream input;
     input << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
           << "\nReconnectInterval=" << reconnectInterval
           << "\nHeartBtInt=30\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n"
-          << "CertificationAuthoritiesFile=" << certs << "certs/cacert.pem\n"
-          << "ClientCertificateFile=" << certs << "127_0_0_1_client.crt\n"
-          << "ClientCertificateKeyFile=" << certs << "127_0_0_1_client.key\n"
-          << "CertificateVerifyLevel=0\n"
-          << extra << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=TW\nTargetCompID=ISLD\n";
+          << tlsInitiatorLines() << extra << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=TW\nTargetCompID=ISLD\n";
     return SessionSettings(input);
 }
 
@@ -678,6 +691,11 @@ bool tlsLogOnStarted(Listener &listener, TlsPeer &peer, CountingApplication &app
         std::this_thread::sleep_for(milliseconds(5));
     }
     return app.logons.load() == 1;
+}
+
+bool logOnStarted(Listener &listener, TlsPeer &peer, CountingApplication &app)
+{
+    return peer.loaded && tlsLogOnStarted(listener, peer, app);
 }
 #endif
 } // namespace
@@ -1448,3 +1466,218 @@ TEST_CASE("InitiatorSSLDisconnectFromAnotherThreadClosesTheConnection")
     object.stop();
 }
 #endif
+
+// #282: a graceful stop() disabled only the sessions connected as it began, and the transport's connect() passes went
+// on through its wait for them to log out: on start()'s thread, and in a threaded initiator's poll() on another thread
+// (#280). A session down as the stop began was started once its counterparty came up during the wait, and logged on:
+// it got no Logout, and kept the wait going its full 10 s. Here ISLD is logged on and its peer never answers the
+// Logout, so the wait lasts through ISLD's LogoutTimeout of 3 s, 3 to 5 s in all. LATE's port refuses connections until
+// 300 ms into the stop, and then listens. Attempted again a second or two later, LATE was connected well before the
+// wait ended; no connection may reach its port now. stop() enables it again with the rest as it returns.
+namespace
+{
+const SessionID lateSession("FIX.4.2", "TW", "LATE");
+
+// ISLD at port and LATE at latePort, each attempted again a second after its last attempt; a Logout unanswered for
+// logoutTimeout seconds ends the session. extra goes in [DEFAULT].
+SessionSettings lateSessionSettings(uint16_t port, uint16_t latePort, const std::string &extra, int logoutTimeout = 3)
+{
+    std::stringstream input;
+    input << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nReconnectInterval=1\nHeartBtInt=30\n"
+          << "NonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\nLogoutTimeout=" << logoutTimeout << "\n"
+          << extra << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=TW\nTargetCompID=ISLD\nSocketConnectPort=" << port
+          << "\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=TW\nTargetCompID=LATE\nSocketConnectPort=" << latePort
+          << "\n";
+    return SessionSettings(input);
+}
+
+enum class StopDrive
+{
+    start,
+    poll
+};
+
+// PeerType is Peer, or TlsPeer for the SSL initiators, whose settings then carry tlsInitiatorLines() in extra.
+template <typename Subject, typename PeerType> void checkAStopStartsNoSession(StopDrive drive, const std::string &extra)
+{
+    Listener listener;
+    Listener late(16, false);
+    CountingApplication application;
+    MemoryStoreFactory factory;
+    Subject object(application, factory, lateSessionSettings(listener.port(), late.port(), extra));
+    PeerType peer;
+    // poll() every 10 ms on a thread of its own, until the initiator is stopped. The first poll() starts it.
+    std::optional<Caller> poller;
+    if (drive == StopDrive::poll)
+    {
+        poller.emplace(object,
+                       [](Initiator &initiator)
+                       {
+                           do
+                           {
+                               initiator.poll();
+                               std::this_thread::sleep_for(milliseconds(10));
+                           } while (!initiator.isStopped());
+                       });
+    }
+    else
+    {
+        object.start();
+    }
+    REQUIRE(logOnStarted(listener, peer, application));
+
+    std::jthread opener(
+        [&late]()
+        {
+            std::this_thread::sleep_for(milliseconds(300));
+            late.listen();
+        });
+    const auto stopBegan = Clock::now();
+    object.stop();
+    const auto took = Clock::now() - stopBegan;
+    opener.join();
+
+    // Stopped, it makes no further pass (#235), so a connection waiting at LATE's port was made during the stop.
+    CHECK(late.discardWaiting() == 0);
+    CHECK(took < seconds(8));
+    peer.read();
+    CHECK(peer.has("5"));
+    CHECK(application.logons.load() == 1);
+    Session *session = Session::lookupSession(lateSession);
+    REQUIRE(session);
+    CHECK(session->isEnabled());
+}
+
+// Accepts the initiator's connection once it is waiting, and reads what has arrived; over TLS, steps the server's
+// handshake between (TlsPeer::step).
+void acceptAndRead(Peer &peer, const Listener &listener)
+{
+    if (!peer.connected())
+    {
+        peer.fd = listener.acceptNow();
+    }
+    peer.read();
+}
+#if (HAVE_SSL > 0)
+void acceptAndRead(TlsPeer &peer, const Listener &listener) { peer.step(listener); }
+#endif
+
+// A connection still being made as the stop began completed during the wait and, its session still enabled, sent a
+// Logon (#282). LATE's port has a full accept queue -- a backlog of 0, and a filler waiting in it -- which holds the
+// connection LATE's first attempt makes. 300 ms into the stop the filler is taken, and the kernel completes LATE's
+// connection at its next SYN. ISLD's peer answers the Logout once LATE's connection has had 1.5 s to send a Logon, or
+// after 8 s, and the stop then ends.
+template <typename Subject, typename PeerType> void checkAConnectionBeingMadeSendsNoLogon(const std::string &extra)
+{
+    Listener listener;
+    Listener late(0);
+    const socket_handle filler = createSocket(late.port(), "127.0.0.1");
+    REQUIRE(filler != INVALID_SOCKET_HANDLE);
+    CountingApplication application;
+    MemoryStoreFactory factory;
+    Subject object(application, factory, lateSessionSettings(listener.port(), late.port(), extra, 10));
+    PeerType peer;
+    object.start();
+    REQUIRE(logOnStarted(listener, peer, application));
+
+    PeerType second;
+    bool secondConnected = false;
+    std::atomic<bool> stopped{false};
+    std::jthread helper(
+        [&]()
+        {
+            const auto began = Clock::now();
+            auto connectedAt = began;
+            bool fillerTaken = false;
+            bool answered = false;
+            while (!stopped && Clock::now() - began < seconds(12))
+            {
+                if (!fillerTaken && Clock::now() - began >= milliseconds(300))
+                {
+                    const socket_handle waiting = late.acceptNow();
+                    if (waiting != INVALID_SOCKET_HANDLE)
+                    {
+                        ::close(waiting);
+                        fillerTaken = true;
+                    }
+                }
+                if (fillerTaken)
+                {
+                    acceptAndRead(second, late);
+                    if (!secondConnected && second.connected())
+                    {
+                        secondConnected = true;
+                        connectedAt = Clock::now();
+                    }
+                }
+                peer.read();
+                const bool settled = secondConnected && Clock::now() - connectedAt > milliseconds(1500);
+                if (!answered && peer.has("5") && (settled || Clock::now() - began > seconds(8)))
+                {
+                    answered = peer.send(logoutReply(2));
+                }
+                std::this_thread::sleep_for(milliseconds(5));
+            }
+        });
+    object.stop();
+    stopped = true;
+    helper.join();
+    ::close(filler);
+
+    REQUIRE(secondConnected);
+    second.read();
+    CHECK_FALSE(second.has("A"));
+    peer.read();
+    CHECK(peer.has("5"));
+    CHECK(application.logons.load() == 1);
+    Session *session = Session::lookupSession(lateSession);
+    REQUIRE(session);
+    CHECK(session->isEnabled());
+}
+} // namespace
+
+TEST_CASE("InitiatorStopStartsNoSessionTests")
+{
+    SECTION("theReactorStartsNoSessionDuringItsStop")
+    {
+        checkAStopStartsNoSession<SocketInitiator, Peer>(StopDrive::start, "");
+    }
+    SECTION("theThreadedTransportStartsNoSessionDuringItsStop")
+    {
+        checkAStopStartsNoSession<ThreadedSocketInitiator, Peer>(StopDrive::start, "");
+    }
+    SECTION("aPolledThreadedTransportStartsNoSessionDuringItsStop")
+    {
+        checkAStopStartsNoSession<ThreadedSocketInitiator, Peer>(StopDrive::poll, "");
+    }
+    SECTION("aConnectionTheReactorIsMakingSendsNoLogon")
+    {
+        checkAConnectionBeingMadeSendsNoLogon<SocketInitiator, Peer>("");
+    }
+    SECTION("aConnectionTheThreadedTransportIsMakingSendsNoLogon")
+    {
+        checkAConnectionBeingMadeSendsNoLogon<ThreadedSocketInitiator, Peer>("");
+    }
+#if (HAVE_SSL > 0)
+    SECTION("theSSLReactorStartsNoSessionDuringItsStop")
+    {
+        checkAStopStartsNoSession<SSLSocketInitiator, TlsPeer>(StopDrive::start, tlsInitiatorLines());
+    }
+    SECTION("theThreadedSSLTransportStartsNoSessionDuringItsStop")
+    {
+        checkAStopStartsNoSession<ThreadedSSLSocketInitiator, TlsPeer>(StopDrive::start, tlsInitiatorLines());
+    }
+    SECTION("aPolledThreadedSSLTransportStartsNoSessionDuringItsStop")
+    {
+        checkAStopStartsNoSession<ThreadedSSLSocketInitiator, TlsPeer>(StopDrive::poll, tlsInitiatorLines());
+    }
+    SECTION("aConnectionTheSSLReactorIsMakingSendsNoLogon")
+    {
+        checkAConnectionBeingMadeSendsNoLogon<SSLSocketInitiator, TlsPeer>(tlsInitiatorLines());
+    }
+    SECTION("aConnectionTheThreadedSSLTransportIsMakingSendsNoLogon")
+    {
+        checkAConnectionBeingMadeSendsNoLogon<ThreadedSSLSocketInitiator, TlsPeer>(tlsInitiatorLines());
+    }
+#endif
+}

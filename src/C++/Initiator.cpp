@@ -494,6 +494,24 @@ void Initiator::stop(bool force)
         }
     }
 
+    // Every other session is disabled too: one down as the stop began, or one whose connection is still being made.
+    // The transport's connect() passes go on until m_stop, which is set only after the wait below -- on start()'s
+    // thread, on block()'s caller and, since #280, in a threaded initiator's poll() on another thread -- and each
+    // starts an enabled session once its ReconnectInterval has passed. So a session down as the stop began was started
+    // once its counterparty came up during the wait, and logged on: not among the connected ones, it got no Logout, and
+    // the wait ran its full 10 s (#282). Disabled, it is started by no pass, and a connection already being made sends
+    // no Logon. The stop's end, or the poll()-path drain's below, enables them again with the rest. Acceptor::stop()
+    // disables every session of its own the same way.
+    for (const Sessions::value_type &entry : m_sessions)
+    {
+        Session *pSession = entry.second;
+        if (pSession->isEnabled())
+        {
+            enabledSessions.push_back(pSession);
+            pSession->logout();
+        }
+    }
+
     // #221: on the poll() path no thread drives the queued logout during the wait below -- it was idle for 10 s --
     // and setDisconnected() then emptied m_connected and the sessions were enabled again, discarding the Logout: the
     // session stayed logged on, its socket open, and the peer was never logged out. Hand the logout, the disconnect
@@ -506,18 +524,6 @@ void Initiator::stop(bool force)
     // Every other transport tears down at once below, as before.
     if (pollDrainsStop() && !m_firstPoll)
     {
-        // The sessions not connected are disabled too, so that a connection still being made cannot log on while the
-        // drain runs; the drain's end enables them again with the rest.
-        for (const Sessions::value_type &entry : m_sessions)
-        {
-            Session *pSession = entry.second;
-            if (pSession->isEnabled())
-            {
-                enabledSessions.push_back(pSession);
-                pSession->logout();
-            }
-        }
-
         // Decided under m_stopMutex, where a start() or block() taking the initiator over from poll() marks it no
         // longer poll()-driven: either that start() finds this drain pending, finishes it and is cancelled, or this
         // finds it marked and stops it below as any running start(), enabling the sessions above again with the rest.
