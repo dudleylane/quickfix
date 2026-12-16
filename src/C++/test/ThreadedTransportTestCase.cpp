@@ -3765,49 +3765,65 @@ private:
     EventRecord &m_record;
 };
 
-// The system call a thread of this process is blocked in, with its first argument: -1 for none, -2 once the thread has
-// ended.
-std::pair<long, long> blockedIn(pid_t tid)
+// The system call a thread of this process is blocked in, with its first three arguments: call -1 for none, -2 once the
+// thread has ended.
+struct BlockedCall
+{
+    long call = -1;
+    unsigned long arguments[3] = {0, 0, 0};
+};
+
+BlockedCall blockedIn(pid_t tid)
 {
     std::ifstream file("/proc/self/task/" + std::to_string(tid) + "/syscall");
     std::string number;
-    std::string first;
+    BlockedCall blocked;
     if (!(file >> number))
     {
-        return {-2, 0};
+        blocked.call = -2;
+        return blocked;
     }
-    if (number == "running" || !(file >> first))
+    std::string argument;
+    for (unsigned long &value : blocked.arguments)
     {
-        return {-1, 0};
+        if (number == "running" || !(file >> argument))
+        {
+            return BlockedCall{};
+        }
+        value = std::strtoul(argument.c_str(), nullptr, 16);
     }
-    return {std::strtol(number.c_str(), nullptr, 10), static_cast<long>(std::strtoull(first.c_str(), nullptr, 16))};
+    blocked.call = std::strtol(number.c_str(), nullptr, 10);
+    return blocked;
 }
 
-// A thread of this process blocked in one of the system calls, on a descriptor the filter accepts; 0 if there is none
-// within the limit.
-pid_t threadBlockedIn(const std::vector<long> &calls, const std::function<bool(int)> &descriptor,
-                      std::chrono::milliseconds limit)
+// The threads of this process.
+std::vector<pid_t> threadIds()
+{
+    std::vector<pid_t> tids;
+    if (DIR *dir = ::opendir("/proc/self/task"))
+    {
+        while (const dirent *entry = ::readdir(dir))
+        {
+            if (entry->d_name[0] != '.')
+            {
+                tids.push_back(static_cast<pid_t>(std::atoi(entry->d_name)));
+            }
+        }
+        ::closedir(dir);
+    }
+    return tids;
+}
+
+// A thread of this process blocked in a system call the filter accepts; 0 if there is none within the limit.
+pid_t threadBlockedIn(const std::function<bool(pid_t, const BlockedCall &)> &filter, std::chrono::milliseconds limit)
 {
     const auto deadline = std::chrono::steady_clock::now() + limit;
     for (;;)
     {
-        std::vector<pid_t> tids;
-        if (DIR *dir = ::opendir("/proc/self/task"))
+        for (const pid_t tid : threadIds())
         {
-            while (const dirent *entry = ::readdir(dir))
-            {
-                if (entry->d_name[0] != '.')
-                {
-                    tids.push_back(static_cast<pid_t>(std::atoi(entry->d_name)));
-                }
-            }
-            ::closedir(dir);
-        }
-        for (const pid_t tid : tids)
-        {
-            const std::pair<long, long> call = blockedIn(tid);
-            if (std::find(calls.begin(), calls.end(), call.first) != calls.end() &&
-                descriptor(static_cast<int>(call.second)))
+            const BlockedCall blocked = blockedIn(tid);
+            if (blocked.call >= 0 && filter(tid, blocked))
             {
                 return tid;
             }
@@ -3818,6 +3834,18 @@ pid_t threadBlockedIn(const std::vector<long> &calls, const std::function<bool(i
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
+}
+
+// poll() or ppoll(), where a thread stepping a handshake on a non-blocking socket waits.
+bool isPoll(long call)
+{
+#ifdef SYS_poll
+    if (call == SYS_poll)
+    {
+        return true;
+    }
+#endif
+    return call == SYS_ppoll;
 }
 
 // Sends the thread SIGUSR1 and waits, up to two seconds, for the handler to have run.
@@ -3836,7 +3864,7 @@ void signalAgainOnceBlocked(pid_t tid)
     waitUntil(
         [tid, &call]()
         {
-            call = blockedIn(tid).first;
+            call = blockedIn(tid).call;
             return call >= 0 || call == -2;
         },
         std::chrono::seconds(2));
@@ -3944,11 +3972,13 @@ private:
     std::vector<int> m_accepted;
 };
 
-std::unique_ptr<SessionSettings> signalledInitiatorSettings(int port, const std::string &sender, bool tls)
+std::unique_ptr<SessionSettings> signalledInitiatorSettings(int port, const std::string &sender, bool tls,
+                                                            int reconnectInterval = 30)
 {
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
-           << "\nReconnectInterval=30\nHeartBtInt=30\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n";
+           << "\nReconnectInterval=" << reconnectInterval
+           << "\nHeartBtInt=30\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n";
 #if (HAVE_SSL > 0)
     if (tls)
     {
@@ -4011,7 +4041,8 @@ template <class Transport> void checkASignalInConnect(const std::string &sender,
         });
     rig->initiator->start();
 
-    const pid_t tid = threadBlockedIn({SYS_connect}, [](int) { return true; }, std::chrono::seconds(5));
+    const pid_t tid = threadBlockedIn([](pid_t, const BlockedCall &blocked) { return blocked.call == SYS_connect; },
+                                      std::chrono::seconds(5));
     REQUIRE(tid != 0);
     REQUIRE(signalAndWait(tid));
     signalAgainOnceBlocked(tid);
@@ -4085,8 +4116,10 @@ void checkASignalInConnectOnAShutDownSocket()
             outcome->error = errno;
             outcome->returned = true;
         });
-    const pid_t tid =
-        threadBlockedIn({SYS_connect}, [connecting](int fd) { return fd == connecting; }, std::chrono::seconds(5));
+    const pid_t tid = threadBlockedIn(
+        [connecting](pid_t, const BlockedCall &blocked)
+        { return blocked.call == SYS_connect && blocked.arguments[0] == static_cast<unsigned long>(connecting); },
+        std::chrono::seconds(5));
     const bool signalled = tid != 0 && signalAndWait(tid);
     const auto returned = [&outcome]() { return outcome->returned.load(); };
     if (!waitUntil(returned, std::chrono::seconds(5)))
@@ -4110,15 +4143,18 @@ void checkASignalInConnectOnAShutDownSocket()
 }
 
 #if (HAVE_SSL > 0)
-// The TLS initiator's connection thread, its ClientHello sent, is signalled in the read that waits for the server's
-// reply, then again in whatever it waits on next. Then either the test answers, and the handshake must complete and
-// carry the Logon -- before, the first signal failed it, "SSL_connect failed with SSL error 2" -- or the initiator is
-// stopped, which must end the handshake as promptly as it ends an uninterrupted one.
+// The TLS initiator's connection thread, its ClientHello sent, is signalled where it waits for the server's reply, then
+// again in whatever it waits on next. Then either the test answers, and the handshake must complete and carry the Logon
+// -- before, the first signal failed it, "SSL_connect failed with SSL error 2" -- or the initiator is stopped, which
+// must end the handshake as promptly as it ends an uninterrupted one. The thread waits in a read on its socket while
+// the handshake runs on a blocking socket, and in poll() since the handshake is stepped (#248): it is found in either,
+// as a thread the initiator started.
 void checkASignalInTheHandshake(const std::string &sender, bool stop)
 {
     IgnoredSignal usr1(countSignal);
     REQUIRE(usr1.installed());
     QueueListener listener(false);
+    const std::vector<pid_t> before = threadIds();
     auto rig = std::make_unique<SignalledInitiator<ThreadedSSLSocketInitiator>>();
     rig->settings = signalledInitiatorSettings(listener.port(), sender, true);
     rig->initiator =
@@ -4137,7 +4173,17 @@ void checkASignalInTheHandshake(const std::string &sender, bool stop)
     REQUIRE(server >= 0);
     const int port = listener.port();
     const pid_t tid = threadBlockedIn(
-        {SYS_read, SYS_recvfrom, SYS_recvmsg}, [port](int fd) { return portOf(fd, true) == port; },
+        [port, &before](pid_t tid, const BlockedCall &blocked)
+        {
+            if (std::find(before.begin(), before.end(), tid) != before.end())
+            {
+                return false;
+            }
+            const bool reading =
+                blocked.call == SYS_read || blocked.call == SYS_recvfrom || blocked.call == SYS_recvmsg;
+            return (reading && portOf(static_cast<int>(blocked.arguments[0]), true) == port) ||
+                   (isPoll(blocked.call) && blocked.arguments[1] == 1);
+        },
         std::chrono::seconds(5));
     REQUIRE(tid != 0);
     REQUIRE(signalAndWait(tid));
@@ -4190,6 +4236,43 @@ void checkASignalInTheHandshake(const std::string &sender, bool stop)
     CHECK(handshake == 1);
     CHECK(received.find("\00135=A\001") != std::string::npos);
     CHECK_FALSE(rig->events.has("SSL_connect failed"));
+    // The connection's socket blocks again, as it did before the handshake.
+    const int initiatorEnd = findConnectedSocket(-1, port, server);
+    REQUIRE(initiatorEnd >= 0);
+    CHECK((::fcntl(initiatorEnd, F_GETFL) & O_NONBLOCK) == 0);
+}
+
+// A server that accepts the connection and never answers the ClientHello, as a proxy in front of a server that is down
+// can: the TLS initiator must give the handshake up after ten seconds, as the reactor initiator and the TLS acceptors
+// do, and the session try again after its ReconnectInterval. Before, the connection thread waited in SSL_connect() for
+// as long as the initiator ran, and the session never reconnected (#248).
+void checkASilentServerEndsTheHandshake()
+{
+    QueueListener listener(false);
+    auto rig = std::make_unique<SignalledInitiator<ThreadedSSLSocketInitiator>>();
+    rig->settings = signalledInitiatorSettings(listener.port(), "SILENTSERVER", true, 1);
+    rig->initiator =
+        std::make_unique<ThreadedSSLSocketInitiator>(rig->application, rig->factory, *rig->settings, rig->logs);
+    auto stopOnExit = sg::make_scope_guard(
+        [&rig]()
+        {
+            if (rig)
+            {
+                rig->initiator->stop(true);
+            }
+        });
+    rig->initiator->start();
+
+    REQUIRE(listener.acceptNext(std::chrono::seconds(5)) >= 0);
+    const auto first = std::chrono::steady_clock::now();
+    // Ten seconds for the handshake, a ReconnectInterval of one, and room for a loaded machine.
+    const int second = listener.acceptNext(std::chrono::seconds(15));
+    const auto elapsed = std::chrono::steady_clock::now() - first;
+    INFO("events: " << rig->events.all());
+    CHECK(second >= 0);
+    CHECK(rig->events.has("SSL Handshake took too long to complete"));
+    // Not before its deadline.
+    CHECK(elapsed >= std::chrono::seconds(9));
 }
 #endif
 } // namespace
@@ -4224,3 +4307,10 @@ TEST_CASE("ThreadedInitiatorSignalTests")
     SECTION("aStopEndsATlsInitiatorsInterruptedHandshake") { checkASignalInTheHandshake("SIGHANDSHAKESTOP", true); }
 #endif
 }
+
+#if (HAVE_SSL > 0)
+TEST_CASE("ThreadedTlsInitiatorHandshakeDeadlineTests")
+{
+    SECTION("aSilentServerEndsATlsInitiatorsHandshakeAndTheSessionTriesAgain") { checkASilentServerEndsTheHandshake(); }
+}
+#endif

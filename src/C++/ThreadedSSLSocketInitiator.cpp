@@ -121,6 +121,10 @@
 #include "ThreadedSSLSocketInitiator.h"
 #include "UtilitySSL.h"
 
+#include <chrono>
+#include <fcntl.h>
+#include <poll.h>
+
 namespace FIX
 {
 namespace
@@ -472,22 +476,47 @@ THREAD_PROC ThreadedSSLSocketInitiator::socketThread(void *p)
         return 0;
     }
 
-    // Do the SSL handshake. On this blocking socket SSL_connect() returns once the handshake is done or has failed, or
-    // when a signal handler without SA_RESTART interrupts the read or write under it. OpenSSL reports that as
-    // SSL_ERROR_WANT_READ or SSL_ERROR_WANT_WRITE, which nothing else gives on a connected blocking socket, and the
-    // next call goes on from where the handshake was, as this connection's send() and read() take it (#249). A stop()
-    // shuts the read side down, which ends the handshake with another error.
+    // Do the SSL handshake, stepped on the socket made non-blocking for it, as acceptSSLConnection() steps an
+    // acceptor's: SSL_connect() returns SSL_ERROR_WANT_READ or SSL_ERROR_WANT_WRITE until the server has answered, and
+    // the thread waits for the socket in poll(), up to ten seconds from the start, as long as the reactor initiator and
+    // the acceptors give a handshake (#248). On the blocking socket, a server that accepted the connection and never
+    // answered held the thread in SSL_connect() for as long as the initiator ran, and a socket timeout would not bound
+    // it: one call reads until it has a whole record, however slowly it comes. A signal handler without SA_RESTART
+    // interrupts poll(), which then waits for the time left (#249). A stop() shuts the read side down, which wakes a
+    // wait to read and fails the handshake; a wait to write, for a server that does not read, ends at the deadline.
+    const int socketFlags = ::fcntl(socket, F_GETFL, 0);
+    ::fcntl(socket, F_SETFL, socketFlags | O_NONBLOCK);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     int rc = 0;
     int err = SSL_ERROR_NONE;
-    do
+    bool tooLong = false;
+    for (;;)
     {
         ERR_clear_error();
         rc = SSL_connect(pConnection->sslObject());
         err = rc <= 0 ? SSL_get_error(pConnection->sslObject(), rc) : SSL_ERROR_NONE;
-    } while (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE);
+        if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE)
+        {
+            break;
+        }
+        const auto left =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        if (left.count() <= 0)
+        {
+            tooLong = true;
+            break;
+        }
+        pollfd ready = {socket, static_cast<short>(err == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT), 0};
+        if (::poll(&ready, 1, static_cast<int>(left.count())) < 0 && errno != EINTR)
+        {
+            break;
+        }
+    }
+    ::fcntl(socket, F_SETFL, socketFlags);
     if (rc <= 0)
     {
-        pInitiator->getLog()->onEvent("SSL_connect failed with SSL error " + IntConvertor::convert(err));
+        pInitiator->getLog()->onEvent(tooLong ? std::string("SSL Handshake took too long to complete")
+                                              : "SSL_connect failed with SSL error " + IntConvertor::convert(err));
         pConnection->disconnect();
         SSL *ssl = pConnection->sslObject();
         delete pConnection;
