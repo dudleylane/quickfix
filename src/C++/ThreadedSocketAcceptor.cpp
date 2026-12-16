@@ -24,6 +24,9 @@
 #include "Settings.h"
 #include "ThreadedSocketAcceptor.h"
 #include "Utility.h"
+#include "scope_guard.hpp"
+
+#include <vector>
 
 namespace FIX
 {
@@ -70,6 +73,28 @@ void ThreadedSocketAcceptor::onInitialize(const SessionSettings &sessionSettings
 {
     uint16_t port = 0;
     std::set<int> ports;
+
+    // The listeners this call has filed in m_sockets. A port that fails to bind, or anything else thrown before the
+    // loop ends, releases them, as the reactor acceptors release a partly bound server (#212, #60): left filed, they
+    // stayed bound with no accept thread until a stop(), and a retried start() or block() failed on the first of them;
+    // destroyed without a stop(), the acceptor kept them bound until the process exited (#247). Only those still filed
+    // are closed: a stop() made during a first poll(), whose initialization it does not wait for (#253), takes
+    // m_sockets and closes them itself. Never the rest of m_sockets: on an acceptor that is running, those are its
+    // listeners, in use by their threads (#252).
+    std::vector<socket_handle> filed;
+    auto release = sg::make_scope_guard(
+        [this, &filed]()
+        {
+            Locker l(m_mutex);
+            for (const socket_handle socket : filed)
+            {
+                if (m_sockets.erase(socket))
+                {
+                    m_socketToPort.erase(socket);
+                    socket_close(socket);
+                }
+            }
+        });
 
     for (const SessionID &sessionID : sessionSettings.getSessions())
     {
@@ -127,8 +152,10 @@ void ThreadedSocketAcceptor::onInitialize(const SessionSettings &sessionSettings
             }
             m_socketToPort[socket] = port;
             m_sockets.insert(socket);
+            filed.push_back(socket);
         }
     }
+    release.dismiss();
 }
 
 void ThreadedSocketAcceptor::onStart()

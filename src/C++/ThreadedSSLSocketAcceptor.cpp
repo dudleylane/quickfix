@@ -121,6 +121,9 @@
 #include "Settings.h"
 #include "ThreadedSSLSocketAcceptor.h"
 #include "Utility.h"
+#include "scope_guard.hpp"
+
+#include <vector>
 
 namespace FIX
 {
@@ -225,6 +228,23 @@ void ThreadedSSLSocketAcceptor::onInitialize(const SessionSettings &s) EXCEPT(Ru
     uint16_t port = 0;
     std::set<int> ports;
 
+    // The listeners this call has filed in m_sockets, released if the loop does not reach its end -- a port that fails
+    // to bind -- as in ThreadedSocketAcceptor (#247): only those still filed, and never the rest of m_sockets.
+    std::vector<socket_handle> filed;
+    auto release = sg::make_scope_guard(
+        [this, &filed]()
+        {
+            Locker l(m_mutex);
+            for (const socket_handle socket : filed)
+            {
+                if (m_sockets.erase(socket))
+                {
+                    m_socketToPort.erase(socket);
+                    socket_close(socket);
+                }
+            }
+        });
+
     std::set<SessionID> sessions = s.getSessions();
     std::set<SessionID>::iterator i = sessions.begin();
     for (; i != sessions.end(); ++i)
@@ -283,8 +303,10 @@ void ThreadedSSLSocketAcceptor::onInitialize(const SessionSettings &s) EXCEPT(Ru
             }
             m_socketToPort[socket] = port;
             m_sockets.insert(socket);
+            filed.push_back(socket);
         }
     }
+    release.dismiss();
 }
 
 void ThreadedSSLSocketAcceptor::onStart()

@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <dirent.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sstream>
@@ -85,13 +86,48 @@ std::chrono::milliseconds since(std::chrono::steady_clock::time_point start)
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
 }
 
-// SocketAcceptorTestCase's checkABlockThatFailsToBindCanBeRetried for the TLS acceptors (#231): a block() that fails
-// to bind leaves the acceptor as a failed start() does, so block() can be called again once the port is free. The
-// acceptor has a session on each of ports ports, and another socket holds the last.
-template <typename AcceptorType> void checkABlockThatFailsToBindCanBeRetried(int ports)
+// True if one connection attempt succeeds. A loopback port nothing listens on refuses it at once.
+bool acceptsOnce(int port)
+{
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const int client = ::socket(AF_INET, SOCK_STREAM, 0);
+    const bool connected = ::connect(client, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0;
+    ::close(client);
+    return connected;
+}
+
+// True once a connection to the port succeeds, trying for up to a second.
+bool accepts(int port)
+{
+    const int client = connectTo(port);
+    if (client >= 0)
+    {
+        ::close(client);
+    }
+    return client >= 0;
+}
+
+std::size_t openDescriptors()
+{
+    std::size_t count = 0;
+    if (DIR *dir = ::opendir("/proc/self/fd"))
+    {
+        while (::readdir(dir))
+        {
+            ++count;
+        }
+        ::closedir(dir);
+    }
+    return count;
+}
+
+std::vector<int> freePorts(int count)
 {
     std::vector<int> port;
-    while (static_cast<int>(port.size()) < ports)
+    while (static_cast<int>(port.size()) < count)
     {
         const int candidate = freePort();
         if (std::find(port.begin(), port.end(), candidate) == port.end())
@@ -99,52 +135,144 @@ template <typename AcceptorType> void checkABlockThatFailsToBindCanBeRetried(int
             port.push_back(candidate);
         }
     }
+    return port;
+}
+
+// A session on each port, bound in the order given.
+SessionSettings retrySettings(const std::vector<int> &port)
+{
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=acceptor\nNonStopSession=Y\nUseDataDictionary=N\nSocketReuseAddress=N\n"
            << "ServerCertificateFile=" << certPath("127_0_0_1_server.crt") << "\n"
            << "ServerCertificateKeyFile=" << certPath("127_0_0_1_server.key") << "\n";
-    for (int i = 0; i < ports; ++i)
+    for (std::size_t i = 0; i < port.size(); ++i)
     {
         config << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=RETRY" << i
                << "\nTargetCompID=TW\nSocketAcceptPort=" << port[i] << "\n";
     }
-    SessionSettings settings(config);
+    return SessionSettings(config);
+}
+
+enum class StartBy
+{
+    start,
+    block
+};
+
+// SocketAcceptorTestCase's checkAFailedBindCanBeRetried for the TLS acceptors: a start that fails to bind releases the
+// ports it bound before that one (#247), and can be retried once the port is free (#231 for block()). The acceptor has
+// a session on each of ports ports, and another socket holds the last.
+template <typename AcceptorType> void checkAFailedBindCanBeRetried(int ports, StartBy by)
+{
+    const std::vector<int> port = freePorts(ports);
+    SessionSettings settings = retrySettings(port);
     NullApplication application;
     MemoryStoreFactory factory;
     AcceptorType acceptor(application, factory, settings);
 
     const socket_handle occupier = socket_createAcceptor(port.back(), false);
     REQUIRE(occupier != INVALID_SOCKET_HANDLE);
-    CHECK_THROWS_AS(acceptor.block(), RuntimeError);
+    if (by == StartBy::start)
+    {
+        CHECK_THROWS_AS(acceptor.start(), RuntimeError);
+    }
+    else
+    {
+        CHECK_THROWS_AS(acceptor.block(), RuntimeError);
+    }
+    for (int i = 0; i + 1 < ports; ++i)
+    {
+        INFO("port " << i << " of " << ports);
+        CHECK_FALSE(acceptsOnce(port[i]));
+    }
     socket_close(occupier);
 
     std::string error;
-    std::thread blocker(
-        [&]()
+    const auto retry = [&]()
+    {
+        try
         {
-            try
+            if (by == StartBy::start)
+            {
+                acceptor.start();
+            }
+            else
             {
                 acceptor.block();
             }
-            catch (std::exception &e)
-            {
-                error = e.what();
-            }
-        });
+        }
+        catch (std::exception &e)
+        {
+            error = e.what();
+        }
+    };
+    std::thread blocker;
+    if (by == StartBy::start)
+    {
+        retry();
+    }
+    else
+    {
+        blocker = std::thread(retry);
+    }
     bool listening = true;
     for (int each : port)
     {
-        const int client = connectTo(each);
-        listening = client >= 0 && listening;
-        if (client >= 0)
-        {
-            ::close(client);
-        }
+        listening = accepts(each) && listening;
     }
     acceptor.stop(true);
-    blocker.join();
+    if (blocker.joinable())
+    {
+        blocker.join();
+    }
     CHECK(error == "");
     CHECK(listening);
+}
+
+// SocketAcceptorTestCase's checkAFailedStartLeavesTheRunningListeners for the TLS acceptors: another start() of a
+// running threaded acceptor fails on its first port (#252), and closes none of the running acceptor's listeners (#247).
+template <typename AcceptorType> void checkAFailedStartLeavesTheRunningListeners()
+{
+    const std::vector<int> port = freePorts(2);
+    SessionSettings settings = retrySettings(port);
+    NullApplication application;
+    MemoryStoreFactory factory;
+    AcceptorType acceptor(application, factory, settings);
+
+    acceptor.start();
+    const std::size_t descriptors = openDescriptors();
+    // Refused as already processing until start()'s thread has made the listeners' threads and let go.
+    std::string error;
+    for (int attempt = 0; attempt < 200; ++attempt)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        try
+        {
+            acceptor.start();
+            error.clear();
+        }
+        catch (RuntimeError &e)
+        {
+            error = e.what();
+        }
+        if (error.find("already processing") == std::string::npos)
+        {
+            break;
+        }
+    }
+    INFO(error);
+    CHECK(error != "");
+    CHECK(error.find("already processing") == std::string::npos);
+    CHECK(openDescriptors() == descriptors);
+    for (int each : port)
+    {
+        CHECK(accepts(each));
+    }
+    acceptor.stop(true);
+    for (int each : port)
+    {
+        CHECK_FALSE(acceptsOnce(each));
+    }
 }
 } // namespace
 
@@ -347,13 +475,18 @@ TEST_CASE("SSLSocketAcceptorRestartTests")
         acceptor.stop(true);
     }
 
-    SECTION("aBlockThatFailsToBindCanBeRetried") { checkABlockThatFailsToBindCanBeRetried<SSLSocketAcceptor>(2); }
-
-    // One port: with two, a threaded acceptor keeps the first bound once the second fails, and the retry fails on it
-    // (#247).
+    SECTION("aBlockThatFailsToBindCanBeRetried") { checkAFailedBindCanBeRetried<SSLSocketAcceptor>(2, StartBy::block); }
+    SECTION("aThreadedStartThatFailsToBindCanBeRetried")
+    {
+        checkAFailedBindCanBeRetried<ThreadedSSLSocketAcceptor>(2, StartBy::start);
+    }
     SECTION("aThreadedBlockThatFailsToBindCanBeRetried")
     {
-        checkABlockThatFailsToBindCanBeRetried<ThreadedSSLSocketAcceptor>(1);
+        checkAFailedBindCanBeRetried<ThreadedSSLSocketAcceptor>(2, StartBy::block);
+    }
+    SECTION("aFailedStartLeavesARunningThreadedAcceptorsListeners")
+    {
+        checkAFailedStartLeavesTheRunningListeners<ThreadedSSLSocketAcceptor>();
     }
 }
 
