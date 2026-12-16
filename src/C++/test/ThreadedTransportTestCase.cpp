@@ -37,6 +37,8 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -50,8 +52,10 @@
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 using namespace FIX;
 
@@ -3179,16 +3183,16 @@ struct LogonThreadApplication : NullApplication
     std::atomic<pid_t> tid{0};
 };
 
-// SIGUSR1 goes to a handler that does nothing, installed without SA_RESTART, for the object's life. Declared before
-// the transport, so that the transport's threads are gone before the old disposition is back: a SIGUSR1 still pending
-// for one of them would otherwise meet the default action, which ends the process.
+// SIGUSR1 goes to a handler that does nothing, or only counts, installed without SA_RESTART, for the object's life.
+// Declared before the transport, so that the transport's threads are gone before the old disposition is back: a SIGUSR1
+// still pending for one of them would otherwise meet the default action, which ends the process.
 class IgnoredSignal
 {
 public:
-    IgnoredSignal()
+    explicit IgnoredSignal(void (*handler)(int) = ignoreSignal)
     {
         struct sigaction action{};
-        action.sa_handler = ignoreSignal; // no SA_RESTART
+        action.sa_handler = handler; // no SA_RESTART
         ::sigemptyset(&action.sa_mask);
         m_installed = ::sigaction(SIGUSR1, &action, &m_previous) == 0;
     }
@@ -3690,4 +3694,533 @@ TEST_CASE("InitiatorStopFromConnectTests")
     {
         checkAStopFromConnectsLogEventReturns<SocketInitiator>("CSJ", ConnectDrive::block, 1, false, false, false);
     }
+}
+
+// #249: a signal handled without SA_RESTART on a threaded initiator's connection thread, while that thread makes its
+// connection attempt, must leave the attempt running. A blocking connect() a handler interrupts fails with EINTR while
+// the connection goes on being made (POSIX), and an interrupted read or write under the TLS initiator's SSL_connect()
+// gives SSL_ERROR_WANT_READ or SSL_ERROR_WANT_WRITE. The initiators took either for a failed attempt, and the session
+// waited out its ReconnectInterval. Nothing runs on the connection thread before connect() to tell the test which
+// thread it is, so the tests find it by the system call it is blocked in, which /proc/self/task/<tid>/syscall gives,
+// and signal it there, as ThreadedSignalTests signal an acceptor's connection thread.
+namespace
+{
+std::atomic<int> signalsHandled{0};
+void countSignal(int) { ++signalsHandled; }
+
+// Every event the transport and its sessions log.
+class EventRecord
+{
+public:
+    void add(const std::string &text)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_events.push_back(text);
+    }
+    bool has(const std::string &prefix) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return std::any_of(m_events.begin(), m_events.end(),
+                           [&prefix](const std::string &event) { return event.rfind(prefix, 0) == 0; });
+    }
+    std::string all() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        std::string joined;
+        for (const std::string &event : m_events)
+        {
+            joined += event + "; ";
+        }
+        return joined;
+    }
+
+private:
+    mutable std::mutex m_mutex;
+    std::vector<std::string> m_events;
+};
+
+class EventRecordLog : public Log
+{
+public:
+    explicit EventRecordLog(EventRecord &record) : m_record(record) {}
+    void clear() override {}
+    void backup() override {}
+    void onIncoming(const std::string &) override {}
+    void onOutgoing(const std::string &) override {}
+    void onEvent(const std::string &text) override { m_record.add(text); }
+
+private:
+    EventRecord &m_record;
+};
+
+class EventRecordLogFactory : public LogFactory
+{
+public:
+    explicit EventRecordLogFactory(EventRecord &record) : m_record(record) {}
+    Log *create() override { return new EventRecordLog(m_record); }
+    Log *create(const SessionID &) override { return new EventRecordLog(m_record); }
+    void destroy(Log *log) override { delete log; }
+
+private:
+    EventRecord &m_record;
+};
+
+// The system call a thread of this process is blocked in, with its first argument: -1 for none, -2 once the thread has
+// ended.
+std::pair<long, long> blockedIn(pid_t tid)
+{
+    std::ifstream file("/proc/self/task/" + std::to_string(tid) + "/syscall");
+    std::string number;
+    std::string first;
+    if (!(file >> number))
+    {
+        return {-2, 0};
+    }
+    if (number == "running" || !(file >> first))
+    {
+        return {-1, 0};
+    }
+    return {std::strtol(number.c_str(), nullptr, 10), static_cast<long>(std::strtoull(first.c_str(), nullptr, 16))};
+}
+
+// A thread of this process blocked in one of the system calls, on a descriptor the filter accepts; 0 if there is none
+// within the limit.
+pid_t threadBlockedIn(const std::vector<long> &calls, const std::function<bool(int)> &descriptor,
+                      std::chrono::milliseconds limit)
+{
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    for (;;)
+    {
+        std::vector<pid_t> tids;
+        if (DIR *dir = ::opendir("/proc/self/task"))
+        {
+            while (const dirent *entry = ::readdir(dir))
+            {
+                if (entry->d_name[0] != '.')
+                {
+                    tids.push_back(static_cast<pid_t>(std::atoi(entry->d_name)));
+                }
+            }
+            ::closedir(dir);
+        }
+        for (const pid_t tid : tids)
+        {
+            const std::pair<long, long> call = blockedIn(tid);
+            if (std::find(calls.begin(), calls.end(), call.first) != calls.end() &&
+                descriptor(static_cast<int>(call.second)))
+            {
+                return tid;
+            }
+        }
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return 0;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+// Sends the thread SIGUSR1 and waits, up to two seconds, for the handler to have run.
+bool signalAndWait(pid_t tid)
+{
+    const int before = signalsHandled;
+    return ::tgkill(::getpid(), tid, SIGUSR1) == 0 &&
+           waitUntil([before]() { return signalsHandled > before; }, std::chrono::seconds(2));
+}
+
+// If the thread goes on after a signal, signals it once more when it is blocked again, wherever the attempt then waits,
+// so that a wait following the interrupted call is interrupted too.
+void signalAgainOnceBlocked(pid_t tid)
+{
+    long call = -1;
+    waitUntil(
+        [tid, &call]()
+        {
+            call = blockedIn(tid).first;
+            return call >= 0 || call == -2;
+        },
+        std::chrono::seconds(2));
+    if (call >= 0)
+    {
+        CHECK(signalAndWait(tid));
+    }
+}
+
+// A loopback listener that accepts only when the test asks. Its accept queue can be filled with connections the test
+// makes and leaves there: Linux then drops the SYN of the next connection, so a blocking connect() to it waits,
+// resending the SYN, first after a second and then at growing intervals, until drain() makes room.
+class QueueListener
+{
+public:
+    explicit QueueListener(bool fill)
+    {
+        m_listener = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ::bind(m_listener, reinterpret_cast<sockaddr *>(&address), sizeof(address));
+        ::listen(m_listener, 1);
+        socklen_t length = sizeof(address);
+        ::getsockname(m_listener, reinterpret_cast<sockaddr *>(&address), &length);
+        m_port = ntohs(address.sin_port);
+        // Until a connection is not let in within 300 ms: on loopback, that is a dropped SYN.
+        for (int i = 0; fill && !m_full && i < 8; ++i)
+        {
+            const int filler = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+            ::connect(filler, reinterpret_cast<sockaddr *>(&address), sizeof(address));
+            pollfd ready{filler, POLLOUT, 0};
+            int error = -1;
+            socklen_t size = sizeof(error);
+            if (::poll(&ready, 1, 300) == 1 && ::getsockopt(filler, SOL_SOCKET, SO_ERROR, &error, &size) == 0 &&
+                error == 0)
+            {
+                m_fillers.push_back(filler);
+            }
+            else
+            {
+                ::close(filler);
+                m_full = true;
+            }
+        }
+    }
+    ~QueueListener()
+    {
+        for (int fd : m_fillers)
+        {
+            ::close(fd);
+        }
+        for (int fd : m_accepted)
+        {
+            ::close(fd);
+        }
+        ::close(m_listener);
+    }
+    QueueListener(const QueueListener &) = delete;
+    QueueListener &operator=(const QueueListener &) = delete;
+
+    int port() const { return m_port; }
+    bool full() const { return m_full; }
+
+    // Accepts and closes the connections filling the queue, first in, first out, so the next SYN is let in.
+    void drain()
+    {
+        for (int filler : m_fillers)
+        {
+            pollfd ready{m_listener, POLLIN, 0};
+            if (::poll(&ready, 1, 1000) == 1)
+            {
+                const int accepted = ::accept(m_listener, nullptr, nullptr);
+                if (accepted >= 0)
+                {
+                    ::close(accepted);
+                }
+            }
+            ::close(filler);
+        }
+        m_fillers.clear();
+    }
+
+    // The next connection, accepted within the limit; -1 if none comes.
+    int acceptNext(std::chrono::milliseconds limit)
+    {
+        pollfd ready{m_listener, POLLIN, 0};
+        if (::poll(&ready, 1, static_cast<int>(limit.count())) != 1)
+        {
+            return -1;
+        }
+        const int accepted = ::accept(m_listener, nullptr, nullptr);
+        if (accepted >= 0)
+        {
+            m_accepted.push_back(accepted);
+        }
+        return accepted;
+    }
+
+private:
+    int m_listener = -1;
+    int m_port = 0;
+    bool m_full = false;
+    std::vector<int> m_fillers;
+    std::vector<int> m_accepted;
+};
+
+std::unique_ptr<SessionSettings> signalledInitiatorSettings(int port, const std::string &sender, bool tls)
+{
+    std::stringstream config;
+    config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
+           << "\nReconnectInterval=30\nHeartBtInt=30\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n";
+#if (HAVE_SSL > 0)
+    if (tls)
+    {
+        config << "CertificationAuthoritiesFile=" << certPath("certs/cacert.pem") << "\n"
+               << "ClientCertificateFile=" << certPath("127_0_0_1_client.crt") << "\n"
+               << "ClientCertificateKeyFile=" << certPath("127_0_0_1_client.key") << "\nCertificateVerifyLevel=0\n";
+    }
+#else
+    (void)tls;
+#endif
+    config << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=" << sender << "\nTargetCompID=SIGNALLER\n";
+    return std::make_unique<SessionSettings>(config);
+}
+
+// Everything an initiator and its threads use, heap-held: leaked if a stop() does not return, so that nothing is
+// destroyed under a thread still running.
+template <class Transport> struct SignalledInitiator
+{
+    NullApplication application;
+    MemoryStoreFactory factory;
+    EventRecord events;
+    EventRecordLogFactory logs{events};
+    std::unique_ptr<SessionSettings> settings;
+    std::unique_ptr<Transport> initiator;
+};
+
+// Stops the initiator within five seconds: an attempt the signal left running must still end when the initiator is
+// stopped. False, with the rig let go, if the stop() does not return.
+template <class Transport> bool stopsWithin(std::unique_ptr<SignalledInitiator<Transport>> &rig)
+{
+    Transport &initiator = *rig->initiator;
+    if (returnsWithin([&initiator]() { initiator.stop(true); }, std::chrono::seconds(5)))
+    {
+        return true;
+    }
+    (void)rig.release(); // its connection thread may still run on it
+    return false;
+}
+
+// The connection thread's connect() waits on a listener whose queue is full, and is signalled there, then again in
+// whatever it waits on next. Then either the listener makes room, and the attempt must connect -- before, it failed at
+// once, "Connection failed", and the session waited out its ReconnectInterval of 30 s -- or the initiator is stopped,
+// which must end the attempt, failed, as promptly as it ends an uninterrupted connect().
+template <class Transport> void checkASignalInConnect(const std::string &sender, bool tls, bool stop)
+{
+    IgnoredSignal usr1(countSignal);
+    REQUIRE(usr1.installed());
+    QueueListener listener(true);
+    REQUIRE(listener.full());
+    auto rig = std::make_unique<SignalledInitiator<Transport>>();
+    rig->settings = signalledInitiatorSettings(listener.port(), sender, tls);
+    rig->initiator = std::make_unique<Transport>(rig->application, rig->factory, *rig->settings, rig->logs);
+    auto stopOnExit = sg::make_scope_guard(
+        [&rig]()
+        {
+            if (rig)
+            {
+                rig->initiator->stop(true);
+            }
+        });
+    rig->initiator->start();
+
+    const pid_t tid = threadBlockedIn({SYS_connect}, [](int) { return true; }, std::chrono::seconds(5));
+    REQUIRE(tid != 0);
+    REQUIRE(signalAndWait(tid));
+    signalAgainOnceBlocked(tid);
+
+    if (stop)
+    {
+        const bool stopped = stopsWithin(rig);
+        if (!stopped)
+        {
+            FAIL("stop() did not end the interrupted connect()");
+        }
+        INFO("events: " << rig->events.all());
+        CHECK(rig->events.has("Connection failed"));
+        CHECK_FALSE(rig->events.has("Connection succeeded"));
+        return;
+    }
+
+    listener.drain();
+    const int accepted = listener.acceptNext(std::chrono::seconds(10));
+    INFO("events: " << rig->events.all());
+    REQUIRE(accepted >= 0);
+    // What arrives: the Logon, or over TLS the ClientHello's first record.
+    std::string received;
+    const bool arrived = waitUntil(
+        [&]()
+        {
+            char buffer[4096];
+            const ssize_t n = ::recv(accepted, buffer, sizeof(buffer), MSG_DONTWAIT);
+            if (n > 0)
+            {
+                received.append(buffer, static_cast<std::size_t>(n));
+            }
+            return tls ? !received.empty() : received.find("\00135=A\001") != std::string::npos;
+        },
+        std::chrono::seconds(10));
+    CHECK(arrived);
+    if (tls)
+    {
+        CHECK((!received.empty() && received[0] == '\x16')); // a TLS handshake record
+    }
+    CHECK_FALSE(rig->events.has("Connection failed"));
+}
+
+// socket_connect() itself, on a socket shut down before its connect(): a threaded initiator's stop() shuts down every
+// connection thread's socket, and a thread yet to connect then connects all the same. A signal interrupts that
+// connect(), and the socket then polls ready at once, with no error pending and no connection made, which
+// socket_connect() must report as a failure: neither as a connection nor, as it did, as an interrupted call (EINTR).
+void checkASignalInConnectOnAShutDownSocket()
+{
+    IgnoredSignal usr1(countSignal);
+    REQUIRE(usr1.installed());
+    QueueListener listener(true);
+    REQUIRE(listener.full());
+    const int port = listener.port();
+    const socket_handle connecting = ::socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE(connecting >= 0);
+    ::shutdown(connecting, SHUT_RDWR); // fails, the socket not being connected, and marks it shut down all the same
+
+    // Shared with the calling thread, which is let go, with the socket, if the call does not return.
+    struct Outcome
+    {
+        std::atomic<bool> returned{false};
+        int result = 0;
+        int error = 0;
+    };
+    const auto outcome = std::make_shared<Outcome>();
+    std::thread caller(
+        [connecting, port, outcome]()
+        {
+            outcome->result = socket_connect(connecting, "127.0.0.1", port);
+            outcome->error = errno;
+            outcome->returned = true;
+        });
+    const pid_t tid =
+        threadBlockedIn({SYS_connect}, [connecting](int fd) { return fd == connecting; }, std::chrono::seconds(5));
+    const bool signalled = tid != 0 && signalAndWait(tid);
+    const auto returned = [&outcome]() { return outcome->returned.load(); };
+    if (!waitUntil(returned, std::chrono::seconds(5)))
+    {
+        // Still waiting: a second shutdown() resets an attempt under way, and room in the queue lets one in.
+        ::shutdown(connecting, SHUT_RDWR);
+        listener.drain();
+        waitUntil(returned, std::chrono::seconds(5));
+    }
+    if (!outcome->returned)
+    {
+        caller.detach();
+        FAIL("socket_connect() did not return");
+    }
+    caller.join();
+    ::close(connecting);
+    INFO("socket_connect() returned " << outcome->result << ", errno " << outcome->error);
+    REQUIRE(signalled);
+    CHECK(outcome->result == -1);
+    CHECK(outcome->error == ENOTCONN);
+}
+
+#if (HAVE_SSL > 0)
+// The TLS initiator's connection thread, its ClientHello sent, is signalled in the read that waits for the server's
+// reply, then again in whatever it waits on next. Then either the test answers, and the handshake must complete and
+// carry the Logon -- before, the first signal failed it, "SSL_connect failed with SSL error 2" -- or the initiator is
+// stopped, which must end the handshake as promptly as it ends an uninterrupted one.
+void checkASignalInTheHandshake(const std::string &sender, bool stop)
+{
+    IgnoredSignal usr1(countSignal);
+    REQUIRE(usr1.installed());
+    QueueListener listener(false);
+    auto rig = std::make_unique<SignalledInitiator<ThreadedSSLSocketInitiator>>();
+    rig->settings = signalledInitiatorSettings(listener.port(), sender, true);
+    rig->initiator =
+        std::make_unique<ThreadedSSLSocketInitiator>(rig->application, rig->factory, *rig->settings, rig->logs);
+    auto stopOnExit = sg::make_scope_guard(
+        [&rig]()
+        {
+            if (rig)
+            {
+                rig->initiator->stop(true);
+            }
+        });
+    rig->initiator->start();
+
+    const int server = listener.acceptNext(std::chrono::seconds(5));
+    REQUIRE(server >= 0);
+    const int port = listener.port();
+    const pid_t tid = threadBlockedIn(
+        {SYS_read, SYS_recvfrom, SYS_recvmsg}, [port](int fd) { return portOf(fd, true) == port; },
+        std::chrono::seconds(5));
+    REQUIRE(tid != 0);
+    REQUIRE(signalAndWait(tid));
+    signalAgainOnceBlocked(tid);
+
+    if (stop)
+    {
+        const bool stopped = stopsWithin(rig);
+        if (!stopped)
+        {
+            FAIL("stop() did not end the interrupted handshake");
+        }
+        INFO("events: " << rig->events.all());
+        CHECK(rig->events.has("SSL_connect failed"));
+        CHECK_FALSE(rig->events.has("Connection succeeded"));
+        return;
+    }
+
+    SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
+    REQUIRE(ctx != nullptr);
+    auto freeContext = sg::make_scope_guard([ctx]() { SSL_CTX_free(ctx); });
+    REQUIRE(SSL_CTX_use_certificate_file(ctx, certPath("127_0_0_1_server.crt").c_str(), SSL_FILETYPE_PEM) == 1);
+    REQUIRE(SSL_CTX_use_PrivateKey_file(ctx, certPath("127_0_0_1_server.key").c_str(), SSL_FILETYPE_PEM) == 1);
+    // Each read bounded, so that a connection the initiator has dropped fails here rather than hangs.
+    const timeval readLimit{10, 0};
+    ::setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, &readLimit, sizeof(readLimit));
+    SSL *ssl = SSL_new(ctx);
+    REQUIRE(ssl != nullptr);
+    auto freeSsl = sg::make_scope_guard([ssl]() { SSL_free(ssl); });
+    SSL_set_fd(ssl, server);
+    const int handshake = SSL_accept(ssl);
+    std::string received;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (handshake == 1 && received.find("\00135=A\001") == std::string::npos &&
+           std::chrono::steady_clock::now() < deadline)
+    {
+        char buffer[4096];
+        const int n = SSL_read(ssl, buffer, sizeof(buffer));
+        if (n > 0)
+        {
+            received.append(buffer, static_cast<std::size_t>(n));
+        }
+        else if (SSL_get_error(ssl, n) != SSL_ERROR_WANT_READ)
+        {
+            break;
+        }
+    }
+    ERR_clear_error();
+    INFO("events: " << rig->events.all());
+    CHECK(handshake == 1);
+    CHECK(received.find("\00135=A\001") != std::string::npos);
+    CHECK_FALSE(rig->events.has("SSL_connect failed"));
+}
+#endif
+} // namespace
+
+TEST_CASE("ThreadedInitiatorSignalTests")
+{
+    SECTION("aSignalInConnectLeavesAThreadedInitiatorsAttemptRunning")
+    {
+        checkASignalInConnect<ThreadedSocketInitiator>("SIGCONNECT", false, false);
+    }
+    SECTION("aStopEndsAThreadedInitiatorsInterruptedConnect")
+    {
+        checkASignalInConnect<ThreadedSocketInitiator>("SIGCONNECTSTOP", false, true);
+    }
+    SECTION("aSignalInConnectOnASocketShutDownBeforeItReportsNoConnection")
+    {
+        checkASignalInConnectOnAShutDownSocket();
+    }
+#if (HAVE_SSL > 0)
+    SECTION("aSignalInConnectLeavesATlsInitiatorsAttemptRunning")
+    {
+        checkASignalInConnect<ThreadedSSLSocketInitiator>("SIGTLSCONNECT", true, false);
+    }
+    SECTION("aStopEndsATlsInitiatorsInterruptedConnect")
+    {
+        checkASignalInConnect<ThreadedSSLSocketInitiator>("SIGTLSCONNECTSTOP", true, true);
+    }
+    SECTION("aSignalInTheHandshakeLeavesATlsInitiatorsAttemptRunning")
+    {
+        checkASignalInTheHandshake("SIGHANDSHAKE", false);
+    }
+    SECTION("aStopEndsATlsInitiatorsInterruptedHandshake") { checkASignalInTheHandshake("SIGHANDSHAKESTOP", true); }
+#endif
 }

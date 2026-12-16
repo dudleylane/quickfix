@@ -25,6 +25,9 @@
 #include <stropts.h>
 #include <sys/conf.h>
 #endif
+#ifndef _MSC_VER
+#include <poll.h>
+#endif
 #include <algorithm>
 #include <cerrno>
 #include <cstdarg>
@@ -329,6 +332,38 @@ int socket_connect(socket_handle socket, const char *address, int port)
     addr.sin_addr.s_addr = inet_addr(hostname);
 
     int result = connect(socket, reinterpret_cast<sockaddr *>(&addr), sizeof(addr));
+
+#ifndef _MSC_VER
+    // A blocking connect() that a signal handler without SA_RESTART interrupts fails with EINTR, and the connection
+    // goes on being made (POSIX). Wait for it as for a non-blocking connect(): until the socket is writable, when its
+    // pending error is the result (#249). Not by calling connect() again: a threaded initiator's stop() ends a
+    // connecting thread's attempt by shutting its socket down, which Linux does by setting the socket back to never
+    // connected, so connect() would start another attempt. A non-blocking connect() never waits, so never gets EINTR.
+    if (result != 0 && errno == EINTR)
+    {
+        pollfd pfd = {socket, POLLOUT, 0};
+        int ready = 0;
+        while ((ready = ::poll(&pfd, 1, -1)) < 0 && errno == EINTR)
+        {
+        }
+        int error = 0;
+        socklen_t length = sizeof(error);
+        if (ready < 0 || ::getsockopt(socket, SOL_SOCKET, SO_ERROR, &error, &length) != 0)
+        {
+            return -1;
+        }
+        if (error != 0)
+        {
+            errno = error;
+            return -1;
+        }
+        // No error is pending either when the socket was shut down before this connect() -- stop() can shut a socket
+        // down before its thread connects -- and then poll() returns at once, with no connection made.
+        sockaddr_in peer;
+        length = sizeof(peer);
+        result = ::getpeername(socket, reinterpret_cast<sockaddr *>(&peer), &length);
+    }
+#endif
 
     return result;
 }

@@ -472,11 +472,21 @@ THREAD_PROC ThreadedSSLSocketInitiator::socketThread(void *p)
         return 0;
     }
 
-    // Do the SSL handshake.
-    int rc = SSL_connect(pConnection->sslObject());
+    // Do the SSL handshake. On this blocking socket SSL_connect() returns once the handshake is done or has failed, or
+    // when a signal handler without SA_RESTART interrupts the read or write under it. OpenSSL reports that as
+    // SSL_ERROR_WANT_READ or SSL_ERROR_WANT_WRITE, which nothing else gives on a connected blocking socket, and the
+    // next call goes on from where the handshake was, as this connection's send() and read() take it (#249). A stop()
+    // shuts the read side down, which ends the handshake with another error.
+    int rc = 0;
+    int err = SSL_ERROR_NONE;
+    do
+    {
+        ERR_clear_error();
+        rc = SSL_connect(pConnection->sslObject());
+        err = rc <= 0 ? SSL_get_error(pConnection->sslObject(), rc) : SSL_ERROR_NONE;
+    } while (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE);
     if (rc <= 0)
     {
-        int err = SSL_get_error(pConnection->sslObject(), rc);
         pInitiator->getLog()->onEvent("SSL_connect failed with SSL error " + IntConvertor::convert(err));
         pConnection->disconnect();
         SSL *ssl = pConnection->sslObject();
