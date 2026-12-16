@@ -244,10 +244,10 @@ template <typename InitiatorType> void checkGoesOnRetrying(const std::string &ex
     }
 }
 
-// A ReconnectInterval of 0 spaces nothing in connect(), and a threaded initiator's start() loop makes one pass a second
-// whatever the interval: polled every millisecond for 2.5 s, a threaded initiator attempts its session about once a
-// second too, not at every poll() (#280). A reactor initiator's poll() sweeps at every poll() that finds nothing
-// ready, and so attempts every few polls (#283).
+// A ReconnectInterval of 0 spaces nothing in connect(), and the start() loops make one pass a second whatever the
+// interval. Polled every millisecond for 2.5 s, an initiator attempts its session about once a second too, not at every
+// poll(): a threaded one since #280, and a reactor one since #283. A reactor's poll() reports every poll that finds
+// nothing ready as a timeout, and its sweep made a pass at each: 528 to 683 attempts.
 template <typename InitiatorType> void checkAPolledIntervalOfZeroRetriesOnceASecond(const std::string &extra)
 {
     NullApplication application;
@@ -266,11 +266,64 @@ template <typename InitiatorType> void checkAPolledIntervalOfZeroRetriesOnceASec
     }
     initiator.stop(true);
 
-    // Three or four wall-clock seconds, a pass in each, and the first poll()'s own.
+    // The first poll()'s own attempt, and a pass in each of the three or four wall-clock seconds the 2.5 s span; the
+    // first of them can find the session still connecting.
     const int attempts = logFactory.attempts("EVERY");
     INFO(attempts << " attempts in 2.5 s");
     CHECK(attempts >= 2);
     CHECK(attempts <= 6);
+}
+
+// A reactor initiator driven by start() retries a session that is down at its interval while another session's
+// connection is sent a byte every 5 ms: DOWN's port refuses, and BUSY's peer keeps sending. The start() loop's
+// once-a-second sweep makes the pass (#283 moved the pass's pacing into onTimeout(), which the sweep calls).
+void checkABusyReactorRetriesADownSession()
+{
+    const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE(::bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0);
+    REQUIRE(::listen(listener, 1) == 0);
+    socklen_t length = sizeof(address);
+    REQUIRE(::getsockname(listener, reinterpret_cast<sockaddr *>(&address), &length) == 0);
+
+    NullApplication application;
+    MemoryStoreFactory storeFactory;
+    AttemptLogFactory logFactory;
+    std::stringstream config;
+    config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nNonStopSession=Y\n"
+           << "UseDataDictionary=N\nHeartBtInt=30\nReconnectInterval=1\nLogonTimeout=60\n"
+           << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=RECONNECT\nTargetCompID=BUSY\nSocketConnectPort="
+           << ntohs(address.sin_port) << "\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=RECONNECT\nTargetCompID=DOWN\n"
+           << "SocketConnectPort=" << closedPort() << "\n";
+    SocketInitiator initiator(application, storeFactory, SessionSettings(config), logFactory);
+    initiator.start();
+
+    pollfd ready{listener, POLLIN, 0};
+    REQUIRE(::poll(&ready, 1, 5000) == 1);
+    const int peer = ::accept(listener, nullptr, nullptr);
+    REQUIRE(peer >= 0);
+    char buffer[4096];
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(4500);
+    while (std::chrono::steady_clock::now() < until)
+    {
+        ::send(peer, "x", 1, MSG_NOSIGNAL);
+        while (::recv(peer, buffer, sizeof(buffer), MSG_DONTWAIT) > 0)
+        {
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const int attempts = logFactory.attempts("DOWN");
+    initiator.stop(true);
+    ::close(peer);
+    ::close(listener);
+
+    // start()'s own attempt, then one at each wall-clock second's pass that finds a steady-clock second begun since the
+    // last, connect() counting intervals in whole steady seconds: 4 or more in 4.5 s whatever the two clocks' phase,
+    // 3 if a pass's wakeup straddles a steady second. A loop that took the second itself would leave start()'s alone.
+    INFO(attempts << " attempts in 4.5 s");
+    CHECK(attempts >= 3);
 }
 
 // Accepts each connection on a loopback port, reads until the session's Logon has arrived, and closes the connection.
@@ -426,17 +479,29 @@ TEST_CASE("InitiatorReconnectTests")
     }
 #endif
 
+    SECTION("aPolledReactorRetriesAnIntervalOfZeroOnceASecond")
+    {
+        checkAPolledIntervalOfZeroRetriesOnceASecond<SocketInitiator>("");
+    }
+
     SECTION("aPolledThreadedTransportRetriesAnIntervalOfZeroOnceASecond")
     {
         checkAPolledIntervalOfZeroRetriesOnceASecond<ThreadedSocketInitiator>("");
     }
 
 #if (HAVE_SSL > 0)
+    SECTION("aPolledSSLReactorRetriesAnIntervalOfZeroOnceASecond")
+    {
+        checkAPolledIntervalOfZeroRetriesOnceASecond<SSLSocketInitiator>(tlsSettings());
+    }
+
     SECTION("aPolledThreadedSSLTransportRetriesAnIntervalOfZeroOnceASecond")
     {
         checkAPolledIntervalOfZeroRetriesOnceASecond<ThreadedSSLSocketInitiator>(tlsSettings());
     }
 #endif
+
+    SECTION("aBusyReactorRetriesADownSession") { checkABusyReactorRetriesADownSession(); }
 
     SECTION("aPolledThreadedTransportReconnectsADroppedSession")
     {

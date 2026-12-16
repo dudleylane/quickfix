@@ -198,8 +198,8 @@ private:
     SocketConnections m_pendingSSLHandshakes;
     SocketConnections m_pendingConnections;
     SocketConnections m_connections;
-    // The second of the last timer sweep (#157). Named for its use before #125, which moved each
-    // session's reconnect timing to Initiator; renaming it would change nothing but the name.
+    // The wall-clock second of the last sweep with a connect() pass: onTimeout() makes one at most once a second
+    // (#283), and the start() and poll() loops sweep when the second has moved on (#157).
     time_t m_lastConnect;
     int m_reconnectInterval;
     bool m_noDelay;    // unused since #150, which reads SocketNodelay per session; kept for the class layout

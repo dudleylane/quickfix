@@ -249,11 +249,9 @@ void SSLSocketInitiator::onStart()
         m_connector.block(*this, false, 1.0);
         // Reconnects and session timers have one-second resolution, so sweep once a wall-clock
         // second rather than after every wakeup (#157). block() also sweeps when it waits a full
-        // second with nothing ready.
-        const time_t now = ::time(0);
-        if (now != m_lastConnect)
+        // second with nothing ready; onTimeout() keeps the connect() passes to one a second.
+        if (::time(0) != m_lastConnect)
         {
-            m_lastConnect = now;
             onTimeout(m_connector);
         }
     }
@@ -299,11 +297,11 @@ bool SSLSocketInitiator::onPoll()
     // open until later passes have read it at end of file and reported its drop, passes a poll() loop the drain ends
     // may never make.
     m_connector.block(*this, true);
-    // Sweep once a wall-clock second here too, as onStart() does.
+    // Sweep once a wall-clock second here too, as onStart() does. block() sweeps only when the poll finds nothing
+    // ready, which a busy connection may never let it.
     const time_t second = ::time(0);
     if (second != m_lastConnect)
     {
-        m_lastConnect = second;
         onTimeout(m_connector);
     }
 
@@ -624,12 +622,18 @@ void SSLSocketInitiator::onTimeout(SocketConnector &)
 
     disconnectPendingSSLHandshakesThatTakeTooLong(now);
 
-    // connect() starts only the sessions whose own ReconnectInterval has passed (#125). Not once stopped: a
-    // poll()-path stop's drain (#221) and onStart()'s tail are logging the sessions out, and nothing would drive a
-    // connection started then.
-    if (!isStopped())
+    // The session timers run at every call, a connect() pass at most once a wall-clock second (#157). poll()'s block()
+    // polls with a zero timeout, so every poll that finds nothing ready calls this, and a pass at each let a
+    // ReconnectInterval of 0, which spaces nothing, attempt a down session every few polls (#283). connect() starts
+    // only the sessions whose own ReconnectInterval has passed (#125). Not once stopped: a poll()-path stop's drain
+    // (#221) and onStart()'s tail are logging the sessions out, and nothing would drive a connection started then.
+    if (now != m_lastConnect)
     {
-        connect();
+        m_lastConnect = now;
+        if (!isStopped())
+        {
+            connect();
+        }
     }
 
     SocketConnections::iterator i;
