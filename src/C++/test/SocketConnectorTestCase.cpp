@@ -105,6 +105,9 @@ TEST_CASE("SocketConnectorTests")
             connector.block(strategy, true);
         }
         CHECK(1 == strategy.disconnect);
+        // Never reported connected: a refused connect reports POLLOUT with its POLLERR, and the POLLOUT, handled
+        // first, reported it connected before it was reported in error (#246).
+        CHECK(0 == strategy.connect);
     }
 
     SECTION("self_dropped_connection_is_reported_once")

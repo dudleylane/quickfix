@@ -312,7 +312,13 @@ void SocketMonitor::processPollList(Strategy &strategy, struct pollfd *pfds, uns
             processRead(strategy, pfds[i].fd);
         }
 
-        if ((pfds[i].revents & POLLOUT))
+        // A connect that fails, refused or timed out, reports POLLOUT along with POLLERR. Handled first, the POLLOUT
+        // reported the socket connected before it was reported in error, and an initiator logged on into it (#246). A
+        // socket still in the connect set is reported in error alone. An accepted one waits there too (#29), and an
+        // acceptor's onConnect() does nothing, so the acceptors get the same calls as before.
+        const bool failedConnect =
+            (pfds[i].revents & POLLERR) && m_connectSockets.find(pfds[i].fd) != m_connectSockets.end();
+        if ((pfds[i].revents & POLLOUT) && !failedConnect)
         {
             processWrite(strategy, pfds[i].fd);
         }

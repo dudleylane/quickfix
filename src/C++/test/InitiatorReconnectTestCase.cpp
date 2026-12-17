@@ -2,6 +2,7 @@
 
 #include <Log.h>
 #include <MessageStore.h>
+#include <Session.h>
 #include <SessionSettings.h>
 #include <SocketInitiator.h>
 #include <ThreadedSocketInitiator.h>
@@ -28,6 +29,7 @@
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 using namespace FIX;
 
@@ -430,6 +432,100 @@ void checkAPolledThreadedTransportReconnectsADroppedSession()
     CHECK(logons >= 2);
 }
 
+// Counts the Logons a session's application is shown on their way out, and its logouts.
+class LogonCountingApplication : public NullApplication
+{
+public:
+    void toAdmin(Message &message, const SessionID &) override
+    {
+        if (message.getHeader().getField(FIELD::MsgType) == "A")
+        {
+            ++logons;
+        }
+    }
+    void onLogout(const SessionID &) override { ++logouts; }
+
+    std::atomic<int> logons{0};
+    std::atomic<int> logouts{0};
+};
+
+// Records every event an initiator's logs are given, its own and its sessions'.
+class EventRecordFactory : public LogFactory
+{
+public:
+    Log *create() override { return new Recorder(*this); }
+    Log *create(const SessionID &) override { return new Recorder(*this); }
+    void destroy(Log *log) override { delete log; }
+
+    // The events so far that begin with prefix.
+    int count(const std::string &prefix)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        int found = 0;
+        for (const std::string &event : m_events)
+        {
+            found += event.rfind(prefix, 0) == 0;
+        }
+        return found;
+    }
+
+private:
+    class Recorder : public NullLog
+    {
+    public:
+        explicit Recorder(EventRecordFactory &factory) : m_factory(factory) {}
+        void onEvent(const std::string &event) override { m_factory.record(event); }
+
+    private:
+        EventRecordFactory &m_factory;
+    };
+
+    void record(const std::string &event)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_events.push_back(event);
+    }
+
+    std::mutex m_mutex;
+    std::vector<std::string> m_events;
+};
+
+// A refused attempt is a failed attempt, never a connection (#246). The reactor reported a refused connect connected
+// before it reported it failed: SocketInitiator logged on into it -- toAdmin() shown a Logon, a MsgSeqNum used up and
+// the Logon stored, then onLogout() for a session never logged on -- and SSLSocketInitiator logged a connected socket
+// and a failed handshake. Neither logged "Connection failed", as the threaded transports, whose connect() returns the
+// refusal, always have.
+template <typename InitiatorType> void checkARefusedAttemptIsNoConnection(const std::string &extra)
+{
+    LogonCountingApplication application;
+    MemoryStoreFactory storeFactory;
+    EventRecordFactory logFactory;
+    InitiatorType initiator(application, storeFactory, retrying("127.0.0.1", closedPort(), extra), logFactory);
+    Session *session = Session::lookupSession(SessionID("FIX.4.2", "RECONNECT", "RETRY"));
+    REQUIRE(session);
+
+    // A session is attempted again only once its last attempt has been reported, so by its fourth attempt the first
+    // three have logged all they will.
+    initiator.start();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (logFactory.count("Connecting to") < 4 && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    const int attempts = logFactory.count("Connecting to");
+    const SEQNUM nextSenderNum = session->getExpectedSenderNum();
+    initiator.stop(true);
+
+    INFO(attempts << " attempts");
+    REQUIRE(attempts >= 4);
+    CHECK(logFactory.count("Connection failed") >= 3);
+    CHECK(logFactory.count("Initiated logon request") == 0);
+    CHECK(logFactory.count("Socket connected") == 0);
+    CHECK(application.logons == 0);
+    CHECK(application.logouts == 0);
+    CHECK(nextSenderNum == 1);
+}
+
 #if (HAVE_SSL > 0)
 std::string tlsSettings()
 {
@@ -518,4 +614,23 @@ TEST_CASE("InitiatorReconnectTests")
                << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=RECONNECT\nTargetCompID=BAD\nReconnectInterval=soon\n";
         CHECK_THROWS_AS(SocketInitiator(application, storeFactory, SessionSettings(config)), ConfigError);
     }
+}
+
+TEST_CASE("RefusedAttemptTests")
+{
+    SECTION("aRefusedReactorAttemptIsNoConnection") { checkARefusedAttemptIsNoConnection<SocketInitiator>(""); }
+    SECTION("aRefusedThreadedAttemptIsNoConnection")
+    {
+        checkARefusedAttemptIsNoConnection<ThreadedSocketInitiator>("");
+    }
+#if (HAVE_SSL > 0)
+    SECTION("aRefusedSSLReactorAttemptIsNoConnection")
+    {
+        checkARefusedAttemptIsNoConnection<SSLSocketInitiator>(tlsSettings());
+    }
+    SECTION("aRefusedThreadedSSLAttemptIsNoConnection")
+    {
+        checkARefusedAttemptIsNoConnection<ThreadedSSLSocketInitiator>(tlsSettings());
+    }
+#endif
 }

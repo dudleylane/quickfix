@@ -602,6 +602,13 @@ void SSLSocketInitiator::onDisconnect(SocketConnector &, socket_handle socket)
     }
 
     Session *pSession = pSocketConnection->getSession();
+    // A connection still pending never connected: its attempt failed, and is logged as doConnect() logs one whose
+    // connect() fails at once. Logged before the session can be attempted again (#246).
+    if (j != m_pendingConnections.end() && pSession)
+    {
+        pSession->getLog()->onEvent("Connection failed");
+    }
+
     if (pSession)
     {
         pSession->disconnect();

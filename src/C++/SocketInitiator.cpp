@@ -269,9 +269,16 @@ void SocketInitiator::onDisconnect(SocketConnector &, socket_handle s)
         return;
     }
 
+    Session *pSession = pSocketConnection->getSession();
+    // A connection still pending never connected: its attempt failed, and is logged as doConnect() logs one whose
+    // connect() fails at once. Logged before the session can be attempted again (#246).
+    if (j != m_pendingConnections.end() && pSession)
+    {
+        pSession->getLog()->onEvent("Connection failed");
+    }
+
     setDisconnected(pSocketConnection->getSession()->getSessionID());
 
-    Session *pSession = pSocketConnection->getSession();
     if (pSession)
     {
         pSession->disconnect();
