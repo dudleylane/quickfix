@@ -111,7 +111,7 @@ TEST_CASE("UtilityTests")
     SECTION("socketBind_HostnameSet_SocketSet")
     {
         int socket = 5000;
-        std::string hostname = "hostname";
+        std::string hostname = "localhost";
         int port = 1000;
         int actual = socket_bind(socket, hostname.c_str(), port);
         // -1 expected as not a real socket to connect to

@@ -800,7 +800,11 @@ AppDataDictionary.FIX.4.4=FIX44.xml
         <tr align="left" valign="middle">
           <td><b>SocketConnectSourceHost</b></td>
 
-          <td>Local address to connect from. Only used by an initiator. The failover
+          <td>Local address to connect from. Only used by an initiator. A domain
+          name is resolved for each attempt, as SocketConnectHost is. If the
+          source cannot be resolved or bound, the attempt fails, the session's
+          event log says why, and the session tries again after its
+          ReconnectInterval. The failover
           entries take the same suffix: SocketConnectSourceHost1 goes with
           SocketConnectHost1.</td>
 
@@ -813,7 +817,15 @@ AppDataDictionary.FIX.4.4=FIX44.xml
           <td><b>SocketConnectSourcePort</b></td>
 
           <td>Local port to connect from. Only used by an initiator; numbered like
-          SocketConnectSourceHost. 0 lets the system choose.</td>
+          SocketConnectSourceHost. 0 lets the system choose. A fixed port is
+          bound with SO_REUSEADDR, so that a reconnect can take it while the
+          previous connection from it is in TIME_WAIT, for a minute after this
+          side closed it. To the same host and port, Linux allows that only if
+          the previous connection used TCP timestamps, which both ends must
+          support (on Linux, net.ipv4.tcp_timestamps, on by default); without
+          them, each attempt fails, logged, until the TIME_WAIT ends. Two
+          sessions given the same source can both bind it, so only one of them
+          can connect to any one host and port.</td>
 
           <td>0 to 65535</td>
 

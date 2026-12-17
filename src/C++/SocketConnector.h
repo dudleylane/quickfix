@@ -42,6 +42,11 @@ public:
 
     socket_handle connect(const std::string &address, int port, bool noDelay, int sendBufSize, int rcvBufSize,
                           const std::string &sourceAddress = "", int sourcePort = 0);
+    // As above. When a source is given and the attempt fails here -- the source cannot be resolved or bound, or
+    // connect() fails at once on the socket bound to it -- failure says why (#245); otherwise it is left empty. A
+    // connection refused later is reported through the monitor, as before, without a reason.
+    socket_handle connect(const std::string &address, int port, bool noDelay, int sendBufSize, int rcvBufSize,
+                          const std::string &sourceAddress, int sourcePort, std::string &failure);
     socket_handle connect(const std::string &address, int port, bool noDelay, int sendBufSize, int rcvBufSize,
                           Strategy &);
     void block(Strategy &strategy, bool poll = 0, double timeout = 0.0);

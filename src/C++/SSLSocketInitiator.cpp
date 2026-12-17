@@ -373,14 +373,19 @@ void SSLSocketInitiator::doConnect(const SessionID &sessionID, const Dictionary 
             return;
         }
 
+        std::string failure;
         socket_handle result = m_connector.connect(host.address, host.port, getSocketNoDelay(dictionary),
                                                    getSocketBufferSize(dictionary, SOCKET_SEND_BUFFER_SIZE),
                                                    getSocketBufferSize(dictionary, SOCKET_RECEIVE_BUFFER_SIZE),
-                                                   host.sourceAddress, host.sourcePort);
+                                                   host.sourceAddress, host.sourcePort, failure);
         if (result == INVALID_SOCKET_HANDLE)
         {
             BIO_free(sbio);
             SSL_free(ssl);
+            if (!failure.empty())
+            {
+                log->onEvent(failure);
+            }
             log->onEvent("Connection failed");
             return;
         }

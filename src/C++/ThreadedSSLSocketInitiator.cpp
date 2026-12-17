@@ -133,6 +133,16 @@ namespace
 // entry kept in m_threads. As it ends it takes itself out of the stopped transport, unless a later stop() has taken
 // the entry to join it; any other thread of a stopped transport leaves its entry to the stop() that joins it.
 thread_local bool t_leftByOwnStop = false;
+
+// What a connection thread starts from. The source travels here, for the thread to bind, because
+// ThreadedSSLSocketConnection has no member to keep it in, and adding one would change an exported class's layout.
+struct ConnectionStart
+{
+    ThreadedSSLSocketInitiator *initiator;
+    ThreadedSSLSocketConnection *connection;
+    std::string sourceAddress;
+    int sourcePort;
+};
 } // namespace
 
 int ThreadedSSLSocketInitiator::passwordHandleCB(char *buf, int bufsize, int verify, void *instance)
@@ -347,8 +357,9 @@ void ThreadedSSLSocketInitiator::doConnect(const SessionID &s, const Dictionary 
 
         HostDetails host = m_hostDetailsProvider.getHost(s, d);
 
-        log->onEvent("Connecting to " + host.address + " on port " + IntConvertor::convert(host.port) +
-                     " ReconnectInterval=" + IntConvertor::convert(reconnectInterval(d)));
+        log->onEvent("Connecting to " + host.address + " on port " + IntConvertor::convert(host.port) + " (Source " +
+                     host.sourceAddress + ":" + IntConvertor::convert(host.sourcePort) +
+                     ") ReconnectInterval=" + IntConvertor::convert(reconnectInterval(d)));
 
         // The TLS objects before the socket, so that failing to make them leaves nothing to undo.
         SSL *ssl = SSL_new(m_ctx);
@@ -397,7 +408,7 @@ void ThreadedSSLSocketInitiator::doConnect(const SessionID &s, const Dictionary 
         ThreadedSSLSocketConnection *pConnection =
             new ThreadedSSLSocketConnection(s, socket, ssl, host.address, host.port, getLog());
 
-        ThreadPair *pair = new ThreadPair(this, pConnection);
+        ConnectionStart *start = new ConnectionStart{this, pConnection, host.sourceAddress, host.sourcePort};
 
         {
             // The thread waits for this lock before it reports anything, so the session is pending before then.
@@ -406,14 +417,14 @@ void ThreadedSSLSocketInitiator::doConnect(const SessionID &s, const Dictionary 
             // Not once stopped: stop() sets m_stop before onStop() takes m_threads under this lock, and a thread
             // spawned after that would never be joined (#113). Checked here, in the hold that records the thread, since
             // connect() no longer runs under this lock (#264).
-            if (!isStopped() && thread_spawn(&socketThread, pair, thread))
+            if (!isStopped() && thread_spawn(&socketThread, start, thread))
             {
                 addThread(SocketKey(socket, ssl), thread);
                 setPending(s);
             }
             else
             {
-                delete pair;
+                delete start;
                 pConnection->disconnect();
                 delete pConnection;
                 SSL_free(ssl);
@@ -451,20 +462,40 @@ void ThreadedSSLSocketInitiator::removeThread(SocketKey s)
 
 THREAD_PROC ThreadedSSLSocketInitiator::socketThread(void *p)
 {
-    ThreadPair *pair = reinterpret_cast<ThreadPair *>(p);
+    ConnectionStart *start = static_cast<ConnectionStart *>(p);
 
-    ThreadedSSLSocketInitiator *pInitiator = pair->first;
+    ThreadedSSLSocketInitiator *pInitiator = start->initiator;
     TransportThread own(static_cast<const Initiator *>(pInitiator)); // stop() must not wait on this thread (#174)
-    ThreadedSSLSocketConnection *pConnection = pair->second;
+    ThreadedSSLSocketConnection *pConnection = start->connection;
     FIX::SessionID sessionID = pConnection->getSession()->getSessionID();
     FIX::Session *pSession = FIX::Session::lookupSession(sessionID);
     socket_handle socket = pConnection->getSocket();
-    delete pair;
+    const std::string sourceAddress = start->sourceAddress;
+    const int sourcePort = start->sourcePort;
+    delete start;
 
     pInitiator->lock();
 
-    if (!pConnection->connect())
+    // The source is bound here, on the connection's thread, as resolving a name may block, as ThreadedSocketConnection
+    // binds it. One that cannot be resolved, bound, or connected from fails the attempt, with the reason in the
+    // session's log. This transport never bound one before (#245).
+    const bool sourced = !sourceAddress.empty() || sourcePort != 0;
+    std::string failure = sourced ? socket_bindSource(socket, sourceAddress, sourcePort) : "";
+    bool connected = false;
+    if (failure.empty())
     {
+        connected = pConnection->connect();
+        if (!connected && sourced)
+        {
+            failure = socket_sourceConnectError(sourceAddress, sourcePort);
+        }
+    }
+    if (!connected)
+    {
+        if (!failure.empty())
+        {
+            (pSession ? pSession->getLog() : pInitiator->getLog())->onEvent(failure);
+        }
         pInitiator->getLog()->onEvent("Connection failed");
         pConnection->disconnect();
         SSL *ssl = pConnection->sslObject();

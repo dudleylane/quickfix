@@ -223,11 +223,59 @@ int socket_bind(socket_handle socket, const char *hostname, int port)
     }
     else
     {
-        address.sin_addr.s_addr = inet_addr(hostname);
+        // A host name is resolved, as socket_connect() resolves its destination (#245). inet_addr() alone made a name
+        // 255.255.255.255, which Linux binds as "use the device's address": the name had no effect.
+        const char *resolved = socket_hostname(hostname);
+        if (resolved == 0)
+        {
+            errno = EADDRNOTAVAIL;
+            return -1;
+        }
+        address.sin_addr.s_addr = inet_addr(resolved);
     }
     socklen = sizeof(address);
 
     return bind(socket, reinterpret_cast<sockaddr *>(&address), socklen);
+}
+
+namespace
+{
+// An initiator's source as the event log names it. ThreadedSocketConnection carries the port in a short, so a port
+// above 32767 reaches the socket functions negative, which htons() takes modulo 2^16, as this does.
+std::string sourceText(const std::string &host, int port)
+{
+    return host + ":" + std::to_string(static_cast<unsigned short>(port));
+}
+} // namespace
+
+std::string socket_bindSource(socket_handle socket, const std::string &host, int port)
+{
+    // The name is resolved here rather than by socket_bind(), to tell a name that resolves nowhere from an address
+    // that cannot be bound.
+    std::string address;
+    if (!host.empty())
+    {
+        const char *resolved = socket_hostname(host.c_str());
+        if (resolved == 0)
+        {
+            return "Could not resolve source host " + host;
+        }
+        address = resolved;
+    }
+    // A fixed port's previous connection may still be in TIME_WAIT, for a minute after this side closed it, and the
+    // kernel lets a bind share the port with it only when both sockets set SO_REUSEADDR.
+    if ((port != 0 && socket_setsockopt(socket, SO_REUSEADDR) != 0) || socket_bind(socket, address.c_str(), port) != 0)
+    {
+        const std::string error = socket_error();
+        return "Could not bind to source " + sourceText(host, port) + " " + error;
+    }
+    return "";
+}
+
+std::string socket_sourceConnectError(const std::string &host, int port)
+{
+    const std::string error = socket_error();
+    return "Could not connect from source " + sourceText(host, port) + " " + error;
 }
 
 namespace

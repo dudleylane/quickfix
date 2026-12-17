@@ -98,6 +98,15 @@ SocketConnector::SocketConnector(int timeout) : m_monitor(timeout) {}
 socket_handle SocketConnector::connect(const std::string &address, int port, bool noDelay, int sendBufSize,
                                        int rcvBufSize, const std::string &sourceAddress, int sourcePort)
 {
+    std::string failure;
+    return connect(address, port, noDelay, sendBufSize, rcvBufSize, sourceAddress, sourcePort, failure);
+}
+
+socket_handle SocketConnector::connect(const std::string &address, int port, bool noDelay, int sendBufSize,
+                                       int rcvBufSize, const std::string &sourceAddress, int sourcePort,
+                                       std::string &failure)
+{
+    failure.clear();
     const char *resolved = socket_hostname(address.c_str());
     if (resolved == 0)
     {
@@ -123,13 +132,25 @@ socket_handle SocketConnector::connect(const std::string &address, int port, boo
     {
         socket_setsockopt(socket, SO_RCVBUF, rcvBufSize);
     }
-    if (!sourceAddress.empty() || sourcePort)
+    // A source that cannot be resolved or bound fails the attempt: going on would connect from wherever the system
+    // chose (#245).
+    const bool sourced = !sourceAddress.empty() || sourcePort != 0;
+    if (sourced)
     {
-        socket_bind(socket, sourceAddress.c_str(), sourcePort);
+        failure = socket_bindSource(socket, sourceAddress, sourcePort);
+        if (!failure.empty())
+        {
+            socket_close(socket);
+            return INVALID_SOCKET_HANDLE;
+        }
     }
     socket_setnonblock(socket);
     if (socket_connect(socket, hostname.c_str(), port) != 0 && errno != EINPROGRESS)
     {
+        if (sourced)
+        {
+            failure = socket_sourceConnectError(sourceAddress, sourcePort);
+        }
         socket_close(socket);
         return INVALID_SOCKET_HANDLE;
     }

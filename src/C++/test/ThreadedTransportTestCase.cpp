@@ -29,11 +29,13 @@
 #include "catch_amalgamated.hpp"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -3724,6 +3726,12 @@ public:
         return std::any_of(m_events.begin(), m_events.end(),
                            [&prefix](const std::string &event) { return event.rfind(prefix, 0) == 0; });
     }
+    int count(const std::string &prefix) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return static_cast<int>(std::count_if(m_events.begin(), m_events.end(), [&prefix](const std::string &event)
+                                              { return event.rfind(prefix, 0) == 0; }));
+    }
     std::string all() const
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -3975,12 +3983,14 @@ private:
 
 std::unique_ptr<SessionSettings> signalledInitiatorSettings(int port, const std::string &sender, bool tls,
                                                             int reconnectInterval = 30,
-                                                            const std::string &host = "127.0.0.1")
+                                                            const std::string &host = "127.0.0.1",
+                                                            const std::string &extra = "")
 {
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=" << host << "\nSocketConnectPort=" << port
            << "\nReconnectInterval=" << reconnectInterval
-           << "\nHeartBtInt=30\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n";
+           << "\nHeartBtInt=30\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n"
+           << extra;
 #if (HAVE_SSL > 0)
     if (tls)
     {
@@ -4341,13 +4351,18 @@ TEST_CASE("ThreadedTlsInitiatorHandshakeDeadlineTests")
 }
 #endif
 
-// The test's hold on a connection thread before its connect() (#288). socket_connect() resolves a SocketConnectHost
-// that is not an address with gethostbyname_r(), and this definition, ut's own, takes the library's calls over: it
-// passes each on to the next definition, the C library's or a sanitizer's, after a delay only while a test sets one.
+// The test's hold on a connection thread before its connect() (#288), and host names only the tests resolve (#245).
+// socket_connect() resolves a SocketConnectHost that is not an address with gethostbyname_r(), as the initiators
+// resolve a SocketConnectSourceHost, and this definition, ut's own, takes the library's calls over: it passes each on
+// to the next definition, the C library's or a sanitizer's, after a delay only while a test sets one. It resolves
+// testSourceName to 127.0.0.2, an address of this host other than the one it connects to 127.0.0.1 from, and
+// unresolvableName to nothing, as the C library does a name it cannot find, so neither asks a name server.
 namespace
 {
 std::atomic<int> lookupDelayMs{0};
 std::atomic<int> lookupsHeld{0};
+const char *const testSourceName = "source.quickfix.invalid";
+const char *const unresolvableName = "unresolvable.quickfix.invalid";
 } // namespace
 
 extern "C" int gethostbyname_r(const char *name, hostent *ret, char *buf, size_t buflen, hostent **result,
@@ -4359,6 +4374,16 @@ extern "C" int gethostbyname_r(const char *name, hostent *ret, char *buf, size_t
     {
         ++lookupsHeld;
         std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+    }
+    if (name != nullptr && std::strcmp(name, testSourceName) == 0)
+    {
+        return real("127.0.0.2", ret, buf, buflen, result, h_errnop);
+    }
+    if (name != nullptr && std::strcmp(name, unresolvableName) == 0)
+    {
+        *result = nullptr;
+        *h_errnop = HOST_NOT_FOUND;
+        return 0;
     }
     return real(name, ret, buf, buflen, result, h_errnop);
 }
@@ -4514,4 +4539,282 @@ TEST_CASE("ThreadedInitiatorStopBeforeConnectTests")
         checkAStopBeforeConnect<ThreadedSSLSocketInitiator>("TLSSTOPFIRST", true);
     }
 #endif
+}
+
+// #245: an initiator's source, SocketConnectSourceHost and SocketConnectSourcePort. The reactor initiators and
+// ThreadedSocketInitiator went on with an attempt whose bind had failed, from a port the system chose; socket_bind()
+// made a host name 255.255.255.255, which Linux binds as "use the device's address", so the name had no effect; and
+// ThreadedSSLSocketInitiator never bound at all. A source that cannot be resolved, bound, or connected from must fail
+// each attempt, with the reason in the session's log, and leave no descriptor behind; one that can must be where the
+// connection comes from.
+namespace
+{
+// Where a connected socket's peer is, as "address:port".
+std::string peerOf(int fd)
+{
+    sockaddr_in address{};
+    socklen_t length = sizeof(address);
+    if (::getpeername(fd, reinterpret_cast<sockaddr *>(&address), &length) != 0)
+    {
+        return "nowhere";
+    }
+    char text[INET_ADDRSTRLEN] = {};
+    ::inet_ntop(AF_INET, &address.sin_addr, text, sizeof(text));
+    return std::string(text) + ":" + std::to_string(ntohs(address.sin_port));
+}
+
+// A socket bound to 127.0.0.1 and a port the system picks, with SO_REUSEADDR if reuse; -1 if it cannot be bound.
+int boundSocket(bool reuse)
+{
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    const int on = 1;
+    if (reuse)
+    {
+        ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+    }
+    sockaddr_in local{};
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::bind(fd, reinterpret_cast<sockaddr *>(&local), sizeof(local)) != 0)
+    {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+// Whether the peer closes the connection within the limit: the end of the stream, its FIN, rather than a reset.
+bool readsToEndWithin(int fd, std::chrono::milliseconds limit)
+{
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    char buffer[4096];
+    for (;;)
+    {
+        const auto left =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        pollfd ready{fd, POLLIN, 0};
+        if (left <= 0 || ::poll(&ready, 1, static_cast<int>(left)) != 1)
+        {
+            return false;
+        }
+        const ssize_t got = ::read(fd, buffer, sizeof(buffer));
+        if (got == 0)
+        {
+            return true;
+        }
+        if (got < 0 && errno != EINTR)
+        {
+            return false;
+        }
+    }
+}
+
+std::unique_ptr<SessionSettings> sourceSettings(int port, const std::string &sender, bool tls,
+                                                const std::string &sourceHost, int sourcePort, int reconnectInterval,
+                                                const std::string &extra = "")
+{
+    return signalledInitiatorSettings(port, sender, tls, reconnectInterval, "127.0.0.1",
+                                      "SocketConnectSourceHost=" + sourceHost +
+                                          "\nSocketConnectSourcePort=" + std::to_string(sourcePort) + "\n" + extra);
+}
+
+// socket_bind() resolves a host name, as socket_connect() does. Before, a name bound as 255.255.255.255, and one that
+// resolves nowhere bound just the same.
+void checkSocketBindResolvesAName()
+{
+    const int named = ::socket(AF_INET, SOCK_STREAM, 0);
+    const int unresolved = ::socket(AF_INET, SOCK_STREAM, 0);
+    auto closeBoth = sg::make_scope_guard(
+        [named, unresolved]()
+        {
+            ::close(named);
+            ::close(unresolved);
+        });
+    REQUIRE(named >= 0);
+    REQUIRE(unresolved >= 0);
+    CHECK(socket_bind(named, testSourceName, 0) == 0);
+    const char *bound = socket_hostname(named);
+    CHECK(std::string(bound ? bound : "nowhere") == "127.0.0.2");
+    errno = 0;
+    const int result = socket_bind(unresolved, unresolvableName, 0);
+    const int error = errno;
+    CHECK(result == -1);
+    CHECK(error == EADDRNOTAVAIL);
+}
+
+enum class SourceFault
+{
+    portInUse,      // a socket bound without SO_REUSEADDR holds the port: the bind fails
+    connectionMade, // a connection from the port to the listener exists: the bind passes, the connect() fails
+    nameUnresolved  // the host name resolves nowhere
+};
+
+// Three attempts from a source that cannot be used, a second apart: each must fail, with the reason in the log, and
+// connect from nowhere else, and they must leave no descriptor open once the initiator is gone.
+template <class Transport> void checkASourceThatFails(const std::string &sender, bool tls, SourceFault fault)
+{
+    QueueListener listener(false);
+    std::string sourceHost = "127.0.0.1";
+    int sourcePort = 0;
+    std::string reason;
+    int holder = -1;
+    auto closeHolder = sg::make_scope_guard(
+        [&holder]()
+        {
+            if (holder >= 0)
+            {
+                ::close(holder);
+            }
+        });
+    switch (fault)
+    {
+    case SourceFault::portInUse:
+        holder = boundSocket(false);
+        REQUIRE(holder >= 0);
+        sourcePort = portOf(holder, false);
+        reason = "Could not bind to source 127.0.0.1:" + std::to_string(sourcePort) + " (errno[" +
+                 std::to_string(EADDRINUSE) + "]";
+        break;
+    case SourceFault::connectionMade:
+    {
+        holder = boundSocket(true);
+        REQUIRE(holder >= 0);
+        sourcePort = portOf(holder, false);
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_port = htons(listener.port());
+        to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        REQUIRE(::connect(holder, reinterpret_cast<sockaddr *>(&to), sizeof(to)) == 0);
+        REQUIRE(listener.acceptNext(std::chrono::seconds(1)) >= 0);
+        reason = "Could not connect from source 127.0.0.1:" + std::to_string(sourcePort) + " (errno[" +
+                 std::to_string(EADDRNOTAVAIL) + "]";
+        break;
+    }
+    case SourceFault::nameUnresolved:
+        sourceHost = unresolvableName;
+        reason = std::string("Could not resolve source host ") + unresolvableName;
+        break;
+    }
+
+    const std::size_t descriptors = openDescriptors();
+    {
+        auto rig = std::make_unique<SignalledInitiator<Transport>>();
+        rig->settings = sourceSettings(listener.port(), sender, tls, sourceHost, sourcePort, 1);
+        rig->initiator = std::make_unique<Transport>(rig->application, rig->factory, *rig->settings, rig->logs);
+        auto stopOnExit = sg::make_scope_guard([&rig]() { rig->initiator->stop(true); });
+        rig->initiator->start();
+        const bool failed =
+            waitUntil([&rig]() { return rig->events.count("Connection failed") >= 3; }, std::chrono::seconds(10));
+        INFO("events: " << rig->events.all());
+        CHECK(failed);
+        CHECK(rig->events.count(reason) >= 3);
+        CHECK(listener.acceptNext(std::chrono::milliseconds(0)) == -1);
+    }
+    CHECK(openDescriptors() == descriptors);
+}
+
+// A source given by name: the connection must come from the address the name resolves to, 127.0.0.2 rather than the
+// 127.0.0.1 the system would choose, and from the port given.
+template <class Transport> void checkANamedSource(const std::string &sender, bool tls)
+{
+    QueueListener listener(false);
+    const int sourcePort = freePort();
+    auto rig = std::make_unique<SignalledInitiator<Transport>>();
+    rig->settings = sourceSettings(listener.port(), sender, tls, testSourceName, sourcePort, 30);
+    rig->initiator = std::make_unique<Transport>(rig->application, rig->factory, *rig->settings, rig->logs);
+    auto stopOnExit = sg::make_scope_guard([&rig]() { rig->initiator->stop(true); });
+    rig->initiator->start();
+    const int accepted = listener.acceptNext(std::chrono::seconds(5));
+    INFO("events: " << rig->events.all());
+    REQUIRE(accepted >= 0);
+    CHECK(peerOf(accepted) == "127.0.0.2:" + std::to_string(sourcePort));
+}
+
+// The reconnect after a connection the initiator closed, from the same source port: the initiator's end of that
+// connection is in TIME_WAIT, which holds the port for a minute. SO_REUSEADDR lets the bind through, and Linux lets the
+// new connection reuse the old one's addresses because the old one used TCP timestamps, as it does by default. Before,
+// the bind failed, and the reconnect came from a port the system chose.
+void checkAReconnectFromASourcePortInTimeWait()
+{
+    std::string timestamps = "unknown";
+    std::ifstream("/proc/sys/net/ipv4/tcp_timestamps") >> timestamps;
+    INFO("net.ipv4.tcp_timestamps = " << timestamps);
+    QueueListener listener(false);
+    const int sourcePort = freePort();
+    const std::string source = "127.0.0.1:" + std::to_string(sourcePort);
+    auto rig = std::make_unique<SignalledInitiator<SocketInitiator>>();
+    rig->settings = sourceSettings(listener.port(), "TIMEWAIT", false, "127.0.0.1", sourcePort, 1, "LogonTimeout=1\n");
+    rig->initiator = std::make_unique<SocketInitiator>(rig->application, rig->factory, *rig->settings, rig->logs);
+    auto stopOnExit = sg::make_scope_guard([&rig]() { rig->initiator->stop(true); });
+    rig->initiator->start();
+    const int first = listener.acceptNext(std::chrono::seconds(5));
+    REQUIRE(first >= 0);
+    CHECK(peerOf(first) == source);
+    // Nothing answers the Logon, so the initiator closes the connection when its logon times out. Its FIN reaches the
+    // listener first, and only then the listener's, which leaves the initiator's end in TIME_WAIT.
+    REQUIRE(readsToEndWithin(first, std::chrono::seconds(5)));
+    ::shutdown(first, SHUT_RDWR);
+    const int second = listener.acceptNext(std::chrono::seconds(10));
+    INFO("events: " << rig->events.all());
+    REQUIRE(second >= 0);
+    CHECK(peerOf(second) == source);
+}
+} // namespace
+
+TEST_CASE("InitiatorSourceTests")
+{
+    SECTION("socketBindResolvesAHostName") { checkSocketBindResolvesAName(); }
+    SECTION("aSourcePortInUseFailsEachAttempt")
+    {
+        SECTION("SocketInitiator") { checkASourceThatFails<SocketInitiator>("INUSE", false, SourceFault::portInUse); }
+        SECTION("ThreadedSocketInitiator")
+        {
+            checkASourceThatFails<ThreadedSocketInitiator>("TINUSE", false, SourceFault::portInUse);
+        }
+#if (HAVE_SSL > 0)
+        SECTION("SSLSocketInitiator")
+        {
+            checkASourceThatFails<SSLSocketInitiator>("SINUSE", true, SourceFault::portInUse);
+        }
+        SECTION("ThreadedSSLSocketInitiator")
+        {
+            checkASourceThatFails<ThreadedSSLSocketInitiator>("TSINUSE", true, SourceFault::portInUse);
+        }
+#endif
+    }
+    SECTION("aConnectionFromTheSourceToThePeerFailsEachAttempt")
+    {
+        SECTION("SocketInitiator")
+        {
+            checkASourceThatFails<SocketInitiator>("MADE", false, SourceFault::connectionMade);
+        }
+        SECTION("ThreadedSocketInitiator")
+        {
+            checkASourceThatFails<ThreadedSocketInitiator>("TMADE", false, SourceFault::connectionMade);
+        }
+#if (HAVE_SSL > 0)
+        SECTION("SSLSocketInitiator")
+        {
+            checkASourceThatFails<SSLSocketInitiator>("SMADE", true, SourceFault::connectionMade);
+        }
+        SECTION("ThreadedSSLSocketInitiator")
+        {
+            checkASourceThatFails<ThreadedSSLSocketInitiator>("TSMADE", true, SourceFault::connectionMade);
+        }
+#endif
+    }
+    SECTION("anUnresolvedSourceNameFailsEachAttempt")
+    {
+        checkASourceThatFails<SocketInitiator>("UNRESOLVED", false, SourceFault::nameUnresolved);
+    }
+    SECTION("aNamedSourceIsWhereTheConnectionComesFrom")
+    {
+        SECTION("SocketInitiator") { checkANamedSource<SocketInitiator>("NAMED", false); }
+        SECTION("ThreadedSocketInitiator") { checkANamedSource<ThreadedSocketInitiator>("TNAMED", false); }
+#if (HAVE_SSL > 0)
+        SECTION("SSLSocketInitiator") { checkANamedSource<SSLSocketInitiator>("SNAMED", true); }
+        SECTION("ThreadedSSLSocketInitiator") { checkANamedSource<ThreadedSSLSocketInitiator>("TSNAMED", true); }
+#endif
+    }
+    SECTION("aReconnectTakesASourcePortItsLastConnectionLeftInTimeWait") { checkAReconnectFromASourcePortInTimeWait(); }
 }

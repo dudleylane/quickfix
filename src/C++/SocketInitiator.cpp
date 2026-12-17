@@ -187,11 +187,16 @@ void SocketInitiator::doConnect(const SessionID &s, const Dictionary &d)
         log->onEvent("Connecting to " + host.address + " on port " + IntConvertor::convert(host.port) + " (Source " +
                      host.sourceAddress + ":" + IntConvertor::convert(host.sourcePort) +
                      ") ReconnectInterval=" + IntConvertor::convert(reconnectInterval(d)));
+        std::string failure;
         socket_handle result = m_connector.connect(
             host.address, host.port, getSocketNoDelay(d), getSocketBufferSize(d, SOCKET_SEND_BUFFER_SIZE),
-            getSocketBufferSize(d, SOCKET_RECEIVE_BUFFER_SIZE), host.sourceAddress, host.sourcePort);
+            getSocketBufferSize(d, SOCKET_RECEIVE_BUFFER_SIZE), host.sourceAddress, host.sourcePort, failure);
         if (result == INVALID_SOCKET_HANDLE)
         {
+            if (!failure.empty())
+            {
+                log->onEvent(failure);
+            }
             log->onEvent("Connection failed");
             return;
         }

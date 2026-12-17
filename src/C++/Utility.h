@@ -150,6 +150,13 @@ void socket_init();
 void socket_term();
 std::string socket_error();
 int socket_bind(socket_handle socket, const char *hostname, int port);
+/// Binds a connecting socket to an initiator's source: host a name, resolved as socket_connect() resolves its
+/// destination, or an address, or empty for any; port 0 for one the system picks, and a fixed port with SO_REUSEADDR,
+/// so that a reconnect can take it while this side's previous connection from it is in TIME_WAIT. Empty once bound,
+/// else why not, for the session's event log.
+std::string socket_bindSource(socket_handle socket, const std::string &host, int port);
+/// Why connect() just failed on a socket bound to an initiator's source, from errno, for the session's event log.
+std::string socket_sourceConnectError(const std::string &host, int port);
 socket_handle socket_createAcceptor(int port, bool reuse = false);
 /// Like socket_createAcceptor(port, reuse), bound to one local IPv4 address,
 /// given as a literal or a host name.

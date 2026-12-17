@@ -305,13 +305,28 @@ bool ThreadedSocketConnection::writeFront(bool wait, bool &progress, time_t dead
 
 bool ThreadedSocketConnection::connect()
 {
-    // do the bind in the thread as name resolution may block
-    if (!m_sourceAddress.empty() || m_sourcePort)
+    // The source is bound here, on the connection's thread, as resolving a name may block. One that cannot be resolved,
+    // bound, or connected from fails the attempt, with the reason in the session's log: going on after a failed bind
+    // connected from wherever the system chose (#245).
+    const bool sourced = !m_sourceAddress.empty() || m_sourcePort != 0;
+    std::string failure = sourced ? socket_bindSource(m_socket, m_sourceAddress, m_sourcePort) : "";
+    if (failure.empty())
     {
-        socket_bind(m_socket, m_sourceAddress.c_str(), m_sourcePort);
+        if (socket_connect(getSocket(), m_address.c_str(), m_port) >= 0)
+        {
+            return true;
+        }
+        if (sourced)
+        {
+            failure = socket_sourceConnectError(m_sourceAddress, m_sourcePort);
+        }
     }
-
-    return socket_connect(getSocket(), m_address.c_str(), m_port) >= 0;
+    Log *log = m_pSession ? m_pSession->getLog() : m_pLog;
+    if (!failure.empty() && log)
+    {
+        log->onEvent(failure);
+    }
+    return false;
 }
 
 void ThreadedSocketConnection::disconnect()
