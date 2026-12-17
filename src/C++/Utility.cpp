@@ -30,6 +30,8 @@
 #endif
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
+#include <climits>
 #include <cstdarg>
 #include <fstream>
 #include <iostream>
@@ -331,41 +333,79 @@ int socket_connect(socket_handle socket, const char *address, int port)
     addr.sin_port = htons(port);
     addr.sin_addr.s_addr = inet_addr(hostname);
 
-    int result = connect(socket, reinterpret_cast<sockaddr *>(&addr), sizeof(addr));
-
-#ifndef _MSC_VER
-    // A blocking connect() that a signal handler without SA_RESTART interrupts fails with EINTR, and the connection
-    // goes on being made (POSIX). Wait for it as for a non-blocking connect(): until the socket is writable, when its
-    // pending error is the result (#249). Not by calling connect() again: a threaded initiator's stop() ends a
-    // connecting thread's attempt by shutting its socket down, which Linux does by setting the socket back to never
-    // connected, so connect() would start another attempt. A non-blocking connect() never waits, so never gets EINTR.
-    if (result != 0 && errno == EINTR)
+#ifdef _MSC_VER
+    return connect(socket, reinterpret_cast<sockaddr *>(&addr), sizeof(addr));
+#else
+    // A non-blocking socket's connect() returns at once, EINPROGRESS while the connection is made, and the caller waits
+    // for the outcome (SocketConnector).
+    const int flags = ::fcntl(socket, F_GETFL, 0);
+    if (flags < 0 || (flags & O_NONBLOCK) != 0)
     {
-        pollfd pfd = {socket, POLLOUT, 0};
+        return connect(socket, reinterpret_cast<sockaddr *>(&addr), sizeof(addr));
+    }
+
+    // A blocking socket is connected without blocking, and the call waits in poll() for the outcome, the socket's
+    // pending error; then the socket blocks again. A threaded initiator's stop() ends a connecting thread's attempt by
+    // shutting its socket down, which Linux honours for a socket already connecting, resetting it, but not for one yet
+    // to connect: there shutdown() fails, ENOTCONN, and a blocking connect() made after it went ahead and waited for
+    // the server, up to the kernel's SYN timeout (#288). Shut down before, the socket now makes poll() return at once
+    // -- POLLHUP, or POLLIN for a read-side shutdown, as the TLS initiator makes -- with no error pending, and the call
+    // fails, ENOTCONN, unless the server has already answered, as a local one can, and the connection is made with its
+    // read side shut down. A signal interrupts poll(), SA_RESTART or not, and the wait goes on (#249). A send timeout
+    // (SO_SNDTIMEO) bounds the wait as it bounds a blocking connect(): past it, EINPROGRESS, the attempt going on.
+    ::fcntl(socket, F_SETFL, flags | O_NONBLOCK);
+    int result = connect(socket, reinterpret_cast<sockaddr *>(&addr), sizeof(addr));
+    if (result != 0 && errno == EINPROGRESS)
+    {
+        timeval sendTimeout = {0, 0};
+        socklen_t size = sizeof(sendTimeout);
+        const bool bounded = ::getsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, &size) == 0 &&
+                             (sendTimeout.tv_sec > 0 || sendTimeout.tv_usec > 0);
+        // At most a century, within the steady clock's range.
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::seconds(std::min<time_t>(sendTimeout.tv_sec, 100L * 365 * 86400)) +
+                              std::chrono::microseconds(sendTimeout.tv_usec);
+        pollfd pfd = {socket, POLLOUT | POLLIN, 0};
         int ready = 0;
-        while ((ready = ::poll(&pfd, 1, -1)) < 0 && errno == EINTR)
+        do
         {
-        }
+            int wait = -1;
+            if (bounded)
+            {
+                const auto left =
+                    std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+                wait = static_cast<int>(std::clamp<decltype(left)>(left, 0, INT_MAX));
+            }
+            ready = ::poll(&pfd, 1, wait);
+        } while ((ready < 0 && errno == EINTR) || (ready == 0 && std::chrono::steady_clock::now() < deadline));
         int error = 0;
         socklen_t length = sizeof(error);
-        if (ready < 0 || ::getsockopt(socket, SOL_SOCKET, SO_ERROR, &error, &length) != 0)
+        if (ready == 0)
         {
-            return -1;
+            errno = EINPROGRESS;
+            result = -1;
         }
-        if (error != 0)
+        else if (ready < 0 || ::getsockopt(socket, SOL_SOCKET, SO_ERROR, &error, &length) != 0)
+        {
+            result = -1;
+        }
+        else if (error != 0)
         {
             errno = error;
-            return -1;
+            result = -1;
         }
-        // No error is pending either when the socket was shut down before this connect() -- stop() can shut a socket
-        // down before its thread connects -- and then poll() returns at once, with no connection made.
-        sockaddr_in peer;
-        length = sizeof(peer);
-        result = ::getpeername(socket, reinterpret_cast<sockaddr *>(&peer), &length);
+        else
+        {
+            sockaddr_in peer;
+            length = sizeof(peer);
+            result = ::getpeername(socket, reinterpret_cast<sockaddr *>(&peer), &length);
+        }
     }
-#endif
-
+    const int failure = errno;
+    ::fcntl(socket, F_SETFL, flags);
+    errno = failure;
     return result;
+#endif
 }
 
 socket_handle socket_accept(socket_handle s)

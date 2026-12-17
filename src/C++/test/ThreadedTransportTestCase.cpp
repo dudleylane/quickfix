@@ -42,6 +42,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -3973,10 +3974,11 @@ private:
 };
 
 std::unique_ptr<SessionSettings> signalledInitiatorSettings(int port, const std::string &sender, bool tls,
-                                                            int reconnectInterval = 30)
+                                                            int reconnectInterval = 30,
+                                                            const std::string &host = "127.0.0.1")
 {
     std::stringstream config;
-    config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << port
+    config << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=" << host << "\nSocketConnectPort=" << port
            << "\nReconnectInterval=" << reconnectInterval
            << "\nHeartBtInt=30\nNonStopSession=Y\nUseDataDictionary=N\nCheckLatency=N\n";
 #if (HAVE_SSL > 0)
@@ -4018,10 +4020,10 @@ template <class Transport> bool stopsWithin(std::unique_ptr<SignalledInitiator<T
     return false;
 }
 
-// The connection thread's connect() waits on a listener whose queue is full, and is signalled there, then again in
-// whatever it waits on next. Then either the listener makes room, and the attempt must connect -- before, it failed at
-// once, "Connection failed", and the session waited out its ReconnectInterval of 30 s -- or the initiator is stopped,
-// which must end the attempt, failed, as promptly as it ends an uninterrupted connect().
+// The connection thread's attempt to connect waits on a listener whose queue is full, and is signalled there, then
+// again in whatever it waits on next. Then either the listener makes room, and the attempt must connect -- before, it
+// failed at once, "Connection failed", and the session waited out its ReconnectInterval of 30 s -- or the initiator is
+// stopped, which must end the attempt, failed, as promptly as it ends an uninterrupted connect().
 template <class Transport> void checkASignalInConnect(const std::string &sender, bool tls, bool stop)
 {
     IgnoredSignal usr1(countSignal);
@@ -4039,10 +4041,18 @@ template <class Transport> void checkASignalInConnect(const std::string &sender,
                 rig->initiator->stop(true);
             }
         });
+    const std::vector<pid_t> before = threadIds();
     rig->initiator->start();
 
-    const pid_t tid = threadBlockedIn([](pid_t, const BlockedCall &blocked) { return blocked.call == SYS_connect; },
-                                      std::chrono::seconds(5));
+    // The thread waits in connect() itself while socket_connect() connects a blocking socket, and in poll() since it
+    // connects without blocking (#288): found in either, as a thread the initiator started.
+    const pid_t tid = threadBlockedIn(
+        [&before](pid_t tid, const BlockedCall &blocked)
+        {
+            return std::find(before.begin(), before.end(), tid) == before.end() &&
+                   (blocked.call == SYS_connect || (isPoll(blocked.call) && blocked.arguments[1] == 1));
+        },
+        std::chrono::seconds(5));
     REQUIRE(tid != 0);
     REQUIRE(signalAndWait(tid));
     signalAgainOnceBlocked(tid);
@@ -4083,14 +4093,21 @@ template <class Transport> void checkASignalInConnect(const std::string &sender,
     {
         CHECK((!received.empty() && received[0] == '\x16')); // a TLS handshake record
     }
+    else
+    {
+        // The connection's socket blocks again, as it did before its connect().
+        const int initiatorEnd = findConnectedSocket(-1, listener.port(), accepted);
+        REQUIRE(initiatorEnd >= 0);
+        CHECK((::fcntl(initiatorEnd, F_GETFL) & O_NONBLOCK) == 0);
+    }
     CHECK_FALSE(rig->events.has("Connection failed"));
 }
 
-// socket_connect() itself, on a socket shut down before its connect(): a threaded initiator's stop() shuts down every
-// connection thread's socket, and a thread yet to connect then connects all the same. A signal interrupts that
-// connect(), and the socket then polls ready at once, with no error pending and no connection made, which
-// socket_connect() must report as a failure: neither as a connection nor, as it did, as an interrupted call (EINTR).
-void checkASignalInConnectOnAShutDownSocket()
+// socket_connect() itself, on a socket shut down before its connect(), as a threaded initiator's stop() shuts down
+// every connection thread's socket, a thread yet to connect included. The call must report a failure, ENOTCONN: not a
+// connection, nor, as before #249, an interrupted call (EINTR). A blocking connect() went ahead on such a socket and
+// waited for the server, so the call is signalled if it blocks there; since #288 it returns at once.
+void checkAConnectOnAShutDownSocket()
 {
     IgnoredSignal usr1(countSignal);
     REQUIRE(usr1.installed());
@@ -4116,12 +4133,25 @@ void checkASignalInConnectOnAShutDownSocket()
             outcome->error = errno;
             outcome->returned = true;
         });
-    const pid_t tid = threadBlockedIn(
-        [connecting](pid_t, const BlockedCall &blocked)
-        { return blocked.call == SYS_connect && blocked.arguments[0] == static_cast<unsigned long>(connecting); },
-        std::chrono::seconds(5));
-    const bool signalled = tid != 0 && signalAndWait(tid);
     const auto returned = [&outcome]() { return outcome->returned.load(); };
+    pid_t tid = 0;
+    waitUntil(
+        [&]()
+        {
+            tid = threadBlockedIn(
+                [connecting](pid_t, const BlockedCall &blocked)
+                {
+                    return blocked.call == SYS_connect &&
+                           blocked.arguments[0] == static_cast<unsigned long>(connecting);
+                },
+                std::chrono::milliseconds(0));
+            return tid != 0 || returned();
+        },
+        std::chrono::seconds(5));
+    if (tid != 0)
+    {
+        CHECK(signalAndWait(tid));
+    }
     if (!waitUntil(returned, std::chrono::seconds(5)))
     {
         // Still waiting: a second shutdown() resets an attempt under way, and room in the queue lets one in.
@@ -4137,7 +4167,6 @@ void checkASignalInConnectOnAShutDownSocket()
     caller.join();
     ::close(connecting);
     INFO("socket_connect() returned " << outcome->result << ", errno " << outcome->error);
-    REQUIRE(signalled);
     CHECK(outcome->result == -1);
     CHECK(outcome->error == ENOTCONN);
 }
@@ -4287,10 +4316,7 @@ TEST_CASE("ThreadedInitiatorSignalTests")
     {
         checkASignalInConnect<ThreadedSocketInitiator>("SIGCONNECTSTOP", false, true);
     }
-    SECTION("aSignalInConnectOnASocketShutDownBeforeItReportsNoConnection")
-    {
-        checkASignalInConnectOnAShutDownSocket();
-    }
+    SECTION("aConnectOnASocketShutDownBeforeItReportsNoConnection") { checkAConnectOnAShutDownSocket(); }
 #if (HAVE_SSL > 0)
     SECTION("aSignalInConnectLeavesATlsInitiatorsAttemptRunning")
     {
@@ -4314,3 +4340,178 @@ TEST_CASE("ThreadedTlsInitiatorHandshakeDeadlineTests")
     SECTION("aSilentServerEndsATlsInitiatorsHandshakeAndTheSessionTriesAgain") { checkASilentServerEndsTheHandshake(); }
 }
 #endif
+
+// The test's hold on a connection thread before its connect() (#288). socket_connect() resolves a SocketConnectHost
+// that is not an address with gethostbyname_r(), and this definition, ut's own, takes the library's calls over: it
+// passes each on to the next definition, the C library's or a sanitizer's, after a delay only while a test sets one.
+namespace
+{
+std::atomic<int> lookupDelayMs{0};
+std::atomic<int> lookupsHeld{0};
+} // namespace
+
+extern "C" int gethostbyname_r(const char *name, hostent *ret, char *buf, size_t buflen, hostent **result,
+                               int *h_errnop)
+{
+    using Real = int (*)(const char *, hostent *, char *, size_t, hostent **, int *);
+    static const Real real = reinterpret_cast<Real>(::dlsym(RTLD_NEXT, "gethostbyname_r"));
+    if (const int delay = lookupDelayMs.load())
+    {
+        ++lookupsHeld;
+        std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+    }
+    return real(name, ret, buf, buflen, result, h_errnop);
+}
+
+namespace
+{
+// A threaded initiator's stop() shuts down every connection thread's socket, a thread yet to connect included: one
+// waiting for the transport's lock, or resolving SocketConnectHost. The test holds the thread in that lookup for a
+// second and stops the initiator meanwhile; the thread then connects, to a listener whose full queue drops its SYN.
+// The stop() must end the attempt as promptly as it ends one under way. Before, the connect() went ahead on the socket
+// shut down before it, and stop() waited for it until the kernel gave up on the SYN, about two minutes (#288).
+template <class Transport> void checkAStopBeforeConnect(const std::string &sender, bool tls)
+{
+    QueueListener listener(true);
+    REQUIRE(listener.full());
+    auto rig = std::make_unique<SignalledInitiator<Transport>>();
+    rig->settings = signalledInitiatorSettings(listener.port(), sender, tls, 30, "localhost");
+    rig->initiator = std::make_unique<Transport>(rig->application, rig->factory, *rig->settings, rig->logs);
+    auto stopOnExit = sg::make_scope_guard(
+        [&rig]()
+        {
+            if (rig)
+            {
+                rig->initiator->stop(true);
+            }
+        });
+    const int held = lookupsHeld;
+    lookupDelayMs = 1000;
+    auto noDelay = sg::make_scope_guard([]() { lookupDelayMs = 0; });
+    rig->initiator->start();
+    REQUIRE(waitUntil([held]() { return lookupsHeld > held; }, std::chrono::seconds(5)));
+
+    const bool stopped = stopsWithin(rig);
+    if (!stopped)
+    {
+        FAIL("stop() waited for an attempt it had shut down before its connect()");
+    }
+    INFO("events: " << rig->events.all());
+    CHECK(rig->events.has("Connection failed"));
+    CHECK_FALSE(rig->events.has("Connection succeeded"));
+}
+} // namespace
+
+namespace
+{
+// socket_connect() to 127.0.0.1, on a thread of its own, so that a call that does not return in time fails the test
+// rather than holding it: after five seconds its attempt is reset by a shutdown(), and if even that does not end the
+// call within five more, the thread is let go with the outcome it shares, and the caller must leave the socket open.
+struct ConnectCall
+{
+    std::atomic<bool> returned{false};
+    bool inTime = false;
+    int result = 0;
+    int error = 0;
+    double seconds = 0;
+};
+
+std::shared_ptr<ConnectCall> connectOnAThread(socket_handle socket, int port)
+{
+    auto call = std::make_shared<ConnectCall>();
+    std::thread caller(
+        [socket, port, call]()
+        {
+            const auto start = std::chrono::steady_clock::now();
+            call->result = socket_connect(socket, "127.0.0.1", port);
+            call->error = errno;
+            call->seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            call->returned = true;
+        });
+    const auto returned = [&call]() { return call->returned.load(); };
+    call->inTime = waitUntil(returned, std::chrono::seconds(5));
+    if (!call->inTime)
+    {
+        ::shutdown(socket, SHUT_RDWR);
+        waitUntil(returned, std::chrono::seconds(5));
+    }
+    if (call->returned)
+    {
+        caller.join();
+    }
+    else
+    {
+        caller.detach();
+    }
+    return call;
+}
+
+// A blocking socket's send timeout (SO_SNDTIMEO) bounds its connect(), which then fails with EINPROGRESS (socket(7)).
+// Since socket_connect() waits in poll() (#288), which the timeout does not bound, it bounds that wait itself. The
+// listener's full queue drops the SYN, so nothing answers within the half second.
+void checkASendTimeoutBoundsAConnect()
+{
+    QueueListener listener(true);
+    REQUIRE(listener.full());
+    const socket_handle connecting = ::socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE(connecting >= 0);
+    const timeval timeout = {0, 500000};
+    REQUIRE(::setsockopt(connecting, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) == 0);
+    const auto call = connectOnAThread(connecting, listener.port());
+    if (!call->returned)
+    {
+        FAIL("socket_connect() did not return");
+    }
+    ::close(connecting);
+    INFO("socket_connect() returned " << call->result << ", errno " << call->error << ", after " << call->seconds
+                                      << " s");
+    CHECK(call->inTime);
+    CHECK(call->result == -1);
+    CHECK(call->error == EINPROGRESS);
+    CHECK(call->seconds >= 0.45);
+}
+
+// A non-blocking socket's connect() returns at once, EINPROGRESS while the connection is made, and the socket stays
+// non-blocking: its caller waits for the outcome, as SocketConnector does.
+void checkANonBlockingConnectReturnsAtOnce()
+{
+    QueueListener listener(true);
+    REQUIRE(listener.full());
+    const socket_handle connecting = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    REQUIRE(connecting >= 0);
+    const auto call = connectOnAThread(connecting, listener.port());
+    if (!call->returned)
+    {
+        FAIL("socket_connect() did not return");
+    }
+    const int flags = ::fcntl(connecting, F_GETFL);
+    ::close(connecting);
+    INFO("socket_connect() returned " << call->result << ", errno " << call->error << ", after " << call->seconds
+                                      << " s");
+    CHECK(call->inTime);
+    CHECK(call->result == -1);
+    CHECK(call->error == EINPROGRESS);
+    CHECK(call->seconds < 1);
+    CHECK((flags & O_NONBLOCK) != 0);
+}
+} // namespace
+
+TEST_CASE("SocketConnectTests")
+{
+    SECTION("aSendTimeoutBoundsABlockingSocketsConnect") { checkASendTimeoutBoundsAConnect(); }
+    SECTION("aNonBlockingSocketsConnectReturnsAtOnce") { checkANonBlockingConnectReturnsAtOnce(); }
+}
+
+TEST_CASE("ThreadedInitiatorStopBeforeConnectTests")
+{
+    SECTION("aStopBeforeAThreadedInitiatorsConnectEndsTheAttempt")
+    {
+        checkAStopBeforeConnect<ThreadedSocketInitiator>("STOPFIRST", false);
+    }
+#if (HAVE_SSL > 0)
+    SECTION("aStopBeforeATlsInitiatorsConnectEndsTheAttempt")
+    {
+        checkAStopBeforeConnect<ThreadedSSLSocketInitiator>("TLSSTOPFIRST", true);
+    }
+#endif
+}
