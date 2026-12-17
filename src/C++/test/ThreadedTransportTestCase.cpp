@@ -3561,12 +3561,11 @@ template <class Transport> struct ConnectStopRig
     std::unique_ptr<Transport> initiator;
 };
 
-// checkConnects: whether every connection reaching the listener is closed once the call has returned. The reactor
-// initiators leave the connection of the session whose event made the stop() open until a restart or the initiator's
-// end (#250), so they check only that no session is started after the stop().
+// Every connection reaching the listener is closed once the call has returned: the reactor initiators' tail drains
+// what the stop() leaves, the connection of the session whose event made it included (#250).
 template <class Transport>
 void checkAStopFromConnectsLogEventReturns(const std::string &tag, ConnectDrive drive, int nth, bool refusedSecond,
-                                           bool ssl, bool checkConnects)
+                                           bool ssl)
 {
     auto rig = std::make_unique<ConnectStopRig<Transport>>();
     std::stringstream config;
@@ -3641,7 +3640,7 @@ void checkAStopFromConnectsLogEventReturns(const std::string &tag, ConnectDrive 
     }
     CHECK(initiator.isStopped());
     const int startedAfter = rig->stop.connectingAfterStop;
-    const bool closed = !checkConnects || rig->listener.allClosedWithin(std::chrono::seconds(2));
+    const bool closed = rig->listener.allClosedWithin(std::chrono::seconds(2));
     // No session started after the stop(), and every connection made closed: no connection thread runs on.
     CHECK(startedAfter == 0);
     CHECK(closed);
@@ -3657,45 +3656,36 @@ TEST_CASE("InitiatorStopFromConnectTests")
     // The first session's event: no connection thread to join yet; before, connect() went on to start the second.
     SECTION("aStopFromTheFirstSessionsEventStartsNothingAfterIt")
     {
-        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSA", ConnectDrive::block, 1, false, false,
-                                                                       true);
-        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSB", ConnectDrive::start, 1, false, false,
-                                                                       true);
-        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSC", ConnectDrive::poll, 1, false, false,
-                                                                       true);
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSA", ConnectDrive::block, 1, false, false);
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSB", ConnectDrive::start, 1, false, false);
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSC", ConnectDrive::poll, 1, false, false);
     }
     // The second session's event, the first session's connection thread started: before, the stop() joined it under
     // the lock it waits for, and block(), poll() and a later stop() never returned.
     SECTION("aStopAfterAConnectionThreadStartedReturns")
     {
-        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSD", ConnectDrive::block, 2, false, false,
-                                                                       true);
-        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSE", ConnectDrive::start, 2, false, false,
-                                                                       true);
-        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSF", ConnectDrive::poll, 2, false, false,
-                                                                       true);
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSD", ConnectDrive::block, 2, false, false);
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSE", ConnectDrive::start, 2, false, false);
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSF", ConnectDrive::poll, 2, false, false);
     }
     // A refused session's retry while the other session's connection runs: the shape a Log that gives up after
     // repeated failures meets.
     SECTION("aStopAtARetryWhileAnotherConnectionRunsReturns")
     {
-        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSG", ConnectDrive::block, 3, true, false,
-                                                                       true);
+        checkAStopFromConnectsLogEventReturns<ThreadedSocketInitiator>("CSG", ConnectDrive::block, 3, true, false);
     }
 #if (HAVE_SSL > 0)
     SECTION("aTlsInitiatorsStopFromItsEventsReturnsAndStartsNothingAfterIt")
     {
-        checkAStopFromConnectsLogEventReturns<ThreadedSSLSocketInitiator>("CSH", ConnectDrive::block, 1, false, true,
-                                                                          true);
-        checkAStopFromConnectsLogEventReturns<ThreadedSSLSocketInitiator>("CSI", ConnectDrive::block, 2, false, true,
-                                                                          true);
+        checkAStopFromConnectsLogEventReturns<ThreadedSSLSocketInitiator>("CSH", ConnectDrive::block, 1, false, true);
+        checkAStopFromConnectsLogEventReturns<ThreadedSSLSocketInitiator>("CSI", ConnectDrive::block, 2, false, true);
     }
 #endif
     // The reactor initiator never deadlocked (its onStop() joins nothing), but connect() went on starting sessions
-    // after the stop() too.
+    // after the stop() too, and the connection of the session whose event made the stop() stayed open (#250).
     SECTION("aReactorInitiatorStartsNoSessionAfterAStopFromItsEvent")
     {
-        checkAStopFromConnectsLogEventReturns<SocketInitiator>("CSJ", ConnectDrive::block, 1, false, false, false);
+        checkAStopFromConnectsLogEventReturns<SocketInitiator>("CSJ", ConnectDrive::block, 1, false, false);
     }
 }
 

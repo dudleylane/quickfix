@@ -57,6 +57,9 @@ public:
     void signal(socket_handle socket);
     void unsignal(socket_handle socket);
     void block(Strategy &strategy, bool poll = 0, double timeout = 0.0);
+    /// Records the calling thread as the one that blocks on this monitor, as block() does, ahead of its first block():
+    /// the thread of a run that can end, and drop its sockets, before that block() (#250).
+    void claim();
 
     size_t numSockets() { return m_readSockets.size() - 1; }
 
@@ -85,7 +88,7 @@ private:
     Sockets m_readSockets;
     Sockets m_writeSockets;
     Queue m_dropped;
-    /// The thread that last called block(). The socket sets are its alone.
+    /// The thread that last called block() or claim(). The socket sets are its alone.
     std::atomic<std::thread::id> m_owner{};
 
 public:

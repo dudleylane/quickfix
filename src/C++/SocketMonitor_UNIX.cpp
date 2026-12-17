@@ -222,6 +222,8 @@ void SocketMonitor::unsignal(socket_handle s)
     m_writeSockets.erase(s);
 }
 
+void SocketMonitor::claim() { m_owner.store(std::this_thread::get_id(), std::memory_order_release); }
+
 void SocketMonitor::block(Strategy &strategy, bool should_poll, double timeout)
 {
     m_owner.store(std::this_thread::get_id(), std::memory_order_release);

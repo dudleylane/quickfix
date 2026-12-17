@@ -73,6 +73,13 @@ void SocketInitiator::onInitialize(const SessionSettings &s) EXCEPT(RuntimeError
 
 void SocketInitiator::onStart()
 {
+    // This thread drives the connector's monitor for the run, and claims it before the run's first pass. A stop() can
+    // end the run before that pass -- one made from a Log event in the connect() pass below (#264) -- and the monitor
+    // still recorded the thread an earlier run blocked on it with: dropped from any other thread, a socket is only shut
+    // down. The drain at the end then left the connection that pass made open, and an established one was reported
+    // connected by the drain's own pass, where its session, enabled again by the stop(), made a Logon it had no
+    // connection to send on (#250).
+    m_connector.getMonitor().claim();
     connect();
 
     while (!isStopped())
@@ -99,6 +106,13 @@ void SocketInitiator::onStart()
             break;
         }
     }
+
+    // What the stop leaves -- a connection whose Logon was never answered, one still being made as the stop began, a
+    // session still logged on at the cutoff -- is dropped, as the poll() path's drain drops it (#221). Left, each
+    // stayed open until the initiator was deleted, and a session whose Logon went unanswered kept it sent: a restart's
+    // new connection carried no Logon until LogonTimeout dropped it (#250). This thread claimed the monitor as the run
+    // began, so each drop is queued for the drain's own pass, which reports and closes it.
+    disconnectRemaining();
 }
 
 bool SocketInitiator::onPoll()
@@ -150,11 +164,12 @@ void SocketInitiator::onStop() {}
 
 void SocketInitiator::disconnectRemaining()
 {
-    // What a poll()-path stop's drain leaves (#221): a session still logged on at the cutoff -- its onLogout arrives
-    // here -- one connected but not logged on, and one still connecting, which stop() left disabled. A session's
-    // disconnect() drops its socket through the connection; the drop here covers a connection its session no longer
-    // answers through. The pass after reports each drop, and onDisconnect() then marks the session disconnected and
-    // deletes the connection, as for any other, so a restart connects every session afresh.
+    // What a stop leaves, at the end of the poll() path's drain (#221) and of onStart() (#250): a session still logged
+    // on at the cutoff -- its onLogout arrives here -- one connected but not logged on, and one still connecting, which
+    // stop() left disabled. A session's disconnect() drops its socket through the connection; the drop here covers a
+    // connection its session no longer answers through. The pass after reports each drop, and onDisconnect() then
+    // marks the session disconnected and deletes the connection, as for any other, so a restart connects every session
+    // afresh.
     SocketMonitor &monitor = m_connector.getMonitor();
     SocketConnections remaining = m_connections;
     remaining.insert(m_pendingConnections.begin(), m_pendingConnections.end());
