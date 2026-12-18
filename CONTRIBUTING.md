@@ -429,8 +429,10 @@ a staging prefix and loads them from there (#108).
 - The time of day is external state. A session that runs on the real clock and logs on or receives
   messages should be non-stop: `NonStopSession=Y` in its settings, or `setIsNonStopSession(true)` on
   a `Session` built directly. A daily session (`StartTime=00:00:00` / `EndTime=00:00:00`) resets at
-  00:00 UTC, so a run crossing midnight fails (#186, #218, #227, and #229 for the binding suites).
-  Test a schedule on a fixed clock instead, as `SessionTimeResetTestCase` does.
+  00:00 UTC, so a run crossing midnight fails (#186, #218, #227, #229 for the binding suites, and #243
+  for the acceptance, client-definition and example runs). Write a new settings helper non-stop even
+  if nothing starts its transport yet: a later test may start it. Test a schedule on a fixed clock
+  instead, as `SessionTimeResetTestCase` does.
 
 ### Sanitizers
 

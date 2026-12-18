@@ -12,6 +12,7 @@ if [ -z "$PORT" ]; then
     exit 2
 fi
 
+# A non-stop session, as setup.sh's are: a daily one resets at 00:00 UTC (#243).
 cat > cfg/at_client.cfg << CFG
 [DEFAULT]
 ConnectionType=initiator
@@ -19,8 +20,7 @@ SocketConnectHost=127.0.0.1
 SocketConnectPort=$PORT
 ReconnectInterval=1
 HeartBtInt=30
-StartTime=00:00:00
-EndTime=00:00:00
+NonStopSession=Y
 UseDataDictionary=Y
 DataDictionary=../spec/FIX42.xml
 

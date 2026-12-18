@@ -2,13 +2,14 @@
 
 PORT=$1
 
+# The sessions are non-stop. A daily session (StartTime and EndTime 00:00:00) resets at 00:00 UTC, and a run
+# crossing midnight then fails the definition in flight (#243).
 cat > cfg/at.cfg <<EOF
 [DEFAULT]
 ConnectionType=acceptor
 SocketAcceptPort=$PORT
 SocketReuseAddress=Y
-StartTime=00:00:00
-EndTime=00:00:00
+NonStopSession=Y
 SenderCompID=ISLD
 TargetCompID=TW
 ResetOnLogon=Y

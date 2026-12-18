@@ -19,12 +19,27 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
+# The shipped configurations run daily sessions, the realistic setting for a
+# user. A daily session resets at 00:00 UTC, and a run crossing midnight then
+# loses an order (#243), so the copies a case runs on are made non-stop. This
+# fails if a copy is left with a schedule, as a change to the files' spelling
+# would leave it.
+nonstop() {
+    sed -i -e 's/^StartTime=00:00:00$/NonStopSession=Y/' -e '/^EndTime=00:00:00$/d' "$1" &&
+        grep -q '^NonStopSession=Y$' "$1" && ! grep -qiE '^[[:space:]]*(Start|End)(Time|Day)[[:space:]]*=' "$1"
+}
+
 failed=0
 for case in $cases; do
     run="$work/$case/bin"
     mkdir -p "$run"
     cp -r "$root/bin/cfg" "$run/cfg"
     ln -s "$root/spec" "$work/$case/spec"
+    if ! nonstop "$run/cfg/executor.cfg" || ! nonstop "$run/cfg/ordermatch.cfg"; then
+        echo "[$case] FAILED: the copies of executor.cfg and ordermatch.cfg do not run non-stop"
+        failed=1
+        continue
+    fi
 
     port=5001 target=EXECUTOR versions=123456 clientssl=
     case $case in
@@ -40,7 +55,7 @@ for case in $cases; do
     # tradeclient's sessions, CLIENT1 to the acceptor for each version served.
     {
         printf '[DEFAULT]\nConnectionType=initiator\nReconnectInterval=2\nFileStorePath=store-client\n'
-        printf 'StartTime=00:00:00\nEndTime=00:00:00\nUseDataDictionary=N\nHeartBtInt=30\n'
+        printf 'NonStopSession=Y\nUseDataDictionary=N\nHeartBtInt=30\n'
         printf 'SocketConnectHost=127.0.0.1\nSocketConnectPort=%s\nSenderCompID=CLIENT1\nTargetCompID=%s\n' "$port" "$target"
         printf 'CertificationAuthoritiesFile=./cfg/certs/certs/cacert.pem\n'
         printf 'ClientCertificateFile=./cfg/certs/127_0_0_1_client.crt\nClientCertificateKeyFile=./cfg/certs/127_0_0_1_client.key\n'
