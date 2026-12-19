@@ -1,11 +1,14 @@
 require 'quickfix_ruby'
 require 'test/unit'
+require_relative 'LandingRounds'
 
 # An exception an engine call throws reaches Ruby as its own class, through tryRubyException and raiseCaught
 # (../quickfix.i), and once it has, std::current_exception() finds none outside a handler. A Thread#raise or a
 # Thread#kill that lands while a call ends views goes on in place of what the call then throws (#147, #196), with the
 # same result.
 class ExceptionTestCase < Test::Unit::TestCase
+
+	include LandingRounds
 
 	NoPartyIDs = Quickfix44::NewOrderSingle::NoPartyIDs
 
@@ -50,22 +53,6 @@ class ExceptionTestCase < Test::Unit::TestCase
 			rescue Quickfix::InvalidMessage
 			end
 		end
-	end
-
-	# Where a raise or a kill takes effect is wherever the worker next takes interrupts, which the test does not
-	# control, so each lands in the registry's own calls into Ruby only by chance (#237). A round is what each test
-	# always did, and it repeats until one has landed, up to ROUNDS rounds: a number only a registry nothing can land
-	# in should reach. Under ASan, in the full suite, an attempt landed about one time in five, so one round of kills
-	# misses about one run in 130; even at one in ten, ten rounds all miss less than once in 10^9.
-	ROUNDS = 10
-
-	def until_landed(what)
-		landed, rounds = false, 0
-		until landed || rounds == ROUNDS
-			rounds += 1
-			landed = yield
-		end
-		assert(landed, "no #{what} landed in the registry in #{rounds} rounds: the test proves nothing")
 	end
 
 	# Raises 10 ms apart into one worker: none is lost. True if one landed in the registry.

@@ -1,6 +1,7 @@
 require 'quickfix_ruby'
 require 'test/unit'
 require 'timeout'
+require_relative 'LandingRounds'
 
 # A group's view -- getGroupRef's, getGroupPtr's -- points into its message, so a call through the binding that
 # destroys the group ends the view first: its pointer becomes null, and SWIG raises ObjectPreviouslyDeleted for it
@@ -9,6 +10,8 @@ require 'timeout'
 # new one is classified too. The binding keeps its views in a registry that calls into Ruby, where a thread switch,
 # a Thread#raise or a Thread#kill can land; what lands there reaches the thread once the call is out of C++.
 class EndedViewTestCase < Test::Unit::TestCase
+
+	include LandingRounds
 
 	NoPartyIDs = Quickfix44::NewOrderSingle::NoPartyIDs
 	NoPartySubIDs = Quickfix44::NewOrderSingle::NoPartyIDs::NoPartySubIDs
@@ -399,10 +402,10 @@ class EndedViewTestCase < Test::Unit::TestCase
 
 	# A Thread#raise waits for the thread holding the GVL to let go of it, which it does where it checks for
 	# interrupts -- often in the registry's own calls into Ruby, where the raise then lands. Each must reach the
-	# thread as itself, once the call is out of C++: none is lost, and none becomes another error.
-	def test_a_thread_raise_reaches_the_thread_wherever_it_lands
-		landed, raises = Quickfix._viewsLanded, 30
-		received = 0
+	# thread as itself, once the call is out of C++: none is lost, and none becomes another error. True if one landed
+	# in the registry.
+	def raise_round(raises)
+		landed, received = Quickfix._viewsLanded, 0
 		worker = Thread.new do
 			m = message
 			Thread.handle_interrupt(Interrupted => :never) do
@@ -421,9 +424,13 @@ class EndedViewTestCase < Test::Unit::TestCase
 		end
 		assert_not_nil(worker.join(120), 'every raise arrived')
 		assert_equal(raises, received)
-		assert_operator(Quickfix._viewsLanded, :>, landed, 'no raise landed in the registry: the test proves nothing')
+		Quickfix._viewsLanded > landed
 	ensure
 		worker&.kill
+	end
+
+	def test_a_thread_raise_reaches_the_thread_wherever_it_lands
+		until_landed('raise') { raise_round(30) }
 	end
 
 	def test_a_timeout_reaches_the_thread_wherever_it_lands
@@ -435,9 +442,8 @@ class EndedViewTestCase < Test::Unit::TestCase
 
 	# A trap handler runs where the main thread checks for interrupts, often in the registry's own calls into Ruby,
 	# and what it throws must reach its catch: none is lost. It throws only once armed, and disarms as it throws, so
-	# every throw has a catch to reach.
+	# every throw has a catch to reach. A round is 30 throws, under one handler and one sender for all of them.
 	def test_a_throw_reaches_its_catch_wherever_it_lands
-		landed, rounds = Quickfix._viewsLanded, 30
 		armed, thrown, caught = false, 0, 0
 		previous = Signal.trap('USR1') do
 			if armed
@@ -453,17 +459,20 @@ class EndedViewTestCase < Test::Unit::TestCase
 			end
 		end
 		m = message
-		Timeout.timeout(120) do
-			while caught < rounds
-				catch(:stop) do
-					armed = true
-					churn(m)
+		until_landed('throw') do
+			landed = Quickfix._viewsLanded
+			Timeout.timeout(120) do
+				30.times do
+					catch(:stop) do
+						armed = true
+						churn(m)
+					end
+					caught += 1
 				end
-				caught += 1
 			end
+			assert_equal(thrown, caught)
+			Quickfix._viewsLanded > landed
 		end
-		assert_equal(thrown, caught)
-		assert_operator(Quickfix._viewsLanded, :>, landed, 'no throw landed in the registry: the test proves nothing')
 	ensure
 		armed = false
 		sender&.kill
@@ -473,9 +482,10 @@ class EndedViewTestCase < Test::Unit::TestCase
 		Signal.trap('USR1', previous || 'DEFAULT')
 	end
 
-	def test_a_kill_reaches_the_thread_wherever_it_lands
+	# Kills fresh workers, each 10 ms after it starts. True if one landed in the registry.
+	def kill_round(kills)
 		landed = Quickfix._viewsLanded
-		20.times do
+		kills.times do
 			worker = Thread.new { churn(message) }
 			sleep 0.01
 			worker.kill
@@ -483,6 +493,10 @@ class EndedViewTestCase < Test::Unit::TestCase
 			# false: it ended as a killed thread does, not by an exception.
 			assert_equal(false, worker.status)
 		end
-		assert_operator(Quickfix._viewsLanded, :>, landed, 'no kill landed in the registry: the test proves nothing')
+		Quickfix._viewsLanded > landed
+	end
+
+	def test_a_kill_reaches_the_thread_wherever_it_lands
+		until_landed('kill') { kill_round(20) }
 	end
 end
