@@ -54,7 +54,8 @@ public class HoldTests {
 
     /**
      * #234: a start() or block() refused because the transport is already running used to let go of it, leaving the
-     * run the first call made unheld. (A running threaded acceptor's refusal is a failed bind, #252.)
+     * run the first call made unheld. (A running threaded acceptor, which nothing marks as processing, is refused as
+     * started and not stopped, #252.)
      */
     public void testARefusedStartOrBlockLeavesARunningTransportHeld() throws Exception {
         for (String kind : Fixture.TRANSPORTS) {

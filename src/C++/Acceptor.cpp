@@ -182,22 +182,54 @@ const Dictionary *const Acceptor::getSessionSettings(const SessionID &sessionID)
 
 void Acceptor::start() EXCEPT(ConfigError, RuntimeError)
 {
-    if (m_processing)
+    // The refusal of an acceptor started and not stopped since (#252), or none; read under m_stopMutex. Started by
+    // poll(), which runs it between its calls (#222): initializing it again bound a second server on the port the first
+    // still held, the first leaked, still listening, and poll() found no server and returned false from then on. Or by
+    // start() or block(): a threaded acceptor's onStart() returns once its listeners run, so nothing marks it as
+    // processing, and its second bind failed on the port its own listener held. A stop() under way is left to
+    // beginStart(), which cancels the start (#251), as before.
+    const auto started = [this]() -> const char *
+    {
+        if (m_stopping || isStopped())
+        {
+            return nullptr;
+        }
+        return m_firstPoll ? "Acceptor::start called on an acceptor start() or block() has started; stop() it first"
+                           : "Acceptor::start called on an acceptor poll() has started; stop() it first";
+    };
+    // Refused first without the mark, so that a call refused here never holds it: holding it for the test, a refused
+    // start() would turn away, as already processing, a poll() that the loop running the acceptor made meanwhile
+    // (#252). Neither test lets the call in: the claim below does, and the test after it.
+    {
+        std::lock_guard<std::mutex> lock(m_stopMutex);
+        if (m_processing)
+        {
+            throw RuntimeError("Acceptor::start called when already processing messages");
+        }
+        if (const char *refusal = started())
+        {
+            throw RuntimeError(refusal);
+        }
+    }
+    // Claimed in one step: tested, then set, two calls made at once could both find it clear, and both initialize the
+    // acceptor (#294).
+    if (m_processing.exchange(true))
     {
         throw RuntimeError("Acceptor::start called when already processing messages");
     }
-    // poll() has started the acceptor and nothing has stopped it, so poll() is running it, between its calls (#222).
-    // Initializing it again bound a second server on the port the first still held: the bind failed, the first
-    // server leaked, still listening, and poll() found no server and returned false from then on.
-    if (!m_firstPoll && !isStopped())
-    {
-        throw RuntimeError("Acceptor::start called on an acceptor poll() has started; stop() it first");
-    }
-
-    m_processing = true;
     // Reset on every way out until the thread spawned below takes over; its own guard resets it when onStart()
-    // returns.
+    // returns. Made once claimed, so that a refused call never clears the mark of the call that holds it.
     auto processing = sg::make_scope_guard([this]() { m_processing = false; });
+    // Tested again once claimed, where the finding holds: from then on only a stop() changes m_stop, so an acceptor
+    // found stopped stays stopped until beginStart() starts it -- and a failed start (below) undoes only its own start.
+    // Between the two tests another call may have started the acceptor, and let go of the mark.
+    {
+        std::lock_guard<std::mutex> lock(m_stopMutex);
+        if (const char *refusal = started())
+        {
+            throw RuntimeError(refusal);
+        }
+    }
     if (!beginStart())
     {
         return;
@@ -208,8 +240,22 @@ void Acceptor::start() EXCEPT(ConfigError, RuntimeError)
         // The acceptor's own thread while it initializes: a stop() from one of the initialization's callbacks would
         // wait on itself, so it cancels the start instead (#233).
         TransportThread own(this);
+        // An initialization that throws leaves the acceptor stopped, as beginStart() found it (#252): set again in the
+        // hold where stop() reads it, before endStart() lets a stop() waiting on this go on, to find nothing to stop.
+        // It was left reading as started: a stop() made after the failure tore down a run that never was, counting out
+        // an admin server it had not counted in (#287), and the refusal above would turn every later start(), block()
+        // and poll() away. There is nothing for a stop() to release: each acceptor's onInitialize() releases what it
+        // bound before it throws (#212, #60, #247). Dismissed once onInitialize() has returned: a start() that fails
+        // after that has bound its ports, and leaves them to stop() (#286).
+        auto stopped = sg::make_scope_guard(
+            [this]()
+            {
+                std::lock_guard<std::mutex> lock(m_stopMutex);
+                m_stop = true;
+            });
         onConfigure(m_settings);
         onInitialize(m_settings);
+        stopped.dismiss();
 
         HttpServer::startGlobal(m_settings);
     }
@@ -231,22 +277,47 @@ void Acceptor::start() EXCEPT(ConfigError, RuntimeError)
 
 void Acceptor::block() EXCEPT(ConfigError, RuntimeError)
 {
-    if (m_processing)
+    // As in start() (#222, #252).
+    const auto started = [this]() -> const char *
+    {
+        if (m_stopping || isStopped())
+        {
+            return nullptr;
+        }
+        return m_firstPoll ? "Acceptor::block called on an acceptor start() or block() has started; stop() it first"
+                           : "Acceptor::block called on an acceptor poll() has started; stop() it first";
+    };
+    // Refused first without the mark, as in start() (#252).
+    {
+        std::lock_guard<std::mutex> lock(m_stopMutex);
+        if (m_processing)
+        {
+            throw RuntimeError("Acceptor::block called when already processing messages");
+        }
+        if (const char *refusal = started())
+        {
+            throw RuntimeError(refusal);
+        }
+    }
+    // Claimed in one step, as in start() (#294).
+    if (m_processing.exchange(true))
     {
         throw RuntimeError("Acceptor::block called when already processing messages");
     }
-    if (!m_firstPoll && !isStopped())
-    {
-        throw RuntimeError("Acceptor::block called on an acceptor poll() has started; stop() it first");
-    }
-
-    m_processing = true;
     // Reset on every way out until startThread() takes over, as start() resets it in its catch: a cancelled start, or
     // an onConfigure() or onInitialize() that throws -- a bind failure -- leaves the acceptor as a failed start() does,
     // so it can be started, blocked or polled again. It stayed marked as processing, and each of those threw (#231).
     // Dismissed before startThread(), whose own guard resets it when onStart() returns: reset again after that, it
-    // could clear the mark of a start() another thread had begun meanwhile.
+    // could clear the mark of a start() another thread had begun meanwhile. Made once claimed, as in start().
     auto guard = sg::make_scope_guard([this]() { m_processing = false; });
+    // Tested again once claimed, as in start().
+    {
+        std::lock_guard<std::mutex> lock(m_stopMutex);
+        if (const char *refusal = started())
+        {
+            throw RuntimeError(refusal);
+        }
+    }
     // Finish a poll()-path stop first, as start() does (#222).
     if (!beginStart())
     {
@@ -256,8 +327,16 @@ void Acceptor::block() EXCEPT(ConfigError, RuntimeError)
     auto initializing = sg::make_scope_guard([this]() { endStart(0); });
     {
         TransportThread own(this);
+        // An initialization that throws leaves the acceptor stopped, as in start() (#252).
+        auto stopped = sg::make_scope_guard(
+            [this]()
+            {
+                std::lock_guard<std::mutex> lock(m_stopMutex);
+                m_stop = true;
+            });
         onConfigure(m_settings);
         onInitialize(m_settings);
+        stopped.dismiss();
     }
     initializing.dismiss();
     if (endStart(0))
@@ -358,9 +437,9 @@ bool Acceptor::endStart(thread_id thread)
 {
     std::lock_guard<std::mutex> lock(m_stopMutex);
     // Only a thread start() spawned is recorded. block() runs on its caller's thread, and a start() or block() whose
-    // initialization threw spawned none -- as one made on an acceptor still running does: a threaded acceptor's
-    // onStart() returns once it has spawned its listeners, so nothing marks it as processing, and the second bind of
-    // its port fails. Recording "none" then lost the running run's thread, and no stop() joined it.
+    // initialization threw spawned none. Recording "none" for such a start lost the thread of a run still going -- a
+    // threaded acceptor's, whose onStart() returns once its listeners run, which a second start() then found
+    // unmarked, until #252 refused it -- and no stop() joined that thread.
     if (thread)
     {
         m_threadid = thread;
@@ -374,19 +453,17 @@ bool Acceptor::endStart(thread_id thread)
 
 bool Acceptor::poll() EXCEPT(ConfigError, RuntimeError)
 {
-    if (m_processing)
-    {
-        throw RuntimeError("Acceptor::poll called when already processing messages");
-    }
-
     // Processing for the whole call, onPoll() included, as a start() thread and block() are for theirs (#222). The
     // callbacks a reactor pass delivers run inside it, so a start(), block() or poll() that one of them makes -- or
     // that another thread makes meanwhile -- is refused, as it is during those. Released before onPoll(), as it was,
     // such a start() initialized the acceptor again under the pass delivering it: it overwrote the server that pass
-    // was using, and the bind failed on the port that server still held.
+    // was using, and the bind failed on the port that server still held. Claimed in one step, as in start() (#294).
+    if (m_processing.exchange(true))
+    {
+        throw RuntimeError("Acceptor::poll called when already processing messages");
+    }
     auto guard = sg::make_scope_guard([this]() { m_processing = false; });
 
-    m_processing = true;
     if (m_firstPoll)
     {
         // A stop() still under way: the poll() loses, as a start() does in beginStart() (#251). Initialized now, the
@@ -399,10 +476,31 @@ bool Acceptor::poll() EXCEPT(ConfigError, RuntimeError)
             {
                 return false;
             }
+            // Started by start() or block() and not stopped since: a threaded acceptor, whose onStart() returns once
+            // its listeners run, so nothing marks it as processing. Initialized again, it failed to bind the ports its
+            // own listeners held (#252). Tested once claimed, unlike start()'s first test, with m_firstPoll, which only
+            // the call holding the mark changes. A first poll() refused here holds the mark only until it throws, and
+            // an acceptor start() or block() has started makes no call of its own that it could refuse meanwhile.
+            if (!isStopped())
+            {
+                throw RuntimeError("Acceptor::poll called on an acceptor start() or block() has started; "
+                                   "stop() it first");
+            }
             m_stop = false;
         }
-        onConfigure(m_settings);
-        onInitialize(m_settings);
+        {
+            // An initialization that throws leaves the acceptor stopped, as in start(), so a later poll() initializes
+            // it again (#252).
+            auto stopped = sg::make_scope_guard(
+                [this]()
+                {
+                    std::lock_guard<std::mutex> lock(m_stopMutex);
+                    m_stop = true;
+                });
+            onConfigure(m_settings);
+            onInitialize(m_settings);
+            stopped.dismiss();
+        }
         m_firstPoll = false;
     }
 

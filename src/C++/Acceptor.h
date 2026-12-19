@@ -66,9 +66,15 @@ public:
         return &m_nullLog;
     }
 
-    /// Start acceptor.
+    /// Start acceptor, on a thread of its own. Refused, with a RuntimeError, while another start(), block() or poll()
+    /// is processing, and on an acceptor started and not stopped since: by poll() (#222), or by start() or block(),
+    /// which a threaded acceptor outlives (#252). One that meets a stop() under way returns without starting (#251).
+    /// One whose initialization throws -- a bind failure -- leaves the acceptor stopped, to be started again (#231,
+    /// #252).
     void start() EXCEPT(ConfigError, RuntimeError);
-    /// Block on the acceptor
+    /// Run the acceptor on the calling thread until it is stopped, refused as start() is. A threaded acceptor
+    /// (ThreadedSocketAcceptor, ThreadedSSLSocketAcceptor) runs its listeners on threads of their own, so its block()
+    /// returns once they run, as its start() does, and the acceptor runs on until stop() (#252).
     void block() EXCEPT(ConfigError, RuntimeError);
     /// Poll the acceptor. The first call initializes it, as does the first after a start() or block() run has stopped
     /// (#222); one made while a stop() is still under way returns false instead, and leaves that to the next (#251). A
@@ -80,6 +86,8 @@ public:
     /// A threaded acceptor (ThreadedSocketAcceptor, ThreadedSSLSocketAcceptor) runs under start() or block(), not
     /// poll(): poll() never returns true on it, the first binding its ports but accepting no connection on them, and
     /// stop() closes them.
+    /// A first poll() is refused, with a RuntimeError, on an acceptor start() or block() has started and nothing has
+    /// stopped since, and like start() leaves the acceptor stopped if its initialization throws (#252).
     bool poll() EXCEPT(ConfigError, RuntimeError);
 
     /// Stop acceptor. force skips stop()'s own wait, up to 10 s, for the sessions to log out first. A reactor acceptor
@@ -112,7 +120,9 @@ private:
 
     /// Implemented to configure acceptor
     virtual void onConfigure(const SessionSettings &) EXCEPT(ConfigError) {};
-    /// Implemented to initialize acceptor
+    /// Implemented to initialize acceptor. A throw from it, or from onConfigure(), fails the start(), block() or poll()
+    /// that called it and leaves the acceptor stopped, with no onStop() to follow, even from a later stop(): release
+    /// what the call made before throwing, as each acceptor here does (#212, #60, #247, #252).
     virtual void onInitialize(const SessionSettings &) EXCEPT(RuntimeError) {};
     /// Implemented to start listening for connections.
     virtual void onStart() = 0;

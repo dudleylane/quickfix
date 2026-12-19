@@ -61,6 +61,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "catch_amalgamated.hpp"
 
@@ -110,6 +111,8 @@ public:
     std::function<void()> duringInitialize;
     // Run first in onStart(), on the thread that runs the transport: as a callback a reactor's pass delivers.
     std::function<void()> duringStart;
+    // Run in an acceptor's onPoll(), on the thread that called poll().
+    std::function<void()> duringPoll;
     std::atomic<bool> initializing{false};
     std::atomic<bool> stopOverlappedInitialize{false};
     std::atomic<int> startsEntered{0};
@@ -261,7 +264,14 @@ public:
 private:
     void onInitialize(const SessionSettings &) EXCEPT(RuntimeError) override { probe.initialize(); }
     void onStart() override { probe.start(*this); }
-    bool onPoll() override { return false; }
+    bool onPoll() override
+    {
+        if (probe.duringPoll)
+        {
+            probe.duringPoll();
+        }
+        return false;
+    }
     void onStop() override
     {
         if (probe.stop())
@@ -582,7 +592,9 @@ template <class Transport> void checkAStopFromAnotherOwnedThreadDoesNotWait(bool
     CHECK(transport.probe.startsEntered == 1);
 }
 
-// A stop() waiting for an initialization that then throws -- a bind failure, say -- goes on, and stops the transport.
+// A stop() waiting for an initialization that then throws -- a bind failure, say -- goes on, and the transport ends
+// stopped. An acceptor's failed initialization has left it stopped by then (#252), so that stop() finds nothing to tear
+// down and runs no onStop(): the failure sets it stopped before letting the stop() go on.
 template <class Transport> void checkAStopWaitingForAFailedInitializationGoesOn(bool viaBlock)
 {
     INFO((viaBlock ? "block()" : "start()"));
@@ -624,13 +636,18 @@ template <class Transport> void checkAStopWaitingForAFailedInitializationGoesOn(
     CHECK_FALSE(transport.probe.stopOverlappedInitialize);
     CHECK(transport.isStopped());
     CHECK(transport.probe.startsEntered == 0);
+    if constexpr (!Transport::initiator)
+    {
+        CHECK(transport.probe.stops == 0);
+    }
 }
 
 // A start() or block() made on a transport still running -- here one whose onStart() returned at once, as a threaded
-// acceptor's does, so nothing marks it as processing -- initializes it again and fails there, as a second bind of a
-// threaded acceptor's port does. The thread of the run going is still the one stop() joins: stop() returns only once
-// that thread has ended. The first version of #233's change recorded "no thread" as the start failed, and stop()
-// returned with that thread still running, never to be joined.
+// acceptor's does, so nothing marks it as processing. An acceptor refuses it as started and not stopped, before
+// initializing anything (#252). An initiator, none of whose own onStart() returns before it is stopped, initializes
+// again and fails there, as a second bind of a threaded acceptor's port did. Either way the thread of the run going is
+// still the one stop() joins: stop() returns only once that thread has ended. The first version of #233's change
+// recorded "no thread" as the start failed, and stop() returned with that thread still running, never to be joined.
 template <class Transport> void checkAFailedStartOnARunningTransportKeepsItsThread(bool viaBlock)
 {
     INFO((viaBlock ? "block()" : "start()"));
@@ -644,16 +661,35 @@ template <class Transport> void checkAFailedStartOnARunningTransportKeepsItsThre
     REQUIRE_FALSE(transport.isStopped());
 
     probe.duringInitialize = []() { throw RuntimeError("the port is already bound"); };
+    // Refused as already processing until the thread start() spawned has let go, just after onStart() returns.
     std::string error;
-    try
+    for (int attempt = 0; attempt < 200; ++attempt)
     {
-        viaBlock ? transport.block() : transport.start();
+        error.clear();
+        try
+        {
+            viaBlock ? transport.block() : transport.start();
+        }
+        catch (const std::exception &e)
+        {
+            error = e.what();
+        }
+        if (error.find("already processing") == std::string::npos)
+        {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    catch (const std::exception &e)
+    if constexpr (Transport::initiator)
     {
-        error = e.what();
+        CHECK(error.find("the port is already bound") != std::string::npos);
     }
-    CHECK(error.find("the port is already bound") != std::string::npos);
+    else
+    {
+        CHECK(error.find("start() or block() has started; stop() it first") != std::string::npos);
+        CHECK(probe.initializations == 1);
+        CHECK_FALSE(transport.isStopped());
+    }
 
     // On a thread of its own, left with the transport it keeps if it never returns.
     std::shared_ptr<std::atomic<bool>> stopReturned = std::make_shared<std::atomic<bool>>(false);
@@ -1180,6 +1216,191 @@ template <class Transport> void checkAStartDuringAStopsTeardownIsCancelled(Call 
     CHECK(transport.probe.startsEntered == 1);
     settle(*stopping.rig);
 }
+
+// An acceptor whose start(), block() or first poll() fails in its initialization is left stopped, as the call found it
+// (#252): a stop() made after the failure has nothing to tear down, and runs no onStop(), and the call can be made
+// again. The failure left it reading as started: that stop() tore down a run that never was, and #252's refusal would
+// have turned every later start(), block() and poll() away.
+void checkAFailedInitializationLeavesTheAcceptorStopped(Call call)
+{
+    INFO(callName(call));
+    std::shared_ptr<Rig<ProbeAcceptor>> rig = std::make_shared<Rig<ProbeAcceptor>>();
+    ProbeAcceptor &transport = rig->transport;
+    Probe &probe = transport.probe;
+    probe.startReturnsAtOnce = true; // so that block() returns, as a threaded acceptor's does
+    // On a thread of its own, joined before this returns: block() runs onStart() on its caller's thread, whose end the
+    // stand-in then records in the probe (LingerAtThreadEnd), so that thread has to end while the probe lives.
+    const auto make = [&transport, call]() -> std::string
+    {
+        std::string result;
+        std::thread caller(
+            [&transport, call, &result]()
+            {
+                try
+                {
+                    if (call == Call::start)
+                    {
+                        transport.start();
+                    }
+                    else if (call == Call::block)
+                    {
+                        transport.block();
+                    }
+                    else
+                    {
+                        result = transport.poll() ? "returned true" : "returned false";
+                        return;
+                    }
+                    result = "returned";
+                }
+                catch (const std::exception &e)
+                {
+                    result = e.what();
+                }
+            });
+        caller.join();
+        return result;
+    };
+    probe.duringInitialize = []() { throw RuntimeError("the port is already bound"); };
+    CHECK(make() == "Runtime error: the port is already bound");
+    CHECK(transport.isStopped());
+    transport.stop();
+    CHECK(probe.stops == 0);
+
+    probe.duringInitialize = nullptr;
+    CHECK(make() == (call == Call::poll ? "returned false" : "returned"));
+    CHECK(probe.initializations == 2);
+    CHECK_FALSE(transport.isStopped());
+    transport.stop();
+    CHECK(probe.stops == 1);
+    CHECK(transport.isStopped());
+    settle(*rig);
+}
+// poll() calls made at once on two threads run one at a time: the mark that refuses a call while another is processing
+// is claimed in one step. Tested, then set, it let two calls in when they came together (#294), and onPoll() ran on
+// both threads at once, where a reactor acceptor's monitor serves one. start() and block() claim it the same way, but
+// their tests of a started acceptor, before the claim and after it, narrow the window there; a running acceptor's
+// poll() has nothing after the claim, so this tests the claim alone. Whether two calls come together is timing, so a
+// claim in two steps fails this only when they do; a claim made in one step never fails it.
+void checkPollsMadeAtOnceRunOneAtATime()
+{
+    std::shared_ptr<Rig<ProbeAcceptor>> rig = std::make_shared<Rig<ProbeAcceptor>>();
+    ProbeAcceptor &transport = rig->transport;
+    Probe &probe = transport.probe;
+    REQUIRE_FALSE(transport.poll());
+    std::atomic<int> polls{0};
+    std::atomic<int> inside{0};
+    std::atomic<int> most{0};
+    probe.duringPoll = [&polls, &inside, &most]()
+    {
+        ++polls;
+        const int now = ++inside;
+        int seen = most.load();
+        while (now > seen && !most.compare_exchange_weak(seen, now))
+        {
+        }
+        // Held a little, so that a second call let in arrives while the first is here.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(20);
+        while (std::chrono::steady_clock::now() < until)
+        {
+        }
+        --inside;
+    };
+    constexpr int callers = 2;
+    constexpr int rounds = 2000;
+    std::atomic<int> arrived{0};
+    std::vector<std::thread> threads;
+    for (int each = 0; each < callers; ++each)
+    {
+        threads.emplace_back(
+            [&transport, &arrived]()
+            {
+                for (int round = 1; round <= rounds; ++round)
+                {
+                    // Released together: each caller spins until the last has arrived.
+                    ++arrived;
+                    while (arrived.load() < round * callers)
+                    {
+                    }
+                    try
+                    {
+                        transport.poll();
+                    }
+                    catch (const std::exception &)
+                    {
+                    }
+                }
+            });
+    }
+    for (std::thread &thread : threads)
+    {
+        thread.join();
+    }
+    CHECK(most == 1);
+    // Each round let a call in, so the rounds tested something.
+    CHECK(polls >= rounds);
+    probe.duringPoll = nullptr;
+    settle(*rig);
+}
+
+// A start() or block() refused on an acceptor that poll() runs, between its calls (#222), never refuses one of the
+// loop's own poll() calls: it is refused before it claims the mark. Holding the mark for the test, a refused call would
+// turn away, as already processing, a poll() that the loop made meanwhile: a draft of #252 that claimed first did so to
+// 11,217 to 41,929 calls in 2,000,000, beside a start() refused over and over.
+void checkARefusedStartLeavesAPollLoopAlone(Call call)
+{
+    INFO(callName(call));
+    std::shared_ptr<Rig<ProbeAcceptor>> rig = std::make_shared<Rig<ProbeAcceptor>>();
+    ProbeAcceptor &transport = rig->transport;
+    REQUIRE_FALSE(transport.poll());
+    const std::string name = call == Call::start ? "start" : "block";
+    const std::string started =
+        "Runtime error: Acceptor::" + name + " called on an acceptor poll() has started; stop() it first";
+    const std::string processing = "Runtime error: Acceptor::" + name + " called when already processing messages";
+    std::atomic<bool> done{false};
+    std::atomic<int> calls{0};
+    std::string unexpected;
+    std::thread caller(
+        [&]()
+        {
+            while (!done)
+            {
+                try
+                {
+                    call == Call::start ? transport.start() : transport.block();
+                    unexpected = "returned";
+                }
+                catch (const std::exception &e)
+                {
+                    if (e.what() != started && e.what() != processing)
+                    {
+                        unexpected = e.what();
+                    }
+                }
+                ++calls;
+            }
+        });
+    // The loop begins once the caller has made its first call.
+    waitFor([&calls]() { return calls.load() > 0; });
+    int refused = 0;
+    for (int each = 0; each < 200000; ++each)
+    {
+        try
+        {
+            transport.poll();
+        }
+        catch (const std::exception &)
+        {
+            ++refused;
+        }
+    }
+    done = true;
+    caller.join();
+    CHECK(refused == 0);
+    CHECK(unexpected == "");
+    CHECK(calls > 0);
+    settle(*rig);
+}
 } // namespace
 
 TEST_CASE("AcceptorStopDuringStartTests")
@@ -1208,6 +1429,22 @@ TEST_CASE("AcceptorStopDuringStartTests")
     {
         checkAFailedStartOnARunningTransportKeepsItsThread<ProbeAcceptor>(false);
         checkAFailedStartOnARunningTransportKeepsItsThread<ProbeAcceptor>(true);
+    }
+    SECTION("aFailedInitializationLeavesTheAcceptorStopped")
+    {
+        checkAFailedInitializationLeavesTheAcceptorStopped(Call::start);
+        checkAFailedInitializationLeavesTheAcceptorStopped(Call::block);
+        checkAFailedInitializationLeavesTheAcceptorStopped(Call::poll);
+    }
+}
+
+TEST_CASE("AcceptorProcessingTests")
+{
+    SECTION("pollsMadeAtOnceRunOneAtATime") { checkPollsMadeAtOnceRunOneAtATime(); }
+    SECTION("aRefusedStartLeavesAPollLoopAlone")
+    {
+        checkARefusedStartLeavesAPollLoopAlone(Call::start);
+        checkARefusedStartLeavesAPollLoopAlone(Call::block);
     }
 }
 

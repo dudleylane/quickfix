@@ -156,12 +156,30 @@ SessionSettings retrySettings(const std::vector<int> &port)
 enum class StartBy
 {
     start,
-    block
+    block,
+    poll
 };
 
+// Makes the call given, and throws what it throws.
+template <typename AcceptorType> void startBy(AcceptorType &acceptor, StartBy by)
+{
+    if (by == StartBy::start)
+    {
+        acceptor.start();
+    }
+    else if (by == StartBy::block)
+    {
+        acceptor.block();
+    }
+    else
+    {
+        acceptor.poll();
+    }
+}
+
 // SocketAcceptorTestCase's checkAFailedBindCanBeRetried for the TLS acceptors: a start that fails to bind releases the
-// ports it bound before that one (#247), and can be retried once the port is free (#231 for block()). The acceptor has
-// a session on each of ports ports, and another socket holds the last.
+// ports it bound before that one (#247), leaves the acceptor stopped (#252), and can be retried once the port is free
+// (#231 for block()). The acceptor has a session on each of ports ports, and another socket holds the last.
 template <typename AcceptorType> void checkAFailedBindCanBeRetried(int ports, StartBy by)
 {
     const std::vector<int> port = freePorts(ports);
@@ -172,14 +190,8 @@ template <typename AcceptorType> void checkAFailedBindCanBeRetried(int ports, St
 
     const socket_handle occupier = socket_createAcceptor(port.back(), false);
     REQUIRE(occupier != INVALID_SOCKET_HANDLE);
-    if (by == StartBy::start)
-    {
-        CHECK_THROWS_AS(acceptor.start(), RuntimeError);
-    }
-    else
-    {
-        CHECK_THROWS_AS(acceptor.block(), RuntimeError);
-    }
+    CHECK_THROWS_AS(startBy(acceptor, by), RuntimeError);
+    CHECK(acceptor.isStopped());
     for (int i = 0; i + 1 < ports; ++i)
     {
         INFO("port " << i << " of " << ports);
@@ -192,14 +204,7 @@ template <typename AcceptorType> void checkAFailedBindCanBeRetried(int ports, St
     {
         try
         {
-            if (by == StartBy::start)
-            {
-                acceptor.start();
-            }
-            else
-            {
-                acceptor.block();
-            }
+            startBy(acceptor, by);
         }
         catch (std::exception &e)
         {
@@ -207,13 +212,13 @@ template <typename AcceptorType> void checkAFailedBindCanBeRetried(int ports, St
         }
     };
     std::thread blocker;
-    if (by == StartBy::start)
+    if (by == StartBy::block)
     {
-        retry();
+        blocker = std::thread(retry);
     }
     else
     {
-        blocker = std::thread(retry);
+        retry();
     }
     bool listening = true;
     for (int each : port)
@@ -225,44 +230,83 @@ template <typename AcceptorType> void checkAFailedBindCanBeRetried(int ports, St
     {
         blocker.join();
     }
+    // A reactor acceptor poll() runs leaves its stop's teardown to the polls after it (#203).
+    for (int pass = 0; by == StartBy::poll && pass < 1000 && acceptor.poll(); ++pass)
+    {
+    }
     CHECK(error == "");
     CHECK(listening);
+    for (int each : port)
+    {
+        CHECK_FALSE(acceptsOnce(each));
+    }
 }
 
-// SocketAcceptorTestCase's checkAFailedStartLeavesTheRunningListeners for the TLS acceptors: another start() of a
-// running threaded acceptor fails on its first port (#252), and closes none of the running acceptor's listeners (#247).
-template <typename AcceptorType> void checkAFailedStartLeavesTheRunningListeners()
+// SocketAcceptorTestCase's checkARunningAcceptorRefusesAnotherStart for the TLS acceptors: a running threaded acceptor
+// refuses another start(), block() or first poll() as started and not stopped, where each failed on its first port
+// (#252), and the refusal touches none of the running acceptor's listeners (#247).
+template <typename AcceptorType> void checkARunningAcceptorRefusesAnotherStart(StartBy by)
 {
+    INFO((by == StartBy::start ? "run by start()" : "run by block()"));
     const std::vector<int> port = freePorts(2);
     SessionSettings settings = retrySettings(port);
     NullApplication application;
     MemoryStoreFactory factory;
     AcceptorType acceptor(application, factory, settings);
 
-    acceptor.start();
-    const std::size_t descriptors = openDescriptors();
-    // Refused as already processing until start()'s thread has made the listeners' threads and let go.
-    std::string error;
-    for (int attempt = 0; attempt < 200; ++attempt)
+    if (by == StartBy::start)
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        try
-        {
-            acceptor.start();
-            error.clear();
-        }
-        catch (RuntimeError &e)
-        {
-            error = e.what();
-        }
-        if (error.find("already processing") == std::string::npos)
-        {
-            break;
-        }
+        acceptor.start();
     }
-    INFO(error);
-    CHECK(error != "");
-    CHECK(error.find("already processing") == std::string::npos);
+    else
+    {
+        // Returns once the listeners run.
+        std::string error;
+        std::thread blocker(
+            [&acceptor, &error]()
+            {
+                try
+                {
+                    acceptor.block();
+                }
+                catch (std::exception &e)
+                {
+                    error = e.what();
+                }
+            });
+        blocker.join();
+        REQUIRE(error == "");
+    }
+    const std::size_t descriptors = openDescriptors();
+    // After start(), refused as already processing until its thread has made the listeners' threads and let go.
+    const auto refusal = [&acceptor](StartBy call)
+    {
+        for (int attempt = 0; attempt < 200; ++attempt)
+        {
+            std::string error;
+            try
+            {
+                startBy(acceptor, call);
+            }
+            catch (RuntimeError &e)
+            {
+                error = e.what();
+            }
+            if (error.find("already processing") == std::string::npos)
+            {
+                return error;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return std::string("still refused as processing");
+    };
+    CHECK(refusal(StartBy::start) ==
+          "Runtime error: Acceptor::start called on an acceptor start() or block() has started; stop() it first");
+    CHECK(refusal(StartBy::block) ==
+          "Runtime error: Acceptor::block called on an acceptor start() or block() has started; stop() it first");
+    CHECK(refusal(StartBy::poll) ==
+          "Runtime error: Acceptor::poll called on an acceptor start() or block() has started; stop() it first");
+    CHECK_FALSE(acceptor.isStopped());
     CHECK(openDescriptors() == descriptors);
     for (int each : port)
     {
@@ -273,6 +317,12 @@ template <typename AcceptorType> void checkAFailedStartLeavesTheRunningListeners
     {
         CHECK_FALSE(acceptsOnce(each));
     }
+    acceptor.start();
+    for (int each : port)
+    {
+        CHECK(accepts(each));
+    }
+    acceptor.stop(true);
 }
 } // namespace
 
@@ -484,9 +534,21 @@ TEST_CASE("SSLSocketAcceptorRestartTests")
     {
         checkAFailedBindCanBeRetried<ThreadedSSLSocketAcceptor>(2, StartBy::block);
     }
-    SECTION("aFailedStartLeavesARunningThreadedAcceptorsListeners")
+    SECTION("aRunningThreadedAcceptorRefusesAnotherStart")
     {
-        checkAFailedStartLeavesTheRunningListeners<ThreadedSSLSocketAcceptor>();
+        checkARunningAcceptorRefusesAnotherStart<ThreadedSSLSocketAcceptor>(StartBy::start);
+    }
+    SECTION("aThreadedAcceptorRunByBlockRefusesAnotherStart")
+    {
+        checkARunningAcceptorRefusesAnotherStart<ThreadedSSLSocketAcceptor>(StartBy::block);
+    }
+    SECTION("aFirstPollThatFailsToBindCanBeRetried")
+    {
+        checkAFailedBindCanBeRetried<SSLSocketAcceptor>(2, StartBy::poll);
+    }
+    SECTION("aThreadedFirstPollThatFailsToBindCanBeRetried")
+    {
+        checkAFailedBindCanBeRetried<ThreadedSSLSocketAcceptor>(2, StartBy::poll);
     }
 }
 
