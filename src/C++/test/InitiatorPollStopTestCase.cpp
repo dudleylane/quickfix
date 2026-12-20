@@ -29,7 +29,9 @@
 // half: what is left when the start()/block() path's stop() ends -- a connection whose Logon went unanswered, or one
 // still in its TLS handshake -- is closed, and a restart logs on afresh (#250).
 // InitiatorStopFromTheFirstConnectPassTests holds that drain to a stop() made before the run's first pass, from a Log
-// event in its connect() pass (#264), a first poll()'s included (#253).
+// event in its connect() pass (#264), a first poll()'s included (#253). The disconnect cases are not stops, but checks
+// these peers make easy: a connection another thread disconnects is closed (#236), and a session disconnected while its
+// connection is still registered makes no Logon through it (#290).
 
 #include "config.h"
 
@@ -49,6 +51,7 @@
 #include <cerrno>
 #include <chrono>
 #include <dirent.h>
+#include <fix42/Heartbeat.h>
 #include <fix42/Logon.h>
 #include <fix42/Logout.h>
 #include <fstream>
@@ -75,15 +78,24 @@ using std::chrono::seconds;
 
 const SessionID initiatorSession("FIX.4.2", "TW", "ISLD");
 
-// Counts the session callbacks. If stopOnLogout is set, onLogout calls stopper -- a stop() from a callback.
+// Counts the session callbacks, and the Logons the session makes: toAdmin() is shown each, sent or not. If
+// stopOnLogout is set, onLogout calls stopper -- a stop() from a callback.
 class CountingApplication : public NullApplication
 {
 public:
     std::atomic<int> logons{0};
     std::atomic<int> logouts{0};
+    std::atomic<int> logonsMade{0};
     std::atomic<bool> stopOnLogout{false};
     std::function<void()> stopper;
 
+    void toAdmin(Message &message, const SessionID &) override
+    {
+        if (message.getHeader().getField(FIELD::MsgType) == MsgType_Logon)
+        {
+            ++logonsMade;
+        }
+    }
     void onLogon(const SessionID &) override { ++logons; }
     void onLogout(const SessionID &) override
     {
@@ -246,6 +258,16 @@ std::string logoutReply(int seq)
     return logout.toString();
 }
 
+std::string heartbeatFromPeer(int seq)
+{
+    FIX42::Heartbeat heartbeat;
+    heartbeat.getHeader().set(SenderCompID("ISLD"));
+    heartbeat.getHeader().set(TargetCompID("TW"));
+    heartbeat.getHeader().set(MsgSeqNum(seq));
+    heartbeat.getHeader().set(SendingTime::now());
+    return heartbeat.toString();
+}
+
 // Waits up to wait for the initiator's next connection to the listener, reading it until its Logon has arrived;
 // nothing here polls, for an initiator a start() thread or block() drives.
 bool acceptLogon(Listener &listener, Peer &peer, milliseconds wait)
@@ -332,6 +354,17 @@ template <typename PeerType> double pollPeerToFalse(Initiator &initiator, PeerTy
 double pollToFalse(Initiator &initiator, Peer *peer, bool answer, int seq = 2)
 {
     return pollPeerToFalse(initiator, peer, answer, seq);
+}
+
+// Polls the initiator every 10 ms for period.
+void pollFor(Initiator &initiator, milliseconds period)
+{
+    const auto start = Clock::now();
+    while (Clock::now() - start < period)
+    {
+        initiator.poll();
+        std::this_thread::sleep_for(milliseconds(10));
+    }
 }
 
 // Answers the initiator's Logout on the peer's connection from a thread of its own, for a drain the test cannot poll
@@ -1283,6 +1316,154 @@ TEST_CASE("InitiatorDisconnectFromAnotherThreadClosesTheConnection")
     object.stop();
 }
 
+namespace
+{
+// A session disconnected while its connection is still registered with a reactor initiator -- by its counterparty's
+// Logout, read on that connection, or by another thread -- is still driven through that connection until the reactor
+// reports its drop (#290): by the sweep a block() is followed by once a wall-clock second, and by the report that a
+// socket another thread shut down has connected. Session::next() made a Logon there with no connection to send it on:
+// toAdmin() was shown it, it was stored and numbered, and the drop's disconnect() then reported onLogout() for it, a
+// second time for one logout. Each case makes the sweep or the report come first by not polling meanwhile.
+
+// Logs a poll()-driven initiator on: logOnThroughPoll, or tlsLogOnThroughPoll.
+template <typename PeerType>
+using LogOn = std::function<bool(Initiator &, Listener &, PeerType &, CountingApplication &)>;
+
+// The counterparty's Logout is answered and the session disconnected, and the drop is reported by the next block().
+// Unpolled for over a second, the poll() that reads the Logout is the first in a new second, and sweeps.
+template <typename Subject, typename PeerType>
+void checkALogoutFromThePeerMakesNoLogon(const SessionSettings &settings, const LogOn<PeerType> &logOn,
+                                         Listener &listener)
+{
+    CountingApplication application;
+    MemoryStoreFactory factory;
+    Subject object(application, factory, settings);
+    PeerType peer;
+    REQUIRE(logOn(object, listener, peer, application));
+    Session *session = Session::lookupSession(initiatorSession);
+    REQUIRE(session);
+
+    REQUIRE(peer.send(logoutReply(2)));
+    std::this_thread::sleep_for(milliseconds(1100));
+    pollFor(object, milliseconds(300));
+
+    CHECK(peer.closedWithin(milliseconds(2000)));
+    CHECK(peer.has("5"));
+    CHECK(application.logouts.load() == 1);
+    CHECK(application.logonsMade.load() == 1);
+    // The Logon and the Logout's answer.
+    CHECK(session->getExpectedSenderNum() == 3);
+
+    object.stop();
+    CHECK(pollToFalse(object, nullptr, false) >= 0);
+}
+
+// Another thread disconnects the logged-on session, which only shuts its socket down, and the end of file is reported
+// by a later block(). What the peer sent before the disconnect is read first, by the poll() that is the first in a new
+// second, which then sweeps before the end of file has been seen: as when the reactor is late between a block() and its
+// sweep, as it was on CI under load, where InitiatorSSLDisconnectFromAnotherThreadClosesTheConnection counted two
+// onLogout() calls.
+template <typename Subject, typename PeerType>
+void checkADisconnectFromAnotherThreadMakesNoLogon(const SessionSettings &settings, const LogOn<PeerType> &logOn,
+                                                   Listener &listener)
+{
+    CountingApplication application;
+    MemoryStoreFactory factory;
+    Subject object(application, factory, settings);
+    PeerType peer;
+    REQUIRE(logOn(object, listener, peer, application));
+    Session *session = Session::lookupSession(initiatorSession);
+    REQUIRE(session);
+
+    REQUIRE(peer.send(heartbeatFromPeer(2)));
+    std::this_thread::sleep_for(milliseconds(100));
+    std::thread([session]() { session->disconnect(); }).join();
+    CHECK(application.logouts.load() == 1);
+    std::this_thread::sleep_for(milliseconds(1100));
+    pollFor(object, milliseconds(300));
+
+    CHECK(peer.closedWithin(milliseconds(2000)));
+    CHECK(application.logouts.load() == 1);
+    CHECK(application.logonsMade.load() == 1);
+    // The Logon alone.
+    CHECK(session->getExpectedSenderNum() == 2);
+
+    object.stop();
+    CHECK(pollToFalse(object, nullptr, false) >= 0);
+}
+
+// SocketInitiator with Initiator's protected isPending(), for a case that acts while a connection is being made.
+class PendingSocketInitiator : public SocketInitiator
+{
+public:
+    using SocketInitiator::SocketInitiator;
+    bool pending() const { return isPending(initiatorSession); }
+};
+} // namespace
+
+TEST_CASE("InitiatorLoggedOutByItsPeerMakesNoLogon")
+{
+    Listener listener;
+    checkALogoutFromThePeerMakesNoLogon<SocketInitiator, Peer>(initiatorSettings(listener.port()), logOnThroughPoll,
+                                                               listener);
+}
+
+TEST_CASE("InitiatorDisconnectedFromAnotherThreadMakesNoLogon")
+{
+    Listener listener;
+    checkADisconnectFromAnotherThreadMakesNoLogon<SocketInitiator, Peer>(initiatorSettings(listener.port()),
+                                                                         logOnThroughPoll, listener);
+}
+
+// Another thread disconnects the session while its connection is being made, once the TCP handshake has completed.
+// Shut down, an established socket reports POLLOUT|POLLHUP without POLLERR, and the reactor reports it connected.
+// The first attempt is refused, so that the poll() that makes the next attempt leaves it in flight; its handshake
+// completes into the listener's queue, and the listener is closed once that connection is accepted, so that no later
+// attempt connects.
+TEST_CASE("InitiatorDisconnectedWhileConnectingMakesNoLogon")
+{
+    std::optional<Listener> listener(std::in_place, 16, false);
+    CountingApplication application;
+    MemoryStoreFactory factory;
+    PendingSocketInitiator object(application, factory, initiatorSettings(listener->port(), 1));
+
+    const auto start = Clock::now();
+    do
+    {
+        object.poll();
+        std::this_thread::sleep_for(milliseconds(5));
+    } while (object.pending() && Clock::now() - start < seconds(5));
+    REQUIRE_FALSE(object.pending());
+    listener->listen();
+    while (!object.pending() && Clock::now() - start < seconds(10))
+    {
+        object.poll();
+        std::this_thread::sleep_for(milliseconds(5));
+    }
+    REQUIRE(object.pending());
+    Peer peer;
+    while (!peer.connected() && Clock::now() - start < seconds(12))
+    {
+        peer.fd = listener->acceptNow();
+        std::this_thread::sleep_for(milliseconds(5));
+    }
+    REQUIRE(peer.connected());
+    listener.reset();
+
+    Session *session = Session::lookupSession(initiatorSession);
+    REQUIRE(session);
+    std::thread([session]() { session->disconnect(); }).join();
+    pollFor(object, milliseconds(500));
+
+    CHECK(application.logonsMade.load() == 0);
+    CHECK(session->getExpectedSenderNum() == 1);
+    CHECK(application.logouts.load() == 0);
+    CHECK(peer.closedWithin(milliseconds(2000)));
+
+    object.stop();
+    CHECK(pollToFalse(object, nullptr, false) >= 0);
+}
+
 #if (HAVE_SSL > 0)
 // SSLSocketInitiator's drain covers a connection still in its TLS handshake at stop(): the peer here accepts the TCP
 // connection and never answers the ClientHello. The drain closes it and enables the session again. Before #221 it
@@ -1468,6 +1649,22 @@ TEST_CASE("InitiatorSSLDisconnectFromAnotherThreadClosesTheConnection")
     CHECK(application.logouts.load() == 1);
 
     object.stop();
+}
+
+// #290 over TLS. A disconnect while the connection is being made does not reach the session here: the TLS handshake on
+// the shut-down socket fails first.
+TEST_CASE("InitiatorSSLLoggedOutByItsPeerMakesNoLogon")
+{
+    Listener listener;
+    checkALogoutFromThePeerMakesNoLogon<SSLSocketInitiator, TlsPeer>(sslInitiatorSettings(listener.port()),
+                                                                     tlsLogOnThroughPoll, listener);
+}
+
+TEST_CASE("InitiatorSSLDisconnectedFromAnotherThreadMakesNoLogon")
+{
+    Listener listener;
+    checkADisconnectFromAnotherThreadMakesNoLogon<SSLSocketInitiator, TlsPeer>(sslInitiatorSettings(listener.port()),
+                                                                               tlsLogOnThroughPoll, listener);
 }
 #endif
 

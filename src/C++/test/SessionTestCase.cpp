@@ -1174,6 +1174,7 @@ TEST_CASE_METHOD(initiatorFixture, "InitiatorSessionTestCase")
         CHECK(3 == object->getExpectedTargetNum());
 
         object->setResetOnLogon(true);
+        object->setResponder(this); // the re-logon's connection; the Logout's disconnect dropped the last (#290)
         object->next(now);
         FIX42::Logon logon = createLogon("ISLD", "TW", 1);
         logon.set(FIX::ResetSeqNumFlag(true));
@@ -1194,6 +1195,7 @@ TEST_CASE_METHOD(initiatorFixture, "InitiatorSessionTestCase")
         CHECK(3 == object->getExpectedTargetNum());
 
         object->setResetOnLogon(true);
+        object->setResponder(this); // the re-logon's connection; the Logout's disconnect dropped the last (#290)
         object->next(now);
         FIX42::Logon logon = createLogon("ISLD", "TW", 1);
         object->next(logon, now);
@@ -1376,6 +1378,7 @@ TEST_CASE_METHOD(initiatorFixture, "InitiatorSessionTestCase")
 
         delete object; // the fixture already created one; replacing it would leak
         object = new Session([this]() { return now; }, *this, factory, sessionID, provider, sessionTime, 1, 0);
+        object->setResponder(this);
 
         FIX::Message sentLogon = createLogon("TW", "ISLD", 1);
         object->send(sentLogon);
@@ -1414,6 +1417,7 @@ TEST_CASE_METHOD(initiatorFixture, "InitiatorSessionTestCase")
 
         delete object; // the fixture already created one; replacing it would leak
         object = new Session([this]() { return now; }, *this, factory, sessionID, provider, sessionTime, 1, 0);
+        object->setResponder(this);
         object->setSenderDefaultApplVerID(ApplVerID("20"));
         object->setTargetDefaultApplVerID(ApplVerID("20"));
 
@@ -1488,6 +1492,7 @@ TEST_CASE_METHOD(initiatorFixture, "InitiatorSessionTestCase")
 
         delete object; // the fixture already created one; replacing it would leak
         object = new Session([this]() { return now; }, *this, factory, sessionID, provider, sessionTime, 1, 0);
+        object->setResponder(this);
         object->setSenderDefaultApplVerID(ApplVerID("20"));
         object->setTargetDefaultApplVerID(ApplVerID("20"));
 
@@ -1544,6 +1549,7 @@ TEST_CASE_METHOD(initiatorFixture, "InitiatorSessionTestCase")
 
         delete object; // the fixture already created one; replacing it would leak
         object = new Session([this]() { return now; }, *this, factory, sessionID, provider, sessionTime, 1, 0);
+        object->setResponder(this);
         object->setSenderDefaultApplVerID(ApplVerID("20"));
         object->setTargetDefaultApplVerID(ApplVerID("20"));
 
@@ -1640,6 +1646,7 @@ TEST_CASE_METHOD(initiatorFixture, "InitiatorSessionTestCase")
 
         delete object; // the fixture already created one; replacing it would leak
         object = new Session([this]() { return now; }, *this, factory, sessionID, provider, sessionTime, 1, 0);
+        object->setResponder(this);
 
         FIX::Message sentLogon = createLogon("TW", "ISLD", 1);
         object->send(sentLogon);
@@ -2811,6 +2818,7 @@ TEST_CASE_METHOD(initiatorT11Fixture, "InitiatorT11TestCase")
         object->next(createT11Heartbeat("ISLD", "TW", 3), now);
         object->next(createT11Logout("ISLD", "TW", 4), now);
 
+        object->setResponder(this); // the re-logon's connection; the Logout's disconnect dropped the last (#290)
         object->next(now);
         CHECK(5 == sentLogon.getField<NextExpectedMsgSeqNum>());
         logon = createT11Logon("ISLD", "TW", 10); // acceptor pretends to have sent SeqNum 5-9 before
@@ -2826,12 +2834,13 @@ TEST_CASE_METHOD(initiatorT11Fixture, "InitiatorT11TestCase")
 
         object->next(createT11Logout("ISLD", "TW", 11), now);
         CHECK(2 == toLogout);
+        object->setResponder(this);
         object->next(now);
         logon = createT11Logon("ISLD", "TW", 12);
         logon.set(NextExpectedMsgSeqNum(20)); // too high
         object->next(logon, now);
         CHECK(3 == toLogout);
-        CHECK(1 == disconnected);
+        CHECK(3 == disconnected); // one per connection: both Logouts, then NextExpectedMsgSeqNum too high
     }
 }
 

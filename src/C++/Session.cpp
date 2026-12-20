@@ -174,8 +174,23 @@ void Session::next(const UtcTimeStamp &now)
         {
             if (m_state.shouldSendLogon() && isLogonTime(now))
             {
-                generateLogon();
-                m_state.onEvent("Initiated logon request");
+                // Only with a responder to send it on (#290). A session disconnected while a reactor initiator's
+                // connection is still registered for it -- by its counterparty's Logout, read on that connection, or
+                // from another thread -- is still driven through the connection until its drop is reported: by the
+                // once-a-second sweep, and by the report that a connection another thread shut down has connected.
+                // The Logon made then was shown to toAdmin(), stored and numbered, and never sent, and the sentLogon
+                // it left had the connection's teardown report onLogout() a second time. disconnect() clears the
+                // responder in the same hold as the logon flags, so once it has logged a session out, this finds none.
+                bool hasResponder;
+                {
+                    Locker l(m_mutex);
+                    hasResponder = m_pResponder != 0;
+                }
+                if (hasResponder)
+                {
+                    generateLogon();
+                    m_state.onEvent("Initiated logon request");
+                }
             }
             else if (m_state.alreadySentLogon() && m_state.logonTimedOut(m_timestamper()))
             {
