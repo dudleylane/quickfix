@@ -20,7 +20,7 @@ javac -d "$classes" -cp "$lib/quickfix.jar" --release 21 -Xlint:all,-this-escape
 export LD_LIBRARY_PATH="$lib/..${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 output=$(mktemp)
 trap 'rm -f "$output"' EXIT
-# A transport that deadlocks would otherwise hold the run until CI's timeout: QUICKFIX_JAVA_TIMEOUT
+# A transport that deadlocks would otherwise hold the run until CI's job timeout: QUICKFIX_JAVA_TIMEOUT
 # seconds (default 900) for the whole suite. Headless, display or none: ExampleTests builds Banzai's window
 # content and clicks through it, and never opens a window.
 timeout --kill-after=30 "${QUICKFIX_JAVA_TIMEOUT:-900}" java -Xcheck:jni -cp "$lib/quickfix.jar:$classes" \

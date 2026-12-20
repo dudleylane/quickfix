@@ -251,8 +251,8 @@ CI runs the whole suite on every push to `master` and every pull request: the De
 builds and `ut`; the SWIG and generated-code checks, the binding suites, the staged install with
 its C++ consumers, and the acceptance harness's own tests (Debug); the acceptance suite in both
 legs and under both sanitizers, the client definitions, and the acceptance subset through the
-Python and Ruby bindings; the database backends linked and tested, the example applications, and
-the no-SSL and TBB-allocator builds; `ut` under ASan + UBSan and under TSan; and a `pt` smoke run
+Python and Ruby bindings; the database link and test step, the example applications, and the
+no-SSL and TBB-allocator builds; `ut` under ASan + UBSan and under TSan; and a `pt` smoke run
 (Release, on a push). On pull requests and manual runs
 (`gh workflow run build_test_cmake.yml --ref master`) it adds the `pt` regression gate, which
 compares this commit's `pt` with the base's (`-f pt_base=<full SHA>` for a manual run; otherwise
@@ -266,12 +266,10 @@ does not wait for its runners' jobs and leaves the CPU time they use out of the 
 share the machine; QuantLib's benchmarks, and its builds outside those runners, still hold a run.
 Such a run can wait for hours, and logs once a minute what it is waiting for; a day without an
 idle machine fails it. Its jobs then run side by
-side, one per registered runner, and each job runs its suites side by side too, once its builds are
-done one after another (`test/lanes.sh`, #297): the suites mostly wait on timers and the acceptance
-harness rather than compute. Every suite that binds a port runs through `test/isolate.sh`, in
+side, one per registered runner. Every step that binds a port runs through `test/isolate.sh`, in
 its own user, network and PID namespaces, so the fixed ports and `runat.sh`'s `killall` belong to
-one lane each. That needs unprivileged user namespaces, which the stock kernel allows. The database
-lane needs the host's servers, so it takes a lock in `~/.cache/quickfix-ci/` instead. The `pt`
+one job each. That needs unprivileged user namespaces, which the stock kernel allows. The database
+step needs the host's servers, so it takes a lock in `~/.cache/quickfix-ci/` instead. The `pt`
 gate is a job of its own that runs after the others and waits for an idle machine again,
 waiving nothing, QuantLib's CI included: a timing is what load spoils. Every job
 has a time limit of about twice its longest run so far, runs beside QuantLib's CI included, so a
@@ -279,7 +277,7 @@ hang frees its runner within four hours rather than after GitHub's six; a job ca
 limit is a hang to find, or a limit to re-measure, never a run to repeat until it passes. A pull
 request pushed again cancels its earlier runs; a run for a push to `master` or a manual run is
 never cancelled, and never waits behind another. `ut` exits 0 when a test skips, so every run of
-it in CI also writes a copy of its console report to a file, and `test/noskips.py` fails its lane unless the totals there say every test
+it in CI also writes a copy of its console report to a file, and `test/noskips.py` fails the step unless the totals there say every test
 passed: a skipped test is one CI did not run.
 
 There are four runners, `quickfix-localhost` and `quickfix-localhost-2` to `-4`. Each is a copy of
@@ -340,7 +338,7 @@ into its own build directory and then checks `ldd` really reports `libmariadb`, 
 That is a second full build (~2m15s). It also restores `src/C++/config.h`, which `configure_file`
 rewrites — that file is tracked.
 
-A lane then runs `ut` in that configuration, so the stores are exercised rather than just
+The same step then runs `ut` in that configuration, so the stores are exercised rather than just
 linked. The PostgreSQL cases run against the runner's server, and the ODBC ones reach the same
 server through psqlODBC.
 
