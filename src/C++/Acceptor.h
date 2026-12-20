@@ -71,6 +71,9 @@ public:
     /// which a threaded acceptor outlives (#252). One that meets a stop() under way returns without starting (#251).
     /// One whose initialization throws -- a bind failure -- leaves the acceptor stopped, to be started again (#231,
     /// #252).
+    /// With an HttpAcceptPort, start() also counts the acceptor in with the process's admin server, which runs while
+    /// any transport start() counted in is running, and stop() counts it out again. block() and poll() neither count
+    /// a transport in nor, since #287, out: they run no admin server.
     void start() EXCEPT(ConfigError, RuntimeError);
     /// Run the acceptor on the calling thread until it is stopped, refused as start() is. A threaded acceptor
     /// (ThreadedSocketAcceptor, ThreadedSSLSocketAcceptor) runs its listeners on threads of their own, so its block()
@@ -195,6 +198,10 @@ private:
     // #255: onStop() ran on a threaded acceptor's connection thread and left it running; a stop() from a thread the
     // acceptor does not own runs onStop() again, to join it. Guarded by m_stopMutex. Also in m_stopping's padding.
     bool m_connectionThreadLeftByStop = false;
+    // #287: this acceptor's start() counted it in with the process's admin server (HttpServer::startGlobal()), and no
+    // stop() has counted it out since; stop() counts out only then. Guarded by m_stopMutex. Also in m_stopping's
+    // padding.
+    bool m_countedByHttpServer = false;
     // #203: on the poll() path stop() leaves these enabled sessions disabled and
     // hands the logout drain to onPoll(); completePollStop() re-enables them when
     // the drain ends. Guarded by m_stopMutex.

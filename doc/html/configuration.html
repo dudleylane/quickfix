@@ -669,7 +669,12 @@ AppDataDictionary.FIX.4.4=FIX44.xml
           connect to it can reset sessions, log them on and off, and set their
           sequence numbers. Changes are accepted only as POST requests, from a
           page of the control panel itself, and only for a request addressed to
-          localhost or an IP address.</td>
+          localhost or an IP address.
+          One control panel serves the process: it runs while any acceptor or
+          initiator whose settings have this port was started with
+          <code>start()</code> and has not been stopped. One run only by
+          <code>block()</code> or <code>poll()</code> does not start it, and
+          stopping one does not stop it.</td>
 
           <td>positive integer</td>
 

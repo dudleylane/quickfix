@@ -62,6 +62,9 @@ public:
     virtual ~Initiator();
 
     /// Start initiator.
+    /// With an HttpAcceptPort, start() also counts the initiator in with the process's admin server, as
+    /// Acceptor::start() does, and stop() counts it out again. block() and poll() neither count a transport in nor,
+    /// since #287, out: they run no admin server.
     void start() EXCEPT(ConfigError, RuntimeError);
     /// Block on the initiator
     void block() EXCEPT(ConfigError, RuntimeError);
@@ -217,6 +220,10 @@ private:
     // #255: onStop() ran on a threaded initiator's connection thread and left it running; a stop() from a thread the
     // initiator does not own runs onStop() again, to join it. Guarded by m_stopMutex. Also in m_stopping's padding.
     bool m_connectionThreadLeftByStop = false;
+    // #287: this initiator's start() counted it in with the process's admin server (HttpServer::startGlobal()), and no
+    // stop() has counted it out since; stop() counts out only then. Guarded by m_stopMutex. Also in m_stopping's
+    // padding.
+    bool m_countedByHttpServer = false;
     // #221: on the poll() path stop() leaves these sessions disabled and hands the logout drain to onPoll();
     // completePollStop() re-enables them, and clears m_pollStopPending, when the drain ends. The sessions are guarded
     // by m_stopMutex; the flag is written under it too, and read by onPoll() without it.

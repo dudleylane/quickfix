@@ -286,7 +286,19 @@ void Acceptor::start() EXCEPT(ConfigError, RuntimeError)
         onInitialize(m_settings);
         stopped.dismiss();
 
-        HttpServer::startGlobal(m_settings);
+        // Counted in with the process's admin server, and recorded where stop() reads it: stop() counts out only a
+        // transport that counted in, and one counts in at most once (#287).
+        bool counted = false;
+        {
+            std::lock_guard<std::mutex> lock(m_stopMutex);
+            counted = m_countedByHttpServer;
+        }
+        if (!counted)
+        {
+            HttpServer::startGlobal(m_settings);
+            std::lock_guard<std::mutex> lock(m_stopMutex);
+            m_countedByHttpServer = true;
+        }
     }
 
     thread_id thread = 0;
@@ -398,9 +410,10 @@ bool Acceptor::beginStart()
         // hands its teardown to the next poller (m_stopLeavesDrain). Returned at once, the start left that drain to a
         // poll() that may never come: the sessions disabled, the peer never logged out. Such a stop() runs no onStop()
         // and no callback of its own, and returns as soon as it has handed over, so the start waits for it and finishes
-        // the drain below, cancelled, as one a stop() overlaps during its drain is. A callback can still hold it up:
-        // with an HttpAcceptPort, the last transport's stop() stops the admin server, joining its thread, which runs a
-        // session reset's toAdmin() and onLogout() (#254). Not on a thread the acceptor owns, which never waits here.
+        // the drain below, cancelled, as one a stop() overlaps during its drain is. Nor does it stop the admin server:
+        // poll() never counts the acceptor in with it, so its stop() counts nothing out (#287). Counted out, the last
+        // count's stop() joined the admin server's thread, which runs a session reset's toAdmin() and onLogout(), and
+        // this start waited through them (#254). Not on a thread the acceptor owns, which never waits here.
         bool cancelled = false;
         if (m_stopping)
         {
@@ -570,6 +583,8 @@ bool Acceptor::poll() EXCEPT(ConfigError, RuntimeError)
 
 void Acceptor::stop(bool force)
 {
+    // Whether this acceptor's start() counted it in with the admin server, taken with the claim below (#287).
+    bool counted = false;
     // One stop at a time (#174). A caller that finds one running waits for it to finish, so that when stop()
     // returns the transport's threads are joined and it may be destroyed; before, the second caller returned
     // at once, and two that arrived together both logged out and both joined the same threads. A transport's
@@ -630,6 +645,8 @@ void Acceptor::stop(bool force)
         // above, and cleared m_firstPoll before it let this go on (#253).
         m_stopLeavesDrain = pollDrainsStop() && !m_firstPoll && m_threadid == 0;
         m_stopping = true;
+        counted = m_countedByHttpServer;
+        m_countedByHttpServer = false;
     }
     // Released on every way out, after the sessions are logged on again below: the last touch of this, so a
     // waiter may destroy the transport as soon as it returns.
@@ -642,7 +659,14 @@ void Acceptor::stop(bool force)
             m_stopDone.notify_all();
         });
 
-    HttpServer::stopGlobal(m_settings);
+    // Counted out only if start() counted this acceptor in: block() and poll() never do, nor does a start() that failed
+    // before HttpServer::startGlobal() returned. Counted out by every stop() that found the acceptor running, such an
+    // acceptor stopped and deleted the admin server another transport's start() ran, under that transport -- and a
+    // poll()-driven one's stop() joined the admin server's thread under a start() waiting for that stop() (#287, #254).
+    if (counted)
+    {
+        HttpServer::stopGlobal(m_settings);
+    }
 
     std::vector<Session *> enabledSessions;
 
