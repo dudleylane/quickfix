@@ -29,7 +29,7 @@
 // half: what is left when the start()/block() path's stop() ends -- a connection whose Logon went unanswered, or one
 // still in its TLS handshake -- is closed, and a restart logs on afresh (#250).
 // InitiatorStopFromTheFirstConnectPassTests holds that drain to a stop() made before the run's first pass, from a Log
-// event in its connect() pass (#264).
+// event in its connect() pass (#264), a first poll()'s included (#253).
 
 #include "config.h"
 
@@ -1799,7 +1799,8 @@ enum class FirstPassRun
     start,
     block,
     startAfterPoll,
-    blockAfterPoll
+    blockAfterPoll,
+    poll
 };
 
 // A stop() made from a session's Log event in onStart()'s first connect() pass (#264): the pass makes that session's
@@ -1810,6 +1811,10 @@ enum class FirstPassRun
 // the start() thread or block() caller after it -- and the connection, shut down, stayed open and monitored: the
 // drain's own pass reported it connected, and on SocketInitiator its session, enabled again by the stop(), made a
 // Logon with no connection to send it on, using a sequence number. Each run's thread now claims the monitor first.
+// A first poll() makes the same pass, on its caller's thread, and the stop() once it ends: poll() drives the initiator
+// by then, so the stop() hands its teardown to the drain the polls after it run, which closes the connection (#221,
+// #253). The pass used to run before poll() marked the initiator as poll()-driven, so that stop() took the full
+// teardown instead, whose onStop() does nothing on a reactor initiator, and the connection stayed open.
 template <typename Subject, typename PeerType>
 void checkAStopFromTheFirstConnectPassClosesItsConnection(FirstPassRun run, const std::string &extra)
 {
@@ -1849,6 +1854,19 @@ void checkAStopFromTheFirstConnectPassClosesItsConnection(FirstPassRun run, cons
         {
             blocker.emplace(object);
         }
+        else if (run == FirstPassRun::poll)
+        {
+            // Polled to false: the first poll() initializes the initiator, makes the pass and the stop(), and the polls
+            // after it finish that stop's drain.
+            bool polling = object.poll();
+            const auto start = Clock::now();
+            while (polling && Clock::now() - start < seconds(10))
+            {
+                std::this_thread::sleep_for(milliseconds(10));
+                polling = object.poll();
+            }
+            CHECK_FALSE(polling);
+        }
         else
         {
             // The stop() waits for start() to return. Made before start() had recorded its thread, it cancelled the
@@ -1867,7 +1885,7 @@ void checkAStopFromTheFirstConnectPassClosesItsConnection(FirstPassRun run, cons
         {
             CHECK(blocker->returnedWithin(milliseconds(5000)));
         }
-        else
+        else if (run != FirstPassRun::poll)
         {
             object.stop(); // joins the start() thread, which the stop() made on it could not
         }
@@ -1978,6 +1996,10 @@ TEST_CASE("InitiatorStopFromTheFirstConnectPassTests")
     {
         checkAStopFromTheFirstConnectPassClosesItsConnection<SocketInitiator, Peer>(FirstPassRun::blockAfterPoll, "");
     }
+    SECTION("theReactorsFirstPollClosesItsConnection")
+    {
+        checkAStopFromTheFirstConnectPassClosesItsConnection<SocketInitiator, Peer>(FirstPassRun::poll, "");
+    }
 #if (HAVE_SSL > 0)
     SECTION("theSSLReactorsStartClosesItsConnection")
     {
@@ -1997,6 +2019,11 @@ TEST_CASE("InitiatorStopFromTheFirstConnectPassTests")
     SECTION("theSSLReactorsBlockAfterPollClosesItsConnection")
     {
         checkAStopFromTheFirstConnectPassClosesItsConnection<SSLSocketInitiator, TlsPeer>(FirstPassRun::blockAfterPoll,
+                                                                                          tlsInitiatorLines());
+    }
+    SECTION("theSSLReactorsFirstPollClosesItsConnection")
+    {
+        checkAStopFromTheFirstConnectPassClosesItsConnection<SSLSocketInitiator, TlsPeer>(FirstPassRun::poll,
                                                                                           tlsInitiatorLines());
     }
 #endif

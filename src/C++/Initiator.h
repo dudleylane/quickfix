@@ -78,6 +78,9 @@ public:
     /// dropped -- once the session's own ReconnectInterval has passed (#280). So poll one on after false for as long as
     /// it should run: a loop that polls only while poll() returns true polls it once, and a session that then goes down
     /// stays down.
+    /// Like start()'s, a first poll()'s initialization is waited for by a stop() from another thread, and cancelled by
+    /// one from its own callbacks -- an SSL initiator's Log events -- in which case poll() stops the initiator once it
+    /// has initialized. Its first connect() pass comes after that, and is stopped as any later one is (#233, #253).
     bool poll() EXCEPT(ConfigError, RuntimeError);
 
     /// Stop initiator. force skips stop()'s own wait, up to 10 s, for the sessions to log out first. A reactor
@@ -150,9 +153,9 @@ private:
     /// start, once that stop() and the drain it leaves, if any, are finished. Returns whether to go on (#222, #221,
     /// #233, #251).
     bool beginStart();
-    /// Ends what beginStart() began: records the thread start() spawned, if any, clears the initializing mark and
-    /// wakes a stop() waiting on it. Returns whether a stop() from a thread the initiator owns cancelled the start
-    /// meanwhile, in which case the caller stops the initiator (#233).
+    /// Ends what beginStart() began, or a first poll()'s first hold: records the thread start() spawned, if any, clears
+    /// the initializing mark and wakes a stop() waiting on it. Returns whether a stop() from a thread it owns, or from
+    /// poll()'s caller, cancelled the start meanwhile; the caller then stops the initiator (#233, #253).
     bool endStart(thread_id thread);
     /// Joins what a stop() made on one of the initiator's own threads, from a callback it runs, left running (#255),
     /// claiming a stop meanwhile so that another caller waits for it too: the thread start() spawned, left recorded --
@@ -228,7 +231,9 @@ private:
     // #233: a start() or block() has cleared m_stop and not yet recorded the thread that runs the initiator -- the one
     // start() spawns, or block()'s own, just before onStart(). A stop() then ran onStop() under onInitialize() and had
     // no thread to join, so one from another thread now waits on m_stopDone until this clears; one from a thread the
-    // initiator owns, which would wait on itself, cancels the start instead. Guarded by m_stopMutex.
+    // initiator owns, which would wait on itself, cancels the start instead. A first poll() sets it too, for its
+    // onConfigure() and onInitialize(), where poll()'s caller cancels as an owned thread does (#253). Guarded by
+    // m_stopMutex.
     bool m_initializing = false;
     // #251: the stop() under way hands its teardown to the next poller (#221) -- decided as it begins, and cleared with
     // m_stopping. A start() that meets it under way waits for it and finishes that drain, where a start() that meets

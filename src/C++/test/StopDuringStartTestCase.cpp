@@ -400,20 +400,46 @@ template <class Transport> struct Rig
     Rig() : transport(application, factory, probeSettings(Transport::initiator)) {}
 };
 
-// Runs start() or block() on a thread of its own.
+enum class Call
+{
+    start,
+    block,
+    poll
+};
+
+const char *callName(Call call) { return call == Call::start ? "start()" : call == Call::block ? "block()" : "poll()"; }
+
+// Runs start(), block() or poll() on a thread of its own.
 template <class Transport> class Starter
 {
 public:
-    Starter(const std::shared_ptr<Rig<Transport>> &rig, bool viaBlock) : m_state(std::make_shared<State>())
+    Starter(const std::shared_ptr<Rig<Transport>> &rig, bool viaBlock)
+        : Starter(rig, viaBlock ? Call::block : Call::start)
+    {
+    }
+    Starter(const std::shared_ptr<Rig<Transport>> &rig, Call call) : m_state(std::make_shared<State>())
     {
         std::shared_ptr<State> state = m_state;
         m_thread = std::thread(
-            [rig, state, viaBlock]()
+            [rig, state, call]()
             {
                 try
                 {
                     state->calling = true;
-                    viaBlock ? rig->transport.block() : rig->transport.start();
+                    if (call == Call::start)
+                    {
+                        rig->transport.start();
+                    }
+                    else if (call == Call::block)
+                    {
+                        rig->transport.block();
+                    }
+                    else
+                    {
+                        const bool polled = rig->transport.poll();
+                        std::lock_guard<std::mutex> lock(state->mutex);
+                        state->polled = polled ? "returned true" : "returned false";
+                    }
                 }
                 catch (const std::exception &e)
                 {
@@ -450,6 +476,12 @@ public:
         std::lock_guard<std::mutex> lock(m_state->mutex);
         return m_state->error;
     }
+    // For poll(): "returned true" or "returned false", once it has returned without throwing.
+    std::string polled()
+    {
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        return m_state->polled;
+    }
 
 private:
     struct State
@@ -458,6 +490,7 @@ private:
         std::atomic<bool> returned{false};
         std::mutex mutex;
         std::string error;
+        std::string polled;
     };
     std::shared_ptr<State> m_state;
     std::thread m_thread;
@@ -474,12 +507,14 @@ template <class Transport> void settle(Rig<Transport> &rig)
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
 }
 
-// A stop() from another thread while start() or block() initializes waits for the initialization, then stops the
-// transport as started: onStop() does not run under onInitialize(), and when stop() returns the thread start()
-// spawned -- which ran onStart() -- has been joined.
-template <class Transport> void checkAStopFromAnotherThreadWaitsForTheInitialization(bool viaBlock)
+// A stop() from another thread while start(), block() or a first poll() initializes waits for the initialization, then
+// stops the transport as started: onStop() does not run under onInitialize(), and when stop() returns the thread
+// start() spawned -- which ran onStart() -- has been joined. poll() runs no onStart(); it returns false, the transport
+// stopped once both have returned. Before #253 a first poll()'s initialization was not marked: the stop() tore the
+// transport down under onInitialize() and returned at once.
+template <class Transport> void checkAStopFromAnotherThreadWaitsForTheInitialization(Call call)
 {
-    INFO((viaBlock ? "block()" : "start()"));
+    INFO(callName(call));
     std::shared_ptr<Rig<Transport>> rig = std::make_shared<Rig<Transport>>();
     Transport &transport = rig->transport;
     std::shared_ptr<std::atomic<int>> phase = std::make_shared<std::atomic<int>>(0);
@@ -491,31 +526,40 @@ template <class Transport> void checkAStopFromAnotherThreadWaitsForTheInitializa
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     };
 
-    Starter<Transport> starter(rig, viaBlock);
+    Starter<Transport> starter(rig, call);
     REQUIRE(waitFor([phase]() { return phase->load() == 1; }));
     *phase = 2;
     transport.stop();
     const int returnedAtStop = transport.probe.startsReturned;
+    const bool initializingAtStop = transport.probe.initializing;
 
     CHECK_FALSE(transport.probe.stopOverlappedInitialize);
+    CHECK_FALSE(initializingAtStop);
     CHECK(transport.isStopped());
-    if (!viaBlock)
+    if (call == Call::start)
     {
         CHECK(returnedAtStop == 1);
     }
     REQUIRE(starter.returned(std::chrono::seconds(5)));
     CHECK(starter.error() == "");
+    if (call == Call::poll)
+    {
+        CHECK(starter.polled() == "returned false");
+    }
     settle(*rig);
-    CHECK(transport.probe.startsEntered == 1);
-    CHECK(transport.probe.startsReturned == 1);
+    const int started = call == Call::poll ? 0 : 1;
+    CHECK(transport.probe.startsEntered == started);
+    CHECK(transport.probe.startsReturned == started);
+    CHECK(transport.probe.stops == 1);
 }
 
-// A stop() from one of the initialization's own callbacks, on the starting thread, would wait on itself: it returns
-// at once and cancels the start, which stops the transport -- start() or block() returns with it stopped, and with
-// start()'s thread joined.
-template <class Transport> void checkAStopFromTheInitializationCancelsTheStart(bool viaBlock)
+// A stop() from one of the initialization's own callbacks, on the calling thread, would wait on itself: it returns at
+// once and cancels the start, which stops the transport -- start(), block() or poll() returns with it stopped, and with
+// start()'s thread joined. poll() stops it once onInitialize() has returned, and returns false. Before #253 a first
+// poll()'s callback tore the transport down from inside onInitialize().
+template <class Transport> void checkAStopFromTheInitializationCancelsTheStart(Call call)
 {
-    INFO((viaBlock ? "block()" : "start()"));
+    INFO(callName(call));
     std::shared_ptr<Rig<Transport>> rig = std::make_shared<Rig<Transport>>();
     Transport &transport = rig->transport;
     Transport *self = &transport;
@@ -527,13 +571,15 @@ template <class Transport> void checkAStopFromTheInitializationCancelsTheStart(b
         *stopSeconds = secondsSince(begin);
     };
 
+    std::string polled;
     {
-        Starter<Transport> starter(rig, viaBlock);
+        Starter<Transport> starter(rig, call);
         if (!starter.returned(std::chrono::seconds(10)))
         {
-            FAIL("start() or block() never returned: the stop() made from its initialization waited on itself");
+            FAIL(callName(call) << " never returned: the stop() made from its initialization waited on itself");
         }
         CHECK(starter.error() == "");
+        polled = starter.polled();
     }
     const int returnedAtStart = transport.probe.startsReturned;
 
@@ -541,16 +587,30 @@ template <class Transport> void checkAStopFromTheInitializationCancelsTheStart(b
     CHECK(*stopSeconds < 1.0);
     CHECK_FALSE(transport.probe.stopOverlappedInitialize);
     CHECK(transport.isStopped());
-    CHECK(returnedAtStart == 1);
+    if (call == Call::poll)
+    {
+        CHECK(polled == "returned false");
+        CHECK(returnedAtStart == 0);
+        CHECK(transport.probe.stops == 1);
+        if constexpr (Transport::initiator)
+        {
+            // The first connect() pass, made after that stop(), starts no session.
+            CHECK_FALSE(transport.connected(*transport.getSessions().begin()));
+        }
+    }
+    else
+    {
+        CHECK(returnedAtStart == 1);
+    }
     settle(*rig);
-    CHECK(transport.probe.startsEntered == 1);
+    CHECK(transport.probe.startsEntered == (call == Call::poll ? 0 : 1));
 }
 
 // A stop() from another thread the transport owns does not wait for the start either: it returns at once, while the
 // initialization is still under way, and the start ends with the transport stopped.
-template <class Transport> void checkAStopFromAnotherOwnedThreadDoesNotWait(bool viaBlock)
+template <class Transport> void checkAStopFromAnotherOwnedThreadDoesNotWait(Call call)
 {
-    INFO((viaBlock ? "block()" : "start()"));
+    INFO(callName(call));
     std::shared_ptr<Rig<Transport>> rig = std::make_shared<Rig<Transport>>();
     Transport &transport = rig->transport;
     Transport *self = &transport;
@@ -576,10 +636,12 @@ template <class Transport> void checkAStopFromAnotherOwnedThreadDoesNotWait(bool
         }
     };
 
+    std::string polled;
     {
-        Starter<Transport> starter(rig, viaBlock);
+        Starter<Transport> starter(rig, call);
         REQUIRE(starter.returned(std::chrono::seconds(10)));
         CHECK(starter.error() == "");
+        polled = starter.polled();
     }
     const int returnedAtStart = transport.probe.startsReturned;
     REQUIRE(waitFor([stopSeconds]() { return stopSeconds->load() >= 0; }, std::chrono::seconds(10)));
@@ -587,17 +649,26 @@ template <class Transport> void checkAStopFromAnotherOwnedThreadDoesNotWait(bool
     CHECK(*stopSeconds < 1.0);
     CHECK_FALSE(transport.probe.stopOverlappedInitialize);
     CHECK(transport.isStopped());
-    CHECK(returnedAtStart == 1);
+    if (call == Call::poll)
+    {
+        CHECK(polled == "returned false");
+        CHECK(returnedAtStart == 0);
+        CHECK(transport.probe.stops == 1);
+    }
+    else
+    {
+        CHECK(returnedAtStart == 1);
+    }
     settle(*rig);
-    CHECK(transport.probe.startsEntered == 1);
+    CHECK(transport.probe.startsEntered == (call == Call::poll ? 0 : 1));
 }
 
 // A stop() waiting for an initialization that then throws -- a bind failure, say -- goes on, and the transport ends
 // stopped. An acceptor's failed initialization has left it stopped by then (#252), so that stop() finds nothing to tear
 // down and runs no onStop(): the failure sets it stopped before letting the stop() go on.
-template <class Transport> void checkAStopWaitingForAFailedInitializationGoesOn(bool viaBlock)
+template <class Transport> void checkAStopWaitingForAFailedInitializationGoesOn(Call call)
 {
-    INFO((viaBlock ? "block()" : "start()"));
+    INFO(callName(call));
     std::shared_ptr<Rig<Transport>> rig = std::make_shared<Rig<Transport>>();
     Transport &transport = rig->transport;
     std::shared_ptr<std::atomic<int>> phase = std::make_shared<std::atomic<int>>(0);
@@ -609,7 +680,7 @@ template <class Transport> void checkAStopWaitingForAFailedInitializationGoesOn(
         throw RuntimeError("the initialization failed");
     };
 
-    Starter<Transport> starter(rig, viaBlock);
+    Starter<Transport> starter(rig, call);
     REQUIRE(waitFor([phase]() { return phase->load() == 1; }));
     *phase = 2;
     // On a thread of its own, which keeps the transport: one left waiting would otherwise hang the case.
@@ -640,6 +711,43 @@ template <class Transport> void checkAStopWaitingForAFailedInitializationGoesOn(
     {
         CHECK(transport.probe.stops == 0);
     }
+}
+
+// A stop() from one of the initialization's own callbacks, which cancels it, still stops the transport when the
+// initialization then throws: an acceptor's failure leaves it stopped (#252), and the stop() finds nothing to tear
+// down; an initiator's leaves it reading as started (#287), and poll() makes the cancelled stop() once the
+// initialization has thrown, so onStop() runs, after onInitialize(). Dropped with the cancellation, that stop() would
+// have done nothing, where it tore the initiator down itself before a first poll()'s initialization was marked (#253).
+template <class Transport> void checkAStopFromAFailingInitializationStillStops(Call call)
+{
+    INFO(callName(call));
+    std::shared_ptr<Rig<Transport>> rig = std::make_shared<Rig<Transport>>();
+    Transport &transport = rig->transport;
+    Transport *self = &transport;
+    std::shared_ptr<std::atomic<double>> stopSeconds = std::make_shared<std::atomic<double>>(-1);
+    transport.probe.duringInitialize = [self, stopSeconds]()
+    {
+        const Clock::time_point begin = Clock::now();
+        self->stop();
+        *stopSeconds = secondsSince(begin);
+        throw RuntimeError("the initialization failed");
+    };
+
+    {
+        Starter<Transport> starter(rig, call);
+        if (!starter.returned(std::chrono::seconds(10)))
+        {
+            FAIL(callName(call) << " never returned: the stop() made from its initialization waited on itself");
+        }
+        CHECK(starter.error().find("the initialization failed") != std::string::npos);
+    }
+
+    CHECK(*stopSeconds >= 0);
+    CHECK(*stopSeconds < 1.0);
+    CHECK_FALSE(transport.probe.stopOverlappedInitialize);
+    CHECK(transport.isStopped());
+    CHECK(transport.probe.startsEntered == 0);
+    CHECK(transport.probe.stops == (Transport::initiator ? 1 : 0));
 }
 
 // A start() or block() made on a transport still running -- here one whose onStart() returned at once, as a threaded
@@ -1023,14 +1131,74 @@ void checkAStartMeetingAStopThatLeavesADrain(bool viaBlock, bool force)
     settle(*rig);
 }
 
-enum class Call
+// A stop() from another thread while a first poll() initializes the initiator waits for the initialization, as one does
+// for start()'s (#233, #253), and poll() drives the initiator by the time it goes on: the stop() knows as it begins
+// that it hands its teardown to the drain the polls after it run, and a start() that meets it under way waits for it
+// and finishes that drain (#251). Unmarked, the initialization went on under the stop(), which found the initiator not
+// yet poll()-driven as it began and recorded no drain, though its decision, made once the poll() had finished, left
+// one: the start() returned at once, the drain left to a poll() that may never come, the session disabled.
+void checkAStopDuringAFirstPollsInitializationLeavesTheDrainItRecorded()
 {
-    start,
-    block,
-    poll
-};
+    std::shared_ptr<Rig<DrainingInitiator>> rig = std::make_shared<Rig<DrainingInitiator>>();
+    DrainingInitiator &transport = rig->transport;
+    REQUIRE(transport.getSessions().size() == 1);
+    Session *session = Session::lookupSession(*transport.getSessions().begin());
+    REQUIRE(session != nullptr);
+    std::shared_ptr<std::atomic<int>> phase = std::make_shared<std::atomic<int>>(0);
+    transport.probe.duringInitialize = [phase]()
+    {
+        *phase = 1;
+        waitFor([phase]() { return phase->load() == 2; });
+        // Time for the stop() below to reach the initiator while this still initializes.
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    };
 
-const char *callName(Call call) { return call == Call::start ? "start()" : call == Call::block ? "block()" : "poll()"; }
+    Starter<DrainingInitiator> poller(rig, Call::poll);
+    REQUIRE(waitFor([phase]() { return phase->load() == 1; }));
+    std::shared_ptr<std::atomic<bool>> stopReturned = std::make_shared<std::atomic<bool>>(false);
+    std::thread stopper(
+        [rig, stopReturned]()
+        {
+            rig->transport.stop();
+            *stopReturned = true;
+        });
+    JoinOnceDone join{stopper, stopReturned};
+    // Let go however the case ends, before the stopper is joined.
+    struct Release
+    {
+        DrainingInitiator &transport;
+        ~Release() { transport.release(); }
+    } release{transport};
+    *phase = 2;
+
+    // Held where it decides, once it has logged the session out, and the poll() returned: initialized, its first
+    // connect() pass made.
+    REQUIRE(waitFor([&transport]() { return transport.held(); }));
+    REQUIRE(poller.returned(std::chrono::seconds(5)));
+    CHECK(poller.error() == "");
+    CHECK(poller.polled() == "returned false");
+    bool returnedWhileHeld = false;
+    {
+        Starter<DrainingInitiator> starter(rig, Call::start);
+        REQUIRE(waitFor([&starter]() { return starter.calling(); }));
+        // Not at all while the stop() is held, here for a second, by when the start has long reached its lock.
+        returnedWhileHeld = starter.returned(std::chrono::seconds(1));
+        transport.release();
+        CHECK(starter.returned(std::chrono::seconds(5)));
+        CHECK(starter.error() == "");
+    }
+    CHECK_FALSE(returnedWhileHeld);
+    REQUIRE(waitFor([stopReturned]() { return stopReturned->load(); }));
+
+    // Stopped and not started again, its drain finished: the session enabled, nothing pending.
+    CHECK(transport.isStopped());
+    CHECK(transport.probe.initializations == 1);
+    CHECK_FALSE(transport.probe.stopOverlappedInitialize);
+    CHECK(transport.probe.startsEntered == 0);
+    CHECK(session->isEnabled());
+    CHECK_FALSE(transport.drainPending());
+    settle(*rig);
+}
 
 // Calls start(), block() or poll() on a thread of its own -- marked as one the transport owns if asked -- again and
 // again while it is refused as already processing, which it is until the stopped run's thread has let go, for up to
@@ -1407,28 +1575,43 @@ TEST_CASE("AcceptorStopDuringStartTests")
 {
     SECTION("aStopFromAnotherThreadWaitsForTheInitialization")
     {
-        checkAStopFromAnotherThreadWaitsForTheInitialization<ProbeAcceptor>(false);
-        checkAStopFromAnotherThreadWaitsForTheInitialization<ProbeAcceptor>(true);
+        for (Call call : {Call::start, Call::block, Call::poll})
+        {
+            checkAStopFromAnotherThreadWaitsForTheInitialization<ProbeAcceptor>(call);
+        }
     }
     SECTION("aStopFromTheInitializationCancelsTheStart")
     {
-        checkAStopFromTheInitializationCancelsTheStart<ProbeAcceptor>(false);
-        checkAStopFromTheInitializationCancelsTheStart<ProbeAcceptor>(true);
+        for (Call call : {Call::start, Call::block, Call::poll})
+        {
+            checkAStopFromTheInitializationCancelsTheStart<ProbeAcceptor>(call);
+        }
     }
     SECTION("aStopFromAnotherOwnedThreadDoesNotWait")
     {
-        checkAStopFromAnotherOwnedThreadDoesNotWait<ProbeAcceptor>(false);
-        checkAStopFromAnotherOwnedThreadDoesNotWait<ProbeAcceptor>(true);
+        for (Call call : {Call::start, Call::block, Call::poll})
+        {
+            checkAStopFromAnotherOwnedThreadDoesNotWait<ProbeAcceptor>(call);
+        }
     }
     SECTION("aStopWaitingForAFailedInitializationGoesOn")
     {
-        checkAStopWaitingForAFailedInitializationGoesOn<ProbeAcceptor>(false);
-        checkAStopWaitingForAFailedInitializationGoesOn<ProbeAcceptor>(true);
+        for (Call call : {Call::start, Call::block, Call::poll})
+        {
+            checkAStopWaitingForAFailedInitializationGoesOn<ProbeAcceptor>(call);
+        }
     }
     SECTION("aFailedStartOnARunningTransportKeepsItsThread")
     {
         checkAFailedStartOnARunningTransportKeepsItsThread<ProbeAcceptor>(false);
         checkAFailedStartOnARunningTransportKeepsItsThread<ProbeAcceptor>(true);
+    }
+    SECTION("aStopFromAFailingInitializationStillStops")
+    {
+        for (Call call : {Call::start, Call::block, Call::poll})
+        {
+            checkAStopFromAFailingInitializationStillStops<ProbeAcceptor>(call);
+        }
     }
     SECTION("aFailedInitializationLeavesTheAcceptorStopped")
     {
@@ -1452,28 +1635,44 @@ TEST_CASE("InitiatorStopDuringStartTests")
 {
     SECTION("aStopFromAnotherThreadWaitsForTheInitialization")
     {
-        checkAStopFromAnotherThreadWaitsForTheInitialization<ProbeInitiator>(false);
-        checkAStopFromAnotherThreadWaitsForTheInitialization<ProbeInitiator>(true);
+        for (Call call : {Call::start, Call::block, Call::poll})
+        {
+            checkAStopFromAnotherThreadWaitsForTheInitialization<ProbeInitiator>(call);
+        }
     }
     SECTION("aStopFromTheInitializationCancelsTheStart")
     {
-        checkAStopFromTheInitializationCancelsTheStart<ProbeInitiator>(false);
-        checkAStopFromTheInitializationCancelsTheStart<ProbeInitiator>(true);
+        for (Call call : {Call::start, Call::block, Call::poll})
+        {
+            checkAStopFromTheInitializationCancelsTheStart<ProbeInitiator>(call);
+        }
     }
     SECTION("aStopFromAnotherOwnedThreadDoesNotWait")
     {
-        checkAStopFromAnotherOwnedThreadDoesNotWait<ProbeInitiator>(false);
-        checkAStopFromAnotherOwnedThreadDoesNotWait<ProbeInitiator>(true);
+        for (Call call : {Call::start, Call::block, Call::poll})
+        {
+            checkAStopFromAnotherOwnedThreadDoesNotWait<ProbeInitiator>(call);
+        }
     }
     SECTION("aStopWaitingForAFailedInitializationGoesOn")
     {
-        checkAStopWaitingForAFailedInitializationGoesOn<ProbeInitiator>(false);
-        checkAStopWaitingForAFailedInitializationGoesOn<ProbeInitiator>(true);
+        for (Call call : {Call::start, Call::block, Call::poll})
+        {
+            checkAStopWaitingForAFailedInitializationGoesOn<ProbeInitiator>(call);
+        }
     }
     SECTION("aFailedStartOnARunningTransportKeepsItsThread")
     {
         checkAFailedStartOnARunningTransportKeepsItsThread<ProbeInitiator>(false);
         checkAFailedStartOnARunningTransportKeepsItsThread<ProbeInitiator>(true);
+    }
+    SECTION("aStopFromAFailingInitializationStillStops")
+    {
+        checkAStopFromAFailingInitializationStillStops<ProbeInitiator>(Call::poll);
+    }
+    SECTION("aStopDuringAFirstPollsInitializationLeavesTheDrainItRecorded")
+    {
+        checkAStopDuringAFirstPollsInitializationLeavesTheDrainItRecorded();
     }
 }
 

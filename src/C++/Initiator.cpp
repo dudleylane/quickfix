@@ -45,6 +45,30 @@ struct ConnectPass
     bool force;
 };
 thread_local ConnectPass *t_connectPasses = nullptr;
+
+// #253: a first poll() this thread is initializing an initiator in, linked to the one it runs within, if any. A stop()
+// made on this thread meanwhile -- from one of the initialization's callbacks, such as the Log events an SSL
+// initiator's onInitialize() makes -- would wait on itself: it cancels the initialization instead, as one from
+// start()'s does (#233). Not TransportThread, as in Acceptor.cpp: poll()'s caller is the application's thread.
+struct PollInitialization
+{
+    const Initiator *initiator;
+    PollInitialization *outer;
+};
+thread_local PollInitialization *t_pollInitializations = nullptr;
+
+bool isInitializingInPoll(const Initiator *initiator)
+{
+    for (const PollInitialization *initialization = t_pollInitializations; initialization;
+         initialization = initialization->outer)
+    {
+        if (initialization->initiator == initiator)
+        {
+            return true;
+        }
+    }
+    return false;
+}
 } // namespace
 
 Initiator::Initiator(Application &application, MessageStoreFactory &messageStoreFactory,
@@ -376,11 +400,47 @@ bool Initiator::poll() EXCEPT(ConfigError, RuntimeError)
                 return false;
             }
             m_stop = false;
+            // Until endStart(), as in Acceptor::poll() (#233, #253): a stop() from another thread waits for the
+            // initialization, and one from this thread, or from a thread the initiator owns, cancels it.
+            m_initializing = true;
         }
-        onConfigure(m_settings);
-        onInitialize(m_settings);
-        connect();
+        try
+        {
+            PollInitialization initialization{this, t_pollInitializations};
+            t_pollInitializations = &initialization;
+            auto leave = sg::make_scope_guard([&initialization]() { t_pollInitializations = initialization.outer; });
+            onConfigure(m_settings);
+            onInitialize(m_settings);
+        }
+        catch (...)
+        {
+            // Ended on every way out, so that a stop() waiting for the initialization goes on. A failed initialization
+            // leaves the initiator reading as started, as a failed start() does (#287), so a stop() one of its
+            // callbacks made meanwhile, which cancelled it, is made now: it stops the initiator, as it did itself
+            // before the initialization was marked. Left to endStart(), it was lost, and that stop() did nothing, as
+            // start()'s and block()'s still are (#295).
+            if (endStart(0))
+            {
+                stop();
+            }
+            throw;
+        }
+        // Driven by poll() from here, before a stop() waiting for the initialization goes on, and before the first
+        // connect() pass, which then runs as every later pass of a poll()-driven initiator does, in onPoll() (#280): a
+        // stop() made during it -- from another thread, or from one of its Log events once the pass ends (#264) --
+        // hands a reactor initiator's teardown to the drain the polls after it run, which closes the connection the
+        // pass made (#250), and knows that as it begins (#251). Cleared after the pass, a stop() made from it took the
+        // full teardown, whose onStop() is empty there: the connection stayed open. And a stop() made during the
+        // initialization found the initiator running, tore it down beside onInitialize(), and returned with the
+        // initialization still going (#253).
         m_firstPoll = false;
+        if (endStart(0))
+        {
+            // Cancelled by a stop() from the initialization's own callbacks: stop now. The pass below then starts no
+            // session, and a reactor initiator's onPoll() finishes the drain.
+            stop();
+        }
+        connect();
     }
 
     return onPoll();
@@ -405,14 +465,15 @@ void Initiator::stop(bool force)
     // own thread does not wait, since the stop running joins it: it returns at once, as every caller did.
     {
         std::unique_lock<std::mutex> lock(m_stopMutex);
-        // A start() or block() is initializing the initiator (#233). Stopped now, onStop() ran under onInitialize(),
-        // and the thread start() then spawned was never joined: a binding's close() freed the initiator under it. Wait
-        // until the start has recorded that thread, and stop the initiator as started. A thread the initiator owns --
-        // the starting one itself, in one of the initialization's callbacks -- would wait on itself: it cancels the
-        // start instead, which then stops the initiator.
+        // A start(), block() or first poll() is initializing the initiator (#233, #253). Stopped now, onStop() ran
+        // under onInitialize(), and the thread start() then spawned was never joined: a binding's close() freed the
+        // initiator under it. Wait until the initialization has ended -- start() has recorded that thread -- and stop
+        // the initiator as started. A thread the initiator owns -- start()'s or block()'s caller itself, in one of the
+        // initialization's callbacks -- or poll()'s caller in one of them would wait on itself: it cancels the start
+        // instead, which then stops the initiator.
         if (m_initializing)
         {
-            if (TransportThread::isOwnedBy(this))
+            if (TransportThread::isOwnedBy(this) || isInitializingInPoll(this))
             {
                 m_startCancelled = true;
                 return;
@@ -454,10 +515,9 @@ void Initiator::stop(bool force)
         }
         // Whether this stop() hands its teardown to the next poller below (#221): a reactor initiator poll() drives,
         // forced or not (#232). Known now, for a start() that meets this stop() under way: that start() waits for it
-        // and finishes the drain (#251). What decides it holds while this stop() runs -- no start gets past
-        // beginStart(), and no first poll() begins initializing -- but for a first poll() already initializing as it
-        // began, which nothing marks (#253): finished meanwhile, it clears m_firstPoll, and this stop() then leaves a
-        // drain it did not record here.
+        // and finishes the drain (#251). What decides it holds while this stop() runs: no start gets past
+        // beginStart(), no first poll() begins initializing, and one initializing as this stop() began was waited for
+        // above, and cleared m_firstPoll before it let this go on, and before its first connect() pass (#253).
         m_stopLeavesDrain = pollDrainsStop() && !m_firstPoll && m_threadid == 0;
         m_stopping = true;
     }

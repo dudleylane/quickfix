@@ -79,8 +79,8 @@ void ThreadedSocketAcceptor::onInitialize(const SessionSettings &sessionSettings
     // stayed bound with no accept thread until a stop(), and a retried start() or block() failed on the first of them;
     // destroyed without a stop(), the acceptor kept them bound until the process exited (#247). Nothing else releases
     // them now: the failure leaves the acceptor stopped, and a stop() then has nothing to tear down (#252). Only those
-    // still filed are closed: a stop() made during a first poll(), whose initialization it does not wait for (#253),
-    // takes m_sockets and closes them itself. Never the rest of m_sockets: those would be a running acceptor's
+    // still filed are closed -- a stop() made during a first poll()'s initialization took m_sockets and closed them
+    // itself until #253 made it wait -- and never the rest of m_sockets: those would be a running acceptor's
     // listeners, in use by their threads, which another start() reached here until #252 refused it.
     std::vector<socket_handle> filed;
     auto release = sg::make_scope_guard(

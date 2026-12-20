@@ -87,7 +87,9 @@ public:
     /// poll(): poll() never returns true on it, the first binding its ports but accepting no connection on them, and
     /// stop() closes them.
     /// A first poll() is refused, with a RuntimeError, on an acceptor start() or block() has started and nothing has
-    /// stopped since, and like start() leaves the acceptor stopped if its initialization throws (#252).
+    /// stopped since, and like start() leaves the acceptor stopped if its initialization throws (#252). Like start()'s,
+    /// its initialization is waited for by a stop() from another thread, and cancelled by one from its own callbacks --
+    /// an SSL acceptor's Log events -- in which case poll() stops the acceptor once it has initialized (#233, #253).
     bool poll() EXCEPT(ConfigError, RuntimeError);
 
     /// Stop acceptor. force skips stop()'s own wait, up to 10 s, for the sessions to log out first. A reactor acceptor
@@ -140,9 +142,9 @@ private:
     /// start, once that stop() and the drain it leaves, if any, are finished. Returns whether to go on (#222, #233,
     /// #251).
     bool beginStart();
-    /// Ends what beginStart() began: records the thread start() spawned, if any, clears the initializing mark and
-    /// wakes a stop() waiting on it. Returns whether a stop() from a thread the acceptor owns cancelled the start
-    /// meanwhile, in which case the caller stops the acceptor (#233).
+    /// Ends what beginStart() began, or a first poll()'s first hold: records the thread start() spawned, if any, clears
+    /// the initializing mark and wakes a stop() waiting on it. Returns whether a stop() from a thread it owns, or from
+    /// poll()'s caller, cancelled the start meanwhile; the caller then stops the acceptor (#233, #253).
     bool endStart(thread_id thread);
     /// Joins what a stop() made on one of the acceptor's own threads, from a callback it runs, left running (#255),
     /// claiming a stop meanwhile so that another caller waits for it too: the thread start() spawned, left recorded --
@@ -206,7 +208,9 @@ private:
     // #233: a start() or block() has cleared m_stop and not yet recorded the thread that runs the acceptor -- the one
     // start() spawns, or block()'s own, just before onStart(). A stop() then ran onStop() under onInitialize() and had
     // no thread to join, so one from another thread now waits on m_stopDone until this clears; one from a thread the
-    // acceptor owns, which would wait on itself, cancels the start instead. Guarded by m_stopMutex.
+    // acceptor owns, which would wait on itself, cancels the start instead. A first poll() sets it too, for its
+    // onConfigure() and onInitialize(), where poll()'s caller cancels as an owned thread does (#253). Guarded by
+    // m_stopMutex.
     bool m_initializing = false;
     // #251: the stop() under way hands its teardown to the next poller (#203) -- decided as it begins, and cleared with
     // m_stopping. A start() that meets it under way waits for it and finishes that drain, where a start() that meets
