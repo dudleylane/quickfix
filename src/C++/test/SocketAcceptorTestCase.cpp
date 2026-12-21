@@ -284,11 +284,12 @@ std::vector<int> freePorts(int count)
     return port;
 }
 
-// A session on each port, bound in the order given.
-SessionSettings retrySettings(const std::vector<int> &port)
+// A session on each port, bound in the order given, with SO_REUSEADDR only when asked for.
+SessionSettings retrySettings(const std::vector<int> &port, bool reuseAddress = false)
 {
     std::stringstream config;
-    config << "[DEFAULT]\nConnectionType=acceptor\nNonStopSession=Y\nUseDataDictionary=N\nSocketReuseAddress=N\n";
+    config << "[DEFAULT]\nConnectionType=acceptor\nNonStopSession=Y\nUseDataDictionary=N\nSocketReuseAddress="
+           << (reuseAddress ? "Y" : "N") << "\n";
     for (std::size_t i = 0; i < port.size(); ++i)
     {
         config << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=RETRY" << i
@@ -396,14 +397,22 @@ template <typename AcceptorType> void checkAFailedBindCanBeRetried(int ports, St
 // port, which the acceptor's own listener held: a bind failure's error, which a caller retrying a failed bind (#231)
 // retried for ever. The refusal touches nothing the acceptor holds: no descriptor is opened or closed, and both ports
 // go on accepting (#247). Stopped, the acceptor starts again.
+//
+// The restart binds the ports again, so they are bound with SO_REUSEADDR, as the transport binds by default. A
+// connection the checks below made can still hold its port after stop(true), which shuts each one down: while
+// loopback packets are delayed (under load, say) the kernel keeps the acceptor's side until they arrive, and in
+// TIME_WAIT for a minute when the client's FIN came after the shutdown. Without SO_REUSEADDR that fails the bind
+// (#299). Nor does the bind catch a socket stop(true) leaves open, with SO_REUSEADDR or without, so the descriptors
+// are counted instead.
 template <typename AcceptorType> void checkARunningAcceptorRefusesAnotherStart(StartBy by)
 {
     INFO((by == StartBy::start ? "run by start()" : "run by block()"));
     const std::vector<int> port = freePorts(2);
-    SessionSettings settings = retrySettings(port);
+    SessionSettings settings = retrySettings(port, true);
     NullApplication application;
     MemoryStoreFactory factory;
     AcceptorType acceptor(application, factory, settings);
+    const std::size_t unstarted = openDescriptors();
 
     if (by == StartBy::start)
     {
@@ -464,6 +473,7 @@ template <typename AcceptorType> void checkARunningAcceptorRefusesAnotherStart(S
         CHECK(accepts(each));
     }
     acceptor.stop(true);
+    CHECK(openDescriptors() == unstarted);
     for (int each : port)
     {
         CHECK_FALSE(acceptsOnce(each));
@@ -474,6 +484,7 @@ template <typename AcceptorType> void checkARunningAcceptorRefusesAnotherStart(S
         CHECK(accepts(each));
     }
     acceptor.stop(true);
+    CHECK(openDescriptors() == unstarted);
 }
 } // namespace
 
