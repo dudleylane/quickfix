@@ -1167,8 +1167,10 @@ void checkAStopDuringAHandOverLeavesNoDrain(bool force)
     // taking over first, where the interleavings this checks lie, and scheduling noise spreads the iterations around
     // that boundary.
     int offset = 0;
-    const auto until = Clock::now() + seconds(5);
-    while (Clock::now() < until && iterations < 2000)
+    // A count of iterations, not a time: on two CPUs an iteration takes about three times as long as on an idle
+    // machine, and a 5 s bound ran a third of the iterations there, with the interleavings checked rarer in each
+    // (#298).
+    while (iterations < 2000)
     {
         Listener listener;
         // ReconnectInterval=0: a block() that goes ahead after finishing a drain reconnects at once, which gives the
@@ -1278,7 +1280,6 @@ void checkAStopDuringAHandOverLeavesNoDrain(bool force)
     }
     INFO(iterations << " iterations: " << cancelled << " cancelled, " << wentAhead << " went ahead, " << stoppedRunning
                     << " stopped running; offset " << offset);
-    CHECK(iterations >= 20);
     CHECK(leftDisabled == 0);
 }
 } // namespace
