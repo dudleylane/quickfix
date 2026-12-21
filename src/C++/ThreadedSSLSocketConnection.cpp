@@ -122,6 +122,8 @@
 #include "ThreadedSSLSocketInitiator.h"
 #include "Utility.h"
 
+#include <optional>
+
 #ifndef _MSC_VER
 #include <poll.h>
 #endif
@@ -448,10 +450,37 @@ void ThreadedSSLSocketConnection::processStream()
     }
 }
 
+namespace
+{
+// The session a connection's first message names, as Session::lookupSession(message, true) reads it: the message's
+// BeginString, with its SenderCompID and TargetCompID swapped.
+std::optional<SessionID> namedSessionID(const std::string &message)
+{
+    Message parsed;
+    if (!parsed.setStringHeader(message))
+    {
+        return std::nullopt;
+    }
+    try
+    {
+        const Header &header = parsed.getHeader();
+        const std::string &beginString = FIELD_GET_REF(header, BeginString);
+        const std::string &senderCompID = FIELD_GET_REF(header, SenderCompID);
+        const std::string &targetCompID = FIELD_GET_REF(header, TargetCompID);
+        return SessionID(beginString, targetCompID, senderCompID);
+    }
+    catch (FieldNotFound &)
+    {
+        return std::nullopt;
+    }
+}
+} // namespace
+
 bool ThreadedSSLSocketConnection::setSession(const std::string &message)
 {
-    m_pSession = Session::lookupSession(message, true);
-    if (!m_pSession)
+    const std::optional<SessionID> named = namedSessionID(message);
+    Session *pSession = named ? Session::lookupSession(*named) : nullptr;
+    if (!pSession)
     {
         if (m_pLog)
         {
@@ -461,8 +490,24 @@ bool ThreadedSSLSocketConnection::setSession(const std::string &message)
         return false;
     }
 
-    SessionID sessionID = m_pSession->getSessionID();
-    m_pSession = 0;
+    // Whether this connection may serve the session is settled before the session is taken, and before it is read: a
+    // session it may not serve can belong to another owner, which may be destroying it meanwhile.
+    const SessionID &sessionID = *named;
+    if (m_sessions.find(sessionID) == m_sessions.end())
+    {
+        return false;
+    }
+
+    std::string remote_address;
+    if (pSession->isAcceptor())
+    {
+        remote_address = socket_peername(m_socket);
+        if (!pSession->getAllowedRemoteAddresses().empty() && !pSession->inAllowedRemoteAddresses(remote_address))
+        {
+            pSession->getLog()->onEvent("Deny connections to the acceptor from " + remote_address);
+            return false;
+        }
+    }
 
     // see if the session frees up within 5 seconds
     for (int i = 1; i <= 5; i++)
@@ -482,22 +527,11 @@ bool ThreadedSSLSocketConnection::setSession(const std::string &message)
     {
         return false;
     }
-    if (m_sessions.find(m_pSession->getSessionID()) == m_sessions.end())
-    {
-        return false;
-    }
 
     if (m_pSession->isAcceptor())
     {
-        std::string remote_address = socket_peername(m_socket);
-        if (!m_pSession->getAllowedRemoteAddresses().empty() && !m_pSession->inAllowedRemoteAddresses(remote_address))
-        {
-            m_pSession->getLog()->onEvent("Deny connections to the acceptor from " + remote_address);
-            return false;
-        }
         m_pSession->getLog()->onEvent("Allows connections to the acceptor from " + remote_address);
     }
-
     m_pSession->setResponder(this);
     return true;
 }

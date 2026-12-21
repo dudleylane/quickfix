@@ -18,6 +18,7 @@
 #include "TestHelper.h"
 #include "catch_amalgamated.hpp"
 
+#include <arpa/inet.h>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -52,8 +53,8 @@ int freePort()
     return ntohs(address.sin_port);
 }
 
-// Connects from 127.0.0.1, with reads timing out after five seconds.
-int connectTo(int port)
+// Connects from 127.0.0.1, or from `source` when one is given, with reads timing out after five seconds.
+int connectTo(int port, const char *source = nullptr)
 {
     sockaddr_in address{};
     address.sin_family = AF_INET;
@@ -62,6 +63,17 @@ int connectTo(int port)
     for (int attempt = 0; attempt < 100; ++attempt)
     {
         int client = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (source)
+        {
+            sockaddr_in local{};
+            local.sin_family = AF_INET;
+            ::inet_pton(AF_INET, source, &local.sin_addr);
+            if (::bind(client, reinterpret_cast<sockaddr *>(&local), sizeof(local)) != 0)
+            {
+                ::close(client);
+                return -1;
+            }
+        }
         if (::connect(client, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0)
         {
             timeval timeout{5, 0};
@@ -101,33 +113,37 @@ SessionSettings settings(int port, const std::string &acceptor, const std::strin
     return SessionSettings(config);
 }
 
-std::string logon(const std::string &acceptor)
+std::string logon(const std::string &acceptor, int seqNum = 1, bool reset = false)
 {
     Message message;
     message.getHeader().setField(BeginString(BeginString_FIX42));
     message.getHeader().setField(MsgType(MsgType_Logon));
     message.getHeader().setField(SenderCompID("CLIENT"));
     message.getHeader().setField(TargetCompID(acceptor));
-    message.getHeader().setField(MsgSeqNum(1));
+    message.getHeader().setField(MsgSeqNum(seqNum));
     message.getHeader().setField(SendingTime(UtcTimeStamp::now()));
     message.setField(EncryptMethod(0));
     message.setField(HeartBtInt(30));
+    if (reset)
+    {
+        message.setField(ResetSeqNumFlag(true));
+    }
     return message.toString();
 }
 
-// What the acceptor did with the Logon: answered it, or closed the connection.
+// What the acceptor did with what the client sent: answered with a Logon, or closed the connection.
 struct Outcome
 {
     bool loggedOn = false;
     bool closed = false;
+    std::string reply;
 };
 
-Outcome plainLogon(int port, const std::string &acceptor)
+Outcome plainLogon(int port, const std::string &request, const char *source)
 {
     Outcome outcome;
-    const int client = connectTo(port);
+    const int client = connectTo(port, source);
     REQUIRE(client >= 0);
-    const std::string request = logon(acceptor);
     REQUIRE(::send(client, request.data(), request.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(request.size()));
     std::string reply;
     char buffer[512];
@@ -147,21 +163,21 @@ Outcome plainLogon(int port, const std::string &acceptor)
         }
     }
     ::close(client);
+    outcome.reply = reply;
     return outcome;
 }
 
 #if (HAVE_SSL > 0)
-Outcome tlsLogon(int port, const std::string &acceptor)
+Outcome tlsLogon(int port, const std::string &request, const char *source)
 {
     Outcome outcome;
-    const int client = connectTo(port);
+    const int client = connectTo(port, source);
     REQUIRE(client >= 0);
     SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
     SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, nullptr);
     SSL *ssl = SSL_new(ctx);
     SSL_set_fd(ssl, client);
     REQUIRE(SSL_connect(ssl) == 1);
-    const std::string request = logon(acceptor);
     REQUIRE(SSL_write(ssl, request.data(), static_cast<int>(request.size())) == static_cast<int>(request.size()));
     std::string reply;
     char buffer[512];
@@ -184,11 +200,13 @@ Outcome tlsLogon(int port, const std::string &acceptor)
     SSL_free(ssl);
     SSL_CTX_free(ctx);
     ::close(client);
+    outcome.reply = reply;
     return outcome;
 }
 #endif
 
-template <typename AcceptorType> void check(const std::string &name, Outcome (*client)(int, const std::string &))
+template <typename AcceptorType>
+void check(const std::string &name, Outcome (*client)(int, const std::string &, const char *))
 {
     MemoryStoreFactory factory;
 
@@ -198,13 +216,31 @@ template <typename AcceptorType> void check(const std::string &name, Outcome (*c
         const int port = freePort();
         AcceptorType acceptor(application, factory, settings(port, name + "DENY", "127.0.0.2"));
         acceptor.start();
-        const Outcome outcome = client(port, name + "DENY");
         Session *session = Session::lookupSession(sessionID(name + "DENY"));
         REQUIRE(session != nullptr);
+        session->setNextSenderMsgSeqNum(5);
+        session->setNextTargetMsgSeqNum(5);
+
+        const std::string refusedLogon = logon(name + "DENY", 1, true);
+        const Outcome outcome = client(port, refusedLogon + refusedLogon, nullptr);
         CHECK_FALSE(outcome.loggedOn);
         CHECK(outcome.closed);
+        // The refused connection's own thread may still be ending on a threaded acceptor.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (Session::isSessionRegistered(sessionID(name + "DENY")) && std::chrono::steady_clock::now() < deadline)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        CHECK_FALSE(Session::isSessionRegistered(sessionID(name + "DENY")));
         CHECK(application.callbacks == 0);
-        CHECK(session->getExpectedTargetNum() == 1);
+        CHECK_FALSE(session->isLoggedOn());
+        CHECK(session->getExpectedSenderNum() == 5);
+        CHECK(session->getExpectedTargetNum() == 5);
+
+        // The address the session allows still logs on, where the session left off.
+        const Outcome allowed = client(port, logon(name + "DENY", 5), "127.0.0.2");
+        CHECK(allowed.loggedOn);
+        CHECK(allowed.reply.find("\00134=5\001") != std::string::npos);
         acceptor.stop(true);
     }
 
@@ -214,7 +250,7 @@ template <typename AcceptorType> void check(const std::string &name, Outcome (*c
         const int port = freePort();
         AcceptorType acceptor(application, factory, settings(port, name + "ALLOW", "127.0.0.2,127.0.0.1"));
         acceptor.start();
-        const Outcome outcome = client(port, name + "ALLOW");
+        const Outcome outcome = client(port, logon(name + "ALLOW"), nullptr);
         CHECK(outcome.loggedOn);
         CHECK(application.callbacks > 0);
         acceptor.stop(true);

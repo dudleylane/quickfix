@@ -4808,3 +4808,341 @@ TEST_CASE("InitiatorSourceTests")
     }
     SECTION("aReconnectTakesASourcePortItsLastConnectionLeftInTimeWait") { checkAReconnectFromASourcePortInTimeWait(); }
 }
+
+namespace
+{
+// A client of an acceptor, plain or TLS, or the accepted end of an initiator's connection: it sends bytes and keeps
+// what comes back.
+class BindingPeer
+{
+public:
+    BindingPeer(int fd, bool tls) : m_fd(fd)
+    {
+#if (HAVE_SSL > 0)
+        if (tls && m_fd >= 0)
+        {
+            m_ctx = SSL_CTX_new(TLS_client_method());
+            SSL_CTX_set_verify(m_ctx, SSL_VERIFY_NONE, nullptr);
+            m_ssl = SSL_new(m_ctx);
+            SSL_set_fd(m_ssl, m_fd);
+            if (SSL_connect(m_ssl) != 1)
+            {
+                ERR_clear_error();
+                m_closed = true;
+            }
+        }
+#else
+        (void)tls;
+#endif
+        if (m_fd < 0)
+        {
+            m_closed = true;
+        }
+    }
+    BindingPeer(const BindingPeer &) = delete;
+    BindingPeer &operator=(const BindingPeer &) = delete;
+    ~BindingPeer()
+    {
+#if (HAVE_SSL > 0)
+        if (m_ssl)
+        {
+            SSL_free(m_ssl);
+        }
+        if (m_ctx)
+        {
+            SSL_CTX_free(m_ctx);
+        }
+#endif
+        if (m_fd >= 0)
+        {
+            ::close(m_fd);
+        }
+    }
+
+    bool send(const std::string &bytes)
+    {
+        if (m_closed)
+        {
+            return false;
+        }
+#if (HAVE_SSL > 0)
+        if (m_ssl)
+        {
+            return SSL_write(m_ssl, bytes.data(), static_cast<int>(bytes.size())) == static_cast<int>(bytes.size());
+        }
+#endif
+        return sendAll(m_fd, bytes);
+    }
+
+    // Reads until what came back holds `wanted`, the connection closes, or `limit` passes.
+    bool readUntil(const std::string &wanted, std::chrono::milliseconds limit)
+    {
+        const auto end = std::chrono::steady_clock::now() + limit;
+        while (m_received.find(wanted) == std::string::npos && !m_closed)
+        {
+            const auto left =
+                std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count();
+            if (left <= 0)
+            {
+                return false;
+            }
+            bool pending = false;
+#if (HAVE_SSL > 0)
+            pending = m_ssl && SSL_pending(m_ssl) > 0;
+#endif
+            if (!pending)
+            {
+                pollfd readable{m_fd, POLLIN, 0};
+                if (::poll(&readable, 1, static_cast<int>(std::min<long long>(left, 50))) <= 0)
+                {
+                    continue;
+                }
+            }
+            char bytes[4096];
+            int count = 0;
+#if (HAVE_SSL > 0)
+            if (m_ssl)
+            {
+                count = SSL_read(m_ssl, bytes, sizeof(bytes));
+                if (count <= 0 && SSL_get_error(m_ssl, count) == SSL_ERROR_WANT_READ)
+                {
+                    continue;
+                }
+                ERR_clear_error();
+            }
+            else
+#endif
+            {
+                count = static_cast<int>(::recv(m_fd, bytes, sizeof(bytes), 0));
+            }
+            if (count > 0)
+            {
+                m_received.append(bytes, count);
+            }
+            else
+            {
+                m_closed = true;
+            }
+        }
+        return m_received.find(wanted) != std::string::npos;
+    }
+
+    bool closed() const { return m_closed; }
+    const std::string &received() const { return m_received; }
+
+private:
+    int m_fd;
+#if (HAVE_SSL > 0)
+    SSL_CTX *m_ctx = nullptr;
+    SSL *m_ssl = nullptr;
+#endif
+    bool m_closed = false;
+    std::string m_received;
+};
+
+std::string bindingMessage(const std::string &type, const std::string &sender, const std::string &target, int seqNum,
+                           bool reset = false, const std::string &testReqID = "")
+{
+    Message message;
+    message.getHeader().setField(BeginString("FIX.4.2"));
+    message.getHeader().setField(MsgType(type));
+    message.getHeader().setField(SenderCompID(sender));
+    message.getHeader().setField(TargetCompID(target));
+    message.getHeader().setField(MsgSeqNum(seqNum));
+    message.getHeader().setField(SendingTime(UtcTimeStamp::now()));
+    if (type == "A")
+    {
+        message.setField(EncryptMethod(0));
+        message.setField(HeartBtInt(30));
+        if (reset)
+        {
+            message.setField(ResetSeqNumFlag(true));
+        }
+    }
+    if (!testReqID.empty())
+    {
+        message.setField(TestReqID(testReqID));
+    }
+    return message.toString();
+}
+
+// Keeps, per session, the callbacks that ran for it.
+class BindingApplication : public NullApplication
+{
+public:
+    void onLogon(const SessionID &id) override { record(id, "onLogon"); }
+    void onLogout(const SessionID &id) override { record(id, "onLogout"); }
+    void fromAdmin(const Message &message, const SessionID &id)
+        EXCEPT(FieldNotFound, IncorrectDataFormat, IncorrectTagValue, RejectLogon) override
+    {
+        record(id, "fromAdmin " + message.getHeader().getField(FIELD::MsgType));
+    }
+    void fromApp(const Message &message, const SessionID &id)
+        EXCEPT(FieldNotFound, IncorrectDataFormat, IncorrectTagValue, UnsupportedMessageType) override
+    {
+        record(id, "fromApp " + message.getHeader().getField(FIELD::MsgType));
+    }
+    std::string of(const SessionID &id)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_calls[id.toString()];
+    }
+
+private:
+    void record(const SessionID &id, const std::string &what)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_calls[id.toString()] += what + "; ";
+    }
+    std::mutex m_mutex;
+    std::map<std::string, std::string> m_calls;
+};
+
+std::string bindingCertificates()
+{
+#if (HAVE_SSL > 0)
+    return "ServerCertificateFile=" + certPath("127_0_0_1_server.crt") +
+           "\nServerCertificateKeyFile=" + certPath("127_0_0_1_server.key") + "\n";
+#else
+    return "";
+#endif
+}
+
+// Two sessions on two ports. A connection to the first port that names the second port's session leaves that session
+// as it was, and the second port's own connection then logs it on where it left off.
+template <typename AcceptorType> void checkOtherPortsSessionsAreLeftAlone(const std::string &name, bool tls)
+{
+    BindingApplication application;
+    MemoryStoreFactory factory;
+    const int first = freePort();
+    const int second = freePort();
+    std::stringstream config;
+    config << "[DEFAULT]\nConnectionType=acceptor\nNonStopSession=Y\nUseDataDictionary=N\n"
+           << bindingCertificates() << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=" << name
+           << "\nTargetCompID=ONE\nSocketAcceptPort=" << first
+           << "\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=" << name
+           << "\nTargetCompID=TWO\nSocketAcceptPort=" << second << "\n";
+    SessionSettings settings(config);
+    AcceptorType acceptor(application, factory, settings);
+    StopOnExit stopOnExit{acceptor};
+    acceptor.start();
+    const SessionID two("FIX.4.2", name, "TWO");
+    Session *session = Session::lookupSession(two);
+    REQUIRE(session != nullptr);
+    session->setNextSenderMsgSeqNum(5);
+    session->setNextTargetMsgSeqNum(5);
+
+    {
+        BindingPeer peer(connectTo(first), tls);
+        const std::string logon = bindingMessage("A", "TWO", name, 1, true);
+        REQUIRE(peer.send(logon + logon));
+        CHECK_FALSE(peer.readUntil("\00135=", std::chrono::seconds(5)));
+        CHECK(peer.closed());
+    }
+    // The first port's connection may still be ending on its own thread.
+    CHECK(waitUntil([&] { return !Session::isSessionRegistered(two); }, std::chrono::seconds(10)));
+    CHECK_FALSE(session->isLoggedOn());
+    CHECK(session->getExpectedSenderNum() == 5);
+    CHECK(session->getExpectedTargetNum() == 5);
+    CHECK(application.of(two).empty());
+
+    BindingPeer own(connectTo(second), tls);
+    REQUIRE(own.send(bindingMessage("A", "TWO", name, 5)));
+    CHECK(own.readUntil("\00135=A\001", std::chrono::seconds(5)));
+    CHECK(own.received().find("\00134=5\001") != std::string::npos);
+    CHECK(waitUntil([&] { return session->isLoggedOn(); }, std::chrono::seconds(5)));
+}
+
+// A live session of an initiator in the same process. A connection to an acceptor's port that names it leaves it as it
+// was: it sees none of that connection's messages, and it still answers its own counterparty.
+template <typename AcceptorType, typename InitiatorType>
+void checkOtherSessionsInTheProcessAreLeftAlone(const std::string &name, bool tls)
+{
+    BindingApplication application;
+    MemoryStoreFactory factory;
+
+    // The initiator's counterparty, run by hand.
+    const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+    auto closeListener = sg::make_scope_guard([listener]() { ::close(listener); });
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE(::bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0);
+    REQUIRE(::listen(listener, 4) == 0);
+    socklen_t length = sizeof(address);
+    REQUIRE(::getsockname(listener, reinterpret_cast<sockaddr *>(&address), &length) == 0);
+
+    const std::string initiatorName = name + "I";
+    const std::string counterparty = name + "C";
+    std::stringstream initiatorConfig;
+    initiatorConfig << "[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort="
+                    << ntohs(address.sin_port)
+                    << "\nReconnectInterval=30\nHeartBtInt=30\nNonStopSession=Y\nUseDataDictionary=N\n"
+                    << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=" << initiatorName
+                    << "\nTargetCompID=" << counterparty << "\n";
+    SessionSettings initiatorSettings(initiatorConfig);
+
+    const int port = freePort();
+    std::stringstream acceptorConfig;
+    acceptorConfig << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
+                   << "\nNonStopSession=Y\nUseDataDictionary=N\n"
+                   << bindingCertificates() << "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=" << name
+                   << "\nTargetCompID=PEER\n";
+    SessionSettings acceptorSettings(acceptorConfig);
+
+    AcceptorType acceptor(application, factory, acceptorSettings);
+    StopOnExit stopOnExit{acceptor};
+    acceptor.start();
+    InitiatorType initiator(application, factory, initiatorSettings);
+    auto stopInitiator = sg::make_scope_guard([&initiator]() { initiator.stop(true); });
+    initiator.start();
+
+    pollfd incoming{listener, POLLIN, 0};
+    REQUIRE(::poll(&incoming, 1, 10000) == 1);
+    BindingPeer own(::accept(listener, nullptr, nullptr), false);
+    REQUIRE(own.readUntil("\00135=A\001", std::chrono::seconds(10)));
+    REQUIRE(own.send(bindingMessage("A", counterparty, initiatorName, 1)));
+    const SessionID live("FIX.4.2", initiatorName, counterparty);
+    Session *session = Session::lookupSession(live);
+    REQUIRE(session != nullptr);
+    REQUIRE(waitUntil([&] { return session->isLoggedOn(); }, std::chrono::seconds(10)));
+    const std::string before = application.of(live);
+
+    {
+        BindingPeer peer(connectTo(port), tls);
+        REQUIRE(peer.send(bindingMessage("0", counterparty, initiatorName, 2) +
+                          bindingMessage("5", counterparty, initiatorName, 2)));
+        CHECK_FALSE(peer.readUntil("\00135=", std::chrono::seconds(5)));
+        CHECK(peer.closed());
+    }
+    // The acceptor's connection may still be ending on its own thread.
+    CHECK(waitUntil([&] { return !Session::isSessionRegistered(live); }, std::chrono::seconds(10)));
+    CHECK(application.of(live) == before);
+
+    REQUIRE(own.send(bindingMessage("1", counterparty, initiatorName, 2, false, "BINDING")));
+    CHECK(own.readUntil("\001112=BINDING\001", std::chrono::seconds(5)));
+    CHECK(own.received().find("\00135=5\001") == std::string::npos);
+    CHECK_FALSE(own.closed());
+    CHECK(session->isLoggedOn());
+}
+} // namespace
+
+TEST_CASE("ThreadedAcceptorBindingTests")
+{
+    SECTION("ThreadedSocketAcceptor")
+    {
+        checkOtherPortsSessionsAreLeftAlone<ThreadedSocketAcceptor>("TBPLAIN", false);
+        checkOtherSessionsInTheProcessAreLeftAlone<ThreadedSocketAcceptor, ThreadedSocketInitiator>("TBPLAINS", false);
+    }
+    SECTION("ThreadedSocketAcceptorBesideASocketInitiator")
+    {
+        checkOtherSessionsInTheProcessAreLeftAlone<ThreadedSocketAcceptor, SocketInitiator>("TBREACT", false);
+    }
+#if (HAVE_SSL > 0)
+    SECTION("ThreadedSSLSocketAcceptor")
+    {
+        checkOtherPortsSessionsAreLeftAlone<ThreadedSSLSocketAcceptor>("TBTLS", true);
+        checkOtherSessionsInTheProcessAreLeftAlone<ThreadedSSLSocketAcceptor, ThreadedSocketInitiator>("TBTLSS", true);
+    }
+#endif
+}
