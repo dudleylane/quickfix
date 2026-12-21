@@ -174,6 +174,7 @@ private:
     bool setupExpired();
     bool readMessage(std::string &msg) EXCEPT(SocketRecvFailed);
     void processStream();
+    void endDisconnected();
     bool send(const std::string &);
     bool setSession(const std::string &msg);
 

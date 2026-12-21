@@ -142,6 +142,7 @@
 #include "SocketMonitor.h"
 #include "Utility.h"
 #include "UtilitySSL.h"
+#include <atomic>
 #include <set>
 
 namespace FIX
@@ -227,6 +228,8 @@ private:
     bool m_processQueueNeedsToReadData = false;
     bool m_readFromSocketNeedsToWriteData = false;
     time_t m_handshakeStartTime = 0;
+    // Set by disconnect(), which any thread can make; from then on nothing read is handed to the session (#300).
+    std::atomic<bool> m_disconnect{false};
 };
 } // namespace FIX
 

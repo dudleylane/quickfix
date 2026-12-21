@@ -32,6 +32,7 @@
 #include "SessionID.h"
 #include "SocketMonitor.h"
 #include "Utility.h"
+#include <atomic>
 #include <set>
 
 namespace FIX
@@ -105,6 +106,8 @@ private:
     SocketMonitor *m_pMonitor;
     time_t m_setupStartTime;
     Mutex m_mutex;
+    // Set by disconnect(), which any thread can make; from then on nothing read is handed to the session (#300).
+    std::atomic<bool> m_disconnect{false};
 #ifdef _MSC_VER
     fd_set m_fds;
 #endif

@@ -239,6 +239,8 @@ bool SSLSocketConnection::didProcessQueueRequestToRead() const
 
 void SSLSocketConnection::disconnect()
 {
+    m_disconnect = true;
+
     // Send close_notify before dropping: drop() closes the fd, and the number
     // can be reused at once, so TLS I/O afterwards could reach an unrelated
     // descriptor -- which is what the destructor used to do on this path. One
@@ -481,8 +483,10 @@ void SSLSocketConnection::readMessages(SocketMonitor &socketMonitor)
         return;
     }
 
+    // What was read with a message that disconnected the session is no longer the session's: see
+    // SocketConnection::readMessages() (#300).
     std::string message;
-    while (readMessage(message))
+    while (!m_disconnect && readMessage(message))
     {
         try
         {

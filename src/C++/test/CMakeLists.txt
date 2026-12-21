@@ -34,6 +34,7 @@ if (QUICKFIX_TESTS)
   ${PROJECT_SOURCE_DIR}/src/C++/test/PollStopTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/PostgreSQLLogTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/PostgreSQLStoreTestCase.cpp
+  ${PROJECT_SOURCE_DIR}/src/C++/test/ReadAfterDisconnectTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SessionFactoryTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SessionIDTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SessionSettingsTestCase.cpp

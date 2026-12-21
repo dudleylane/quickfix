@@ -598,6 +598,7 @@ bool ThreadedSocketConnection::read()
     {
         if (m_disconnect)
         {
+            endDisconnected();
             return false;
         }
 
@@ -617,6 +618,7 @@ bool ThreadedSocketConnection::read()
     {
         if (m_disconnect)
         {
+            endDisconnected();
             return false;
         }
 
@@ -648,8 +650,10 @@ bool ThreadedSocketConnection::readMessage(std::string &msg) EXCEPT(SocketRecvFa
 
 void ThreadedSocketConnection::processStream()
 {
+    // What was read with a message that disconnected this connection -- the counterparty's Logout, say -- is no longer
+    // for any session here: handed on, a Logon among it logged a session on with no connection (#300).
     std::string msg;
-    while (readMessage(msg))
+    while (!m_disconnect && readMessage(msg))
     {
         if (!m_pSession)
         {
@@ -671,6 +675,19 @@ void ThreadedSocketConnection::processStream()
                 return;
             }
         }
+    }
+}
+
+// This connection was disconnected -- by its session, by another thread through the session, or by itself -- and
+// its thread is ending. The session answers through it no longer, so a session still logged on here logged on while
+// the disconnect was being made: a Logon its own callbacks answered by disconnecting, or one that another thread's
+// disconnect raced. Nothing else would log it out: the connection's teardown only clears the responder and
+// unregisters the session (#300).
+void ThreadedSocketConnection::endDisconnected()
+{
+    if (m_pSession && (m_pSession->receivedLogon() || m_pSession->sentLogon()))
+    {
+        m_pSession->disconnect();
     }
 }
 

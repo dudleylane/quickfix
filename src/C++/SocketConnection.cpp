@@ -113,6 +113,7 @@ bool SocketConnection::processQueue()
 
 void SocketConnection::disconnect()
 {
+    m_disconnect = true;
     if (m_pMonitor)
     {
         m_pMonitor->drop(m_socket);
@@ -279,8 +280,11 @@ void SocketConnection::readMessages(SocketMonitor &socketMonitor)
         return;
     }
 
+    // What was read with a message that disconnected the session -- its counterparty's Logout, say -- is no longer the
+    // session's: its connection is going. Handed on, a Logon among it logged the session on again with no connection
+    // (#300).
     std::string message;
-    while (readMessage(message))
+    while (!m_disconnect && readMessage(message))
     {
         try
         {

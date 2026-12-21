@@ -365,6 +365,7 @@ bool ThreadedSSLSocketConnection::read()
 
         if (m_disconnect)
         {
+            endDisconnected();
             return false;
         }
 
@@ -374,6 +375,7 @@ bool ThreadedSSLSocketConnection::read()
     {
         if (m_disconnect)
         {
+            endDisconnected();
             return false;
         }
 
@@ -393,6 +395,7 @@ bool ThreadedSSLSocketConnection::read()
     {
         if (m_disconnect)
         {
+            endDisconnected();
             return false;
         }
 
@@ -424,8 +427,10 @@ bool ThreadedSSLSocketConnection::readMessage(std::string &message) EXCEPT(Socke
 
 void ThreadedSSLSocketConnection::processStream()
 {
+    // What was read with a message that disconnected this connection is no longer for any session here: see
+    // ThreadedSocketConnection::processStream() (#300).
     std::string message;
-    while (readMessage(message))
+    while (!m_disconnect && readMessage(message))
     {
         if (!m_pSession)
         {
@@ -447,6 +452,15 @@ void ThreadedSSLSocketConnection::processStream()
                 return;
             }
         }
+    }
+}
+
+// See ThreadedSocketConnection::endDisconnected() (#300).
+void ThreadedSSLSocketConnection::endDisconnected()
+{
+    if (m_pSession && (m_pSession->receivedLogon() || m_pSession->sentLogon()))
+    {
+        m_pSession->disconnect();
     }
 }
 
