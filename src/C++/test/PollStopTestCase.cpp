@@ -33,6 +33,7 @@
 #include "config.h"
 
 #include "TestHelper.h"
+#include "TestPorts.h"
 #include <Acceptor.h>
 #include <Session.h>
 #include <SocketAcceptor.h>
@@ -88,19 +89,6 @@ public:
     }
     void onRun() {}
 };
-
-uint16_t freePort()
-{
-    int probe = ::socket(AF_INET, SOCK_STREAM, 0);
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    ::bind(probe, reinterpret_cast<sockaddr *>(&address), sizeof(address));
-    socklen_t length = sizeof(address);
-    ::getsockname(probe, reinterpret_cast<sockaddr *>(&address), &length);
-    ::close(probe);
-    return ntohs(address.sin_port);
-}
 
 SessionSettings acceptorSettings(uint16_t port)
 {

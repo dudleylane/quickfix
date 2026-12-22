@@ -10,6 +10,7 @@
 #include <ThreadedSSLSocketInitiator.h>
 
 #include "TestHelper.h"
+#include "TestPorts.h"
 #include "catch_amalgamated.hpp"
 
 #include <arpa/inet.h>
@@ -19,7 +20,6 @@
 #include <sstream>
 #include <sys/socket.h>
 #include <thread>
-#include <unistd.h>
 
 using namespace FIX;
 
@@ -32,19 +32,6 @@ using namespace FIX;
 namespace
 {
 std::string certPath(const std::string &leaf) { return TestSettings::specPath + "/../bin/cfg/certs/" + leaf; }
-
-int freePort()
-{
-    int probe = ::socket(AF_INET, SOCK_STREAM, 0);
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    ::bind(probe, reinterpret_cast<sockaddr *>(&address), sizeof(address));
-    socklen_t length = sizeof(address);
-    ::getsockname(probe, reinterpret_cast<sockaddr *>(&address), &length);
-    ::close(probe);
-    return ntohs(address.sin_port);
-}
 
 bool localhostIsLoopback()
 {

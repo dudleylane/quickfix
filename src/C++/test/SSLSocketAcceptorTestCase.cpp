@@ -13,9 +13,9 @@
 #include <UtilitySSL.h>
 
 #include "TestHelper.h"
+#include "TestPorts.h"
 #include "catch_amalgamated.hpp"
 
-#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <dirent.h>
@@ -36,19 +36,6 @@ using namespace FIX;
 namespace
 {
 std::string certPath(const std::string &leaf) { return TestSettings::specPath + "/../bin/cfg/certs/" + leaf; }
-
-int freePort()
-{
-    int probe = ::socket(AF_INET, SOCK_STREAM, 0);
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    ::bind(probe, reinterpret_cast<sockaddr *>(&address), sizeof(address));
-    socklen_t length = sizeof(address);
-    ::getsockname(probe, reinterpret_cast<sockaddr *>(&address), &length);
-    ::close(probe);
-    return ntohs(address.sin_port);
-}
 
 int connectTo(int port)
 {
@@ -122,20 +109,6 @@ std::size_t openDescriptors()
         ::closedir(dir);
     }
     return count;
-}
-
-std::vector<int> freePorts(int count)
-{
-    std::vector<int> port;
-    while (static_cast<int>(port.size()) < count)
-    {
-        const int candidate = freePort();
-        if (std::find(port.begin(), port.end(), candidate) == port.end())
-        {
-            port.push_back(candidate);
-        }
-    }
-    return port;
 }
 
 // A session on each port, bound in the order given.
@@ -496,11 +469,7 @@ TEST_CASE("SSLSocketAcceptorRestartTests")
         // on the second. That must release the first, so a start() retried once the port is free
         // binds both instead of failing on a listener left over from the first attempt (#60).
         const int first = freePort();
-        int second = freePort();
-        while (second == first)
-        {
-            second = freePort();
-        }
+        const int second = freePort();
         std::stringstream config;
         config << "[DEFAULT]\nConnectionType=acceptor\nStartTime=00:00:00\nEndTime=00:00:00\n"
                << "UseDataDictionary=N\nSocketReuseAddress=N\n"

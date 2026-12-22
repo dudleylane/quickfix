@@ -31,6 +31,7 @@
 #include <ThreadedSocketInitiator.h>
 #include <Utility.h>
 
+#include "TestPorts.h"
 #include "catch_amalgamated.hpp"
 
 #include <arpa/inet.h>
@@ -100,14 +101,6 @@ namespace
 HttpMessage request(const std::string &method, const std::string &target, const std::string &headers)
 {
     return HttpMessage(method + " " + target + " HTTP/1.1\r\n" + headers + "\r\n");
-}
-
-int freePort()
-{
-    const socket_handle probe = socket_createAcceptor(0, true);
-    const int port = socket_hostport(probe);
-    socket_close(probe);
-    return port;
 }
 
 std::string exchange(int port, const std::string &text)
