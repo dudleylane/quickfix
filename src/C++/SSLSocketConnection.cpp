@@ -116,6 +116,8 @@
 
 #if (HAVE_SSL > 0)
 
+#include <optional>
+
 #include "SSLSocketAcceptor.h"
 #include "SSLSocketConnection.h"
 #include "SSLSocketInitiator.h"
@@ -285,6 +287,32 @@ bool SSLSocketConnection::read(SocketConnector &connector)
     return true;
 }
 
+namespace
+{
+// The session a connection's first message names, as Session::lookupSession(message, true) reads it: the message's
+// BeginString, with its SenderCompID and TargetCompID swapped.
+std::optional<SessionID> namedSessionID(const std::string &message)
+{
+    Message parsed;
+    if (!parsed.setStringHeader(message))
+    {
+        return std::nullopt;
+    }
+    try
+    {
+        const Header &header = parsed.getHeader();
+        const std::string &beginString = FIELD_GET_REF(header, BeginString);
+        const std::string &senderCompID = FIELD_GET_REF(header, SenderCompID);
+        const std::string &targetCompID = FIELD_GET_REF(header, TargetCompID);
+        return SessionID(beginString, targetCompID, senderCompID);
+    }
+    catch (FieldNotFound &)
+    {
+        return std::nullopt;
+    }
+}
+} // namespace
+
 bool SSLSocketConnection::read(SSLSocketAcceptor &acceptor, SocketServer &server)
 {
     std::string message;
@@ -303,38 +331,50 @@ bool SSLSocketConnection::read(SSLSocketAcceptor &acceptor, SocketServer &server
                 return true;
             }
 
-            m_pSession = Session::lookupSession(message, true);
-            if (!isValidSession())
+            // Whether this connection may serve the session its first message names is settled before the session is
+            // taken, and before it is read: a session it may not serve can belong to another owner, which may be
+            // destroying it meanwhile. So the name is checked against the port's sessions and the registry first, and
+            // only then is the session looked up, among the acceptor's own.
+            const std::optional<SessionID> named = namedSessionID(message);
+            Session *pSession = nullptr;
+            if (named && m_sessions.find(*named) != m_sessions.end() && !Session::isSessionRegistered(*named))
             {
-                m_pSession = 0;
+                pSession = acceptor.getSession(*named);
+            }
+            if (!pSession)
+            {
                 if (acceptor.getLog())
                 {
                     acceptor.getLog()->onEvent("Session not found for incoming message: " + message);
                     acceptor.getLog()->onIncoming(message);
                 }
+                server.getMonitor().drop(m_socket);
+                return false;
             }
-            if (m_pSession)
+
+            // Enforce the acceptor's address allow-list before the first message is handed to the session, and before
+            // the session is taken. The plain reactor acceptor does the same; this path did not check at all.
+            std::string remote_address;
+            if (pSession->isAcceptor())
             {
-                m_pSession = acceptor.getSession(message, *this);
+                remote_address = socket_peername(m_socket);
+                if (!pSession->getAllowedRemoteAddresses().empty() &&
+                    !pSession->inAllowedRemoteAddresses(remote_address))
+                {
+                    pSession->getLog()->onEvent("Deny connections to the acceptor from " + remote_address);
+                    server.getMonitor().drop(m_socket);
+                    return false;
+                }
             }
+
+            m_pSession = acceptor.getSession(message, *this);
             if (!m_pSession)
             {
                 server.getMonitor().drop(m_socket);
                 return false;
             }
-
-            // Enforce the acceptor's address allow-list before the first message is handed to the
-            // session. The plain reactor acceptor does the same; this path did not check at all.
             if (m_pSession->isAcceptor())
             {
-                std::string remote_address = socket_peername(m_socket);
-                if (!m_pSession->getAllowedRemoteAddresses().empty() &&
-                    !m_pSession->inAllowedRemoteAddresses(remote_address))
-                {
-                    m_pSession->getLog()->onEvent("Deny connections to the acceptor from " + remote_address);
-                    server.getMonitor().drop(m_socket);
-                    return false;
-                }
                 m_pSession->getLog()->onEvent("Allows connections to the acceptor from " + remote_address);
             }
 
@@ -374,20 +414,6 @@ bool SSLSocketConnection::read(SSLSocketAcceptor &acceptor, SocketServer &server
         server.getMonitor().drop(m_socket);
     }
     return false;
-}
-
-bool SSLSocketConnection::isValidSession()
-{
-    if (m_pSession == 0)
-    {
-        return false;
-    }
-    SessionID sessionID = m_pSession->getSessionID();
-    if (Session::isSessionRegistered(sessionID))
-    {
-        return false;
-    }
-    return !(m_sessions.find(sessionID) == m_sessions.end());
 }
 
 void SSLSocketConnection::readFromSocket() EXCEPT(SocketRecvFailed)

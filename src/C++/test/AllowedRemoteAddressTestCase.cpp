@@ -104,7 +104,7 @@ SessionSettings settings(int port, const std::string &acceptor, const std::strin
 {
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
-           << "\nNonStopSession=Y\nUseDataDictionary=N\nAllowedRemoteAddresses=" << allowed << "\n"
+           << "\nNonStopSession=Y\nUseDataDictionary=N\nResetOnDisconnect=Y\nAllowedRemoteAddresses=" << allowed << "\n"
 #if (HAVE_SSL > 0)
            << "ServerCertificateFile=" << certPath("127_0_0_1_server.crt") << "\n"
            << "ServerCertificateKeyFile=" << certPath("127_0_0_1_server.key") << "\n"
