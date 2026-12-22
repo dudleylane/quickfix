@@ -29,8 +29,10 @@
 #include <openssl/x509v3.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <sstream>
+#include <stdexcept>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -202,11 +204,20 @@ struct TestPki
         serverCert = makeCert(serverKey, caKey, caCert, "server", "DNS:localhost,IP:127.0.0.1", false);
         otherCert = makeCert(otherKey, otherKey, nullptr, "server", "DNS:localhost,IP:127.0.0.1", false);
 
-        caFile = (std::filesystem::temp_directory_path() / ("quickfix-ut-ca-" + std::to_string(::getpid()) + ".pem"))
-                     .string();
-        FILE *f = std::fopen(caFile.c_str(), "w");
-        PEM_write_X509(f, caCert);
-        std::fclose(f);
+        // mkstemp() rather than a name made from getpid(): under test/isolate.sh every ut has the same process ID, and
+        // they share the temporary directory (#308).
+        caFile = (std::filesystem::temp_directory_path() / "quickfix-ut-ca-XXXXXX").string();
+        const int fd = ::mkstemp(caFile.data());
+        FILE *f = fd < 0 ? nullptr : ::fdopen(fd, "w");
+        if (!f)
+        {
+            throw std::runtime_error("TestPki: cannot create " + caFile);
+        }
+        const bool written = PEM_write_X509(f, caCert) == 1;
+        if (std::fclose(f) != 0 || !written)
+        {
+            throw std::runtime_error("TestPki: cannot write " + caFile);
+        }
     }
 
     ~TestPki()
