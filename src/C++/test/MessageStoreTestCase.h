@@ -25,6 +25,9 @@
 #include <fix42/NewOrderSingle.h>
 
 #include <limits.h>
+#include <map>
+#include <string>
+#include <vector>
 
 #define CHECK_MESSAGE_STORE_SET_GET                                                                                    \
     FIX42::Logon logon;                                                                                                \
@@ -53,6 +56,42 @@
     CHECK(2U == messages.size());                                                                                      \
     CHECK(heartbeat.toString() == messages[0]);                                                                        \
     CHECK(newOrderSingle.toString() == messages[1]);
+
+// A range returns every message stored in it, in order, wherever it begins: below the first stored message, at one, or
+// in a gap between two (#305).
+#define CHECK_MESSAGE_STORE_GET_RANGE                                                                                  \
+    std::map<SEQNUM, std::string> stored;                                                                              \
+    for (const SEQNUM seq : {5, 6, 7, 9})                                                                              \
+    {                                                                                                                  \
+        FIX42::Heartbeat heartbeat;                                                                                    \
+        heartbeat.getHeader().setField(MsgSeqNum(seq));                                                                \
+        stored[seq] = heartbeat.toString();                                                                            \
+        object->set(seq, stored[seq]);                                                                                 \
+    }                                                                                                                  \
+                                                                                                                       \
+    struct Range                                                                                                       \
+    {                                                                                                                  \
+        SEQNUM begin;                                                                                                  \
+        SEQNUM end;                                                                                                    \
+        std::vector<SEQNUM> expected;                                                                                  \
+    };                                                                                                                 \
+    const std::vector<Range> ranges = {{1, 10, {5, 6, 7, 9}}, {4, 10, {5, 6, 7, 9}},                                   \
+                                       {5, 10, {5, 6, 7, 9}}, {6, 7, {6, 7}},                                          \
+                                       {1, 7, {5, 6, 7}},     {1, 5, {5}},                                             \
+                                       {8, 10, {9}},          {8, 8, {}},                                              \
+                                       {10, 20, {}},          {1, 4, {}}};                                             \
+    std::vector<std::string> messages;                                                                                 \
+    for (const Range &range : ranges)                                                                                  \
+    {                                                                                                                  \
+        INFO("get(" << range.begin << ", " << range.end << ")");                                                       \
+        std::vector<std::string> expected;                                                                             \
+        for (const SEQNUM seq : range.expected)                                                                        \
+        {                                                                                                              \
+            expected.push_back(stored[seq]);                                                                           \
+        }                                                                                                              \
+        object->get(range.begin, range.end, messages);                                                                 \
+        CHECK(expected == messages);                                                                                   \
+    }
 
 #define CHECK_MESSAGE_STORE_SET_GET_UINT64                                                                             \
     uint64_t max = std::numeric_limits<uint64_t>::max();                                                               \

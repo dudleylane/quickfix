@@ -73,6 +73,8 @@ struct resetPostgreSQLStoreFixture : postgreSQLStoreFixture
 TEST_CASE_METHOD(resetPostgreSQLStoreFixture,
                  "resetPostgreSQLStoreTests"){SECTION("setGet"){CHECK_MESSAGE_STORE_SET_GET}
 
+                                              SECTION("getRangeWhereverItBegins"){CHECK_MESSAGE_STORE_GET_RANGE}
+
                                               SECTION("setGetUint64"){CHECK_MESSAGE_STORE_SET_GET_UINT64}
 
                                               SECTION("setGetWithQuote"){CHECK_MESSAGE_STORE_SET_GET_WITH_QUOTE}

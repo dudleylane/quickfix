@@ -73,6 +73,8 @@ struct resetMySQLStoreFixture : mySQLStoreFixture
 TEST_CASE_METHOD(resetMySQLStoreFixture,
                  "resetMySQLStoreTests"){SECTION("setGet"){CHECK_MESSAGE_STORE_SET_GET}
 
+                                         SECTION("getRangeWhereverItBegins"){CHECK_MESSAGE_STORE_GET_RANGE}
+
                                          SECTION("setGetWithQuote"){CHECK_MESSAGE_STORE_SET_GET_WITH_QUOTE}
 
                                          SECTION("setTwiceWithQuote"){CHECK_MESSAGE_STORE_SET_TWICE_WITH_QUOTE}

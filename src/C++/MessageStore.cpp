@@ -36,10 +36,10 @@ bool MemoryStore::set(SEQNUM msgSeqNum, const std::string &msg) EXCEPT(IOExcepti
 void MemoryStore::get(SEQNUM begin, SEQNUM end, std::vector<std::string> &messages) const EXCEPT(IOException)
 {
     messages.clear();
-    Messages::const_iterator find = m_messages.find(begin);
-    for (; find != m_messages.end() && find->first <= end; ++find)
+    // From the first message stored at or after begin: a range can begin below the first stored message, or in a gap.
+    for (Messages::const_iterator i = m_messages.lower_bound(begin); i != m_messages.end() && i->first <= end; ++i)
     {
-        messages.push_back(find->second);
+        messages.push_back(i->second);
     }
 }
 

@@ -72,6 +72,8 @@ TEST_CASE_METHOD(resetMemoryStoreFixture, "resetMemoryStoreTests")
 {
     SECTION("setGet") { CHECK_MESSAGE_STORE_SET_GET; }
 
+    SECTION("getRangeWhereverItBegins") { CHECK_MESSAGE_STORE_GET_RANGE; }
+
     SECTION("setGetWithQuote") { CHECK_MESSAGE_STORE_SET_GET_WITH_QUOTE; }
 
     SECTION("other") { CHECK_MESSAGE_STORE_OTHER }
