@@ -1984,9 +1984,7 @@ TEST_CASE_METHOD(acceptorFixture, "AcceptorSessionTestCase")
         CHECK(!object->receivedLogon());
         CHECK(0 == toReject);                       // no Reject was sent
         CHECK(1 == object->getExpectedSenderNum()); // the sender sequence number did not advance
-        // The target sequence number does advance here, as it already did on the int-overload
-        // path: whether a rejected pre-logon message should advance it at all is the separate,
-        // broader question of pre-logon session state, tracked apart from this fix.
+        CHECK(1 == object->getExpectedTargetNum()); // nor did the target one
     }
 
     SECTION("nextLogon")

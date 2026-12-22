@@ -1456,32 +1456,12 @@ bool Session::shouldSendReset()
 
 bool Session::validLogonState(const std::string &msgType)
 {
-    if ((msgType == MsgType_Logon && m_state.sentReset()) || (m_state.receivedReset()))
+    if (msgType == MsgType_Logon)
     {
-        return true;
+        return !m_state.receivedLogon() || m_state.sentReset() || m_state.receivedReset() || m_state.sentLogout();
     }
-    if ((msgType == MsgType_Logon && !m_state.receivedLogon()) || (msgType != MsgType_Logon && m_state.receivedLogon()))
-    {
-        return true;
-    }
-    if (msgType == MsgType_Logout && m_state.sentLogon())
-    {
-        return true;
-    }
-    if (msgType != MsgType_Logout && m_state.sentLogout())
-    {
-        return true;
-    }
-    if (msgType == MsgType_SequenceReset)
-    {
-        return true;
-    }
-    if (msgType == MsgType_Reject)
-    {
-        return true;
-    }
-
-    return false;
+    // Anything else follows the counterparty's Logon, or refuses ours.
+    return m_state.receivedLogon() || (m_state.sentLogon() && (msgType == MsgType_Logout || msgType == MsgType_Reject));
 }
 
 void Session::fromCallback(const std::string &msgType, const Message &msg, const SessionID &sessionID)
@@ -1655,6 +1635,7 @@ void Session::next(const std::string &msg, const UtcTimeStamp &now, bool queued)
 void Session::next(const Message &message, const UtcTimeStamp &now, bool queued)
 {
     const Header &header = message.getHeader();
+    bool isLogon = false;
 
     try
     {
@@ -1666,6 +1647,15 @@ void Session::next(const Message &message, const UtcTimeStamp &now, bool queued)
         }
 
         const std::string &msgType = FIELD_GET_REF(header, MsgType);
+        isLogon = msgType == MsgType_Logon;
+        // Asked before anything else about the message is; nextLogon() asks it of a Logon.
+        if (!isLogon && !validLogonState(msgType))
+        {
+            m_state.onEvent("Logon state is not valid for message");
+            disconnect();
+            return;
+        }
+
         const std::string &beginString = FIELD_GET_REF(header, BeginString);
         // make sure these fields are present
         FIELD_THROW_IF_NOT_FOUND(header, SenderCompID);
@@ -1676,7 +1666,7 @@ void Session::next(const Message &message, const UtcTimeStamp &now, bool queued)
             throw UnsupportedVersion();
         }
 
-        if (msgType == MsgType_Logon)
+        if (isLogon)
         {
             if (m_sessionID.isFIXT())
             {
@@ -1705,7 +1695,7 @@ void Session::next(const Message &message, const UtcTimeStamp &now, bool queued)
             sessionDataDictionary.validate(message);
         }
 
-        if (msgType == MsgType_Logon)
+        if (isLogon)
         {
             nextLogon(message, now);
         }
@@ -1842,6 +1832,11 @@ void Session::next(const Message &message, const UtcTimeStamp &now, bool queued)
         {
             nextLogout(message, now);
         }
+        else if (!m_state.receivedLogon())
+        {
+            m_state.onEvent("Incorrect BeginString");
+            disconnect();
+        }
         else
         {
             generateLogout("Incorrect BeginString");
@@ -1852,6 +1847,20 @@ void Session::next(const Message &message, const UtcTimeStamp &now, bool queued)
     {
         m_state.onEvent(e.what());
         disconnect();
+    }
+
+    // A Logon that did not log its counterparty on leaves the connection nothing to wait for.
+    if (isLogon && !m_state.receivedLogon())
+    {
+        bool hasResponder;
+        {
+            Locker l(m_mutex);
+            hasResponder = m_pResponder != 0;
+        }
+        if (hasResponder)
+        {
+            disconnect();
+        }
     }
 
     if (!queued)

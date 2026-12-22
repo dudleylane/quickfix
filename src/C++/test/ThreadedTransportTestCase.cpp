@@ -683,8 +683,7 @@ SessionSettings deadlineSettings(int port, const std::string &sender)
 }
 
 // A well-framed Logon that binds the session but fails its dictionary check --
-// it carries a field a Logon does not define -- so it draws a session-level
-// reject instead of a disconnect, and the session is not logged on.
+// it carries a field a Logon does not define -- so the session is not logged on.
 std::string rejectedFirstMessage(const std::string &target)
 {
     Message message;
@@ -745,9 +744,9 @@ TEST_CASE("SetupDeadlineTests")
 {
     SECTION("aConnectionThatDoesNotLogOnIsDroppedOnEveryAcceptor")
     {
-        // An accepted connection must log on within ten seconds, whether it sends
-        // nothing at all or only messages that bind its session and draw rejects
-        // (#71). One wait covers every acceptor, so this costs ~12 s once.
+        // An accepted connection that sends nothing is dropped once its ten seconds to
+        // log on have run out. One whose Logon its session cannot use is dropped at
+        // once (#71). One wait covers every acceptor, so this costs ~12 s once.
         NullApplication application;
         MemoryStoreFactory factory;
 
@@ -758,18 +757,23 @@ TEST_CASE("SetupDeadlineTests")
         SocketAcceptor reactor(application, factory, deadlineSettings(reactorPort, "DEADLINE2"));
         reactor.start();
 
-        std::vector<int> clients;
+        struct Client
+        {
+            int fd;
+            bool sentLogon;
+        };
+        std::vector<Client> clients;
         const int threadedBound = connectTo(threadedPort);
         REQUIRE(threadedBound >= 0);
         REQUIRE(sendAll(threadedBound, rejectedFirstMessage("DEADLINE1")));
-        clients.push_back(threadedBound);
+        clients.push_back({threadedBound, true});
         const int threadedSilent = connectTo(threadedPort);
         REQUIRE(threadedSilent >= 0);
-        clients.push_back(threadedSilent);
+        clients.push_back({threadedSilent, false});
         const int reactorBound = connectTo(reactorPort);
         REQUIRE(reactorBound >= 0);
         REQUIRE(sendAll(reactorBound, rejectedFirstMessage("DEADLINE2")));
-        clients.push_back(reactorBound);
+        clients.push_back({reactorBound, true});
 
 #if (HAVE_SSL > 0)
         SSL_CTX *clientCtx = SSL_CTX_new(TLS_client_method());
@@ -781,13 +785,13 @@ TEST_CASE("SetupDeadlineTests")
         tls.start();
         const int tlsSilent = connectTo(tlsPort); // never starts its handshake
         REQUIRE(tlsSilent >= 0);
-        clients.push_back(tlsSilent);
-        // #71 over TLS: the handshake completes and the first message only draws a reject.
+        clients.push_back({tlsSilent, false});
+        // #71 over TLS: the handshake completes, and the session cannot use the Logon.
         const int tlsBound = connectTo(tlsPort);
         REQUIRE(tlsBound >= 0);
         sessions.push_back(tlsClientSending(tlsBound, clientCtx, rejectedFirstMessage("DEADLINE3")));
         REQUIRE(sessions.back() != nullptr);
-        clients.push_back(tlsBound);
+        clients.push_back({tlsBound, true});
 
         // The reactor's TLS acceptor, which no deadline test covered (#131).
         const int tlsReactorPort = freePort();
@@ -795,19 +799,19 @@ TEST_CASE("SetupDeadlineTests")
         tlsReactor.start();
         const int tlsReactorSilent = connectTo(tlsReactorPort);
         REQUIRE(tlsReactorSilent >= 0);
-        clients.push_back(tlsReactorSilent);
+        clients.push_back({tlsReactorSilent, false});
         const int tlsReactorBound = connectTo(tlsReactorPort);
         REQUIRE(tlsReactorBound >= 0);
         sessions.push_back(tlsClientSending(tlsReactorBound, clientCtx, rejectedFirstMessage("DEADLINE4")));
         REQUIRE(sessions.back() != nullptr);
-        clients.push_back(tlsReactorBound);
+        clients.push_back({tlsReactorBound, true});
 #endif
 
         std::this_thread::sleep_for(std::chrono::seconds(3));
         for (std::size_t i = 0; i < clients.size(); ++i)
         {
             INFO("client " << i);
-            CHECK_FALSE(closedByPeer(clients[i])); // well inside the deadline
+            CHECK(closedByPeer(clients[i].fd) == clients[i].sentLogon); // well inside the deadline
         }
 
         const auto start = std::chrono::steady_clock::now();
@@ -817,7 +821,7 @@ TEST_CASE("SetupDeadlineTests")
         {
             for (std::size_t i = 0; i < clients.size(); ++i)
             {
-                closed[i] = closed[i] || closedByPeer(clients[i]);
+                closed[i] = closed[i] || closedByPeer(clients[i].fd);
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
@@ -825,7 +829,7 @@ TEST_CASE("SetupDeadlineTests")
         {
             INFO("client " << i);
             CHECK(closed[i]);
-            ::close(clients[i]);
+            ::close(clients[i].fd);
         }
 
 #if (HAVE_SSL > 0)
