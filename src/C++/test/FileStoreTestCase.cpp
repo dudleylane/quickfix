@@ -409,6 +409,30 @@ private:
     }
 };
 using StoreInAFolder = InAFolder<FileStore>;
+
+// While one lives, no file of the process grows past a size, as on a full disk. Nothing else in the process writes to a
+// file meanwhile.
+class FileSizeLimit
+{
+public:
+    explicit FileSizeLimit(std::uintmax_t size)
+    {
+        REQUIRE(::getrlimit(RLIMIT_FSIZE, &m_limit) == 0);
+        const rlimit lower = {static_cast<rlim_t>(size), m_limit.rlim_max};
+        REQUIRE(::setrlimit(RLIMIT_FSIZE, &lower) == 0);
+    }
+    ~FileSizeLimit()
+    {
+        ::setrlimit(RLIMIT_FSIZE, &m_limit);
+        std::signal(SIGXFSZ, m_handler);
+    }
+    FileSizeLimit(const FileSizeLimit &) = delete;
+    FileSizeLimit &operator=(const FileSizeLimit &) = delete;
+
+private:
+    void (*const m_handler)(int) = std::signal(SIGXFSZ, SIG_IGN);
+    rlimit m_limit;
+};
 } // namespace
 
 // A stored message comes back byte for byte, whatever it holds, or get() throws IOException.
@@ -457,6 +481,122 @@ TEST_CASE("FileStoreMessageTests")
         // The next message asked for is not affected.
         CHECK_NOTHROW(test.store.get(1, 1, messages));
         CHECK(messages == std::vector<std::string>{"first"});
+    }
+}
+
+// The header file is the store's index. Damage to an entry costs that one, never one that is stored after it.
+TEST_CASE("FileStoreDamagedEntryTests")
+{
+    StoreInAFolder test;
+    const std::filesystem::path header = test.file("header");
+    auto contents = [&]
+    {
+        std::stringstream text;
+        text << std::ifstream(header, std::ios::binary).rdbuf();
+        return text.str();
+    };
+    // The store holds these messages, and what it is given from here on, now and after each of two starts.
+    auto checkItStoresOn = [&](std::vector<std::string> expected)
+    {
+        CHECK(test.messages(test.store) == expected);
+        for (const SEQNUM next : {4, 5})
+        {
+            const std::string message = "message " + std::to_string(next);
+            CHECK(test.store.set(next, message));
+            expected.push_back(message);
+            CHECK(test.messages(test.store) == expected);
+            test.store.refresh();
+            CHECK(test.messages(test.store) == expected);
+        }
+    };
+    CHECK(contents() == "1,0,5 2,5,6 ");
+
+    SECTION("anUndamagedFileStaysAsItIs")
+    {
+        test.store.refresh();
+        checkItStoresOn({"first", "second"});
+        CHECK(contents() == "1,0,5 2,5,6 4,11,9 5,20,9 ");
+    }
+
+    // A power loss can cut the last entry anywhere. Without its end it does not count, as its size may be cut too.
+    SECTION("theLastEntryIsCut")
+    {
+        const auto length = GENERATE(as<std::uintmax_t>{}, 7, 8, 9, 10, 11);
+        std::filesystem::resize_file(header, length);
+        INFO(contents());
+        test.store.refresh();
+        checkItStoresOn({"first"});
+    }
+
+    // On ext4 it leaves the file its new length, with NULs for the bytes that were still to be written out.
+    SECTION("theFileEndsInNULs")
+    {
+        const auto length = GENERATE(as<std::uintmax_t>{}, 9, 11, 12);
+        std::filesystem::resize_file(header, length);
+        INFO(contents());
+        std::filesystem::resize_file(header, 30);
+        test.store.refresh();
+        checkItStoresOn(length < 12 ? std::vector<std::string>{"first"} : std::vector<std::string>{"first", "second"});
+    }
+
+    // What earlier versions made of half an entry and the one after it, or this one's mark.
+    SECTION("theDamageIsInTheMiddle")
+    {
+        const auto damage = GENERATE(as<std::string>{}, "3,41,0,5 ", "3,4,1,0,5 ", "3,4,! ", "3,4,5! ", "! ");
+        std::ofstream(header) << damage << "2,5,6 ";
+        INFO(damage);
+        test.store.refresh();
+        checkItStoresOn({"second"});
+    }
+
+    // A standby may read what the active engine is still writing, so reading changes nothing in the file.
+    SECTION("theLastEntryIsStillBeingWritten")
+    {
+        std::ofstream(test.file("body"), std::ios::app) << "third";
+        std::ofstream(header, std::ios::app) << "3,11";
+        test.store.refresh();
+        CHECK(test.messages(test.store) == std::vector<std::string>{"first", "second"});
+        std::ofstream(header, std::ios::app) << ",5 ";
+        test.store.refresh();
+        checkItStoresOn({"first", "second", "third"});
+        CHECK(contents() == "1,0,5 2,5,6 3,11,5 4,16,9 5,25,9 ");
+    }
+
+    // set() throws, so its message is not sent, and the next one takes the number.
+    SECTION("aWriteFailsPartWay")
+    {
+        const auto written = GENERATE(as<std::uintmax_t>{}, 0, 1, 4, 5, 6);
+        std::string expected = contents();
+        for (const std::string entry : {"3,11,1 ", "! 3,12,1 "}) // as the disk stays full for a while
+        {
+            bool threw = false;
+            {
+                const FileSizeLimit limit(expected.size() + written);
+                try
+                {
+                    test.store.set(3, "x");
+                }
+                catch (IOException &)
+                {
+                    threw = true;
+                }
+            }
+            CHECK(threw);
+            expected += entry.substr(0, written);
+            CHECK(contents() == expected);
+        }
+        CHECK(test.messages(test.store) == std::vector<std::string>{"first", "second"});
+        CHECK(test.store.set(3, "third"));
+        checkItStoresOn({"first", "second", "third"});
+    }
+
+    SECTION("aResetStartsACleanFile")
+    {
+        std::filesystem::resize_file(header, 9);
+        test.store.refresh();
+        test.store.reset(test.created);
+        CHECK(test.store.set(1, "another"));
+        CHECK(contents() == "1,0,7 ");
     }
 }
 
@@ -517,25 +657,18 @@ TEST_CASE("FileStoreFailedRefreshAndResetTests")
 
     SECTION("aResetThatCannotWriteItsFilesKeepsTheNumbers")
     {
-        // Every write past the end of a file fails while the limit is zero, as on a full disk. Nothing else in the
-        // process writes to a file meanwhile.
-        rlimit limit;
-        REQUIRE(::getrlimit(RLIMIT_FSIZE, &limit) == 0);
-        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
-        const rlimit none = {0, limit.rlim_max};
-        REQUIRE(::setrlimit(RLIMIT_FSIZE, &none) == 0);
         bool threw = false;
-        try
         {
-            test.store.reset(later);
+            const FileSizeLimit none(0);
+            try
+            {
+                test.store.reset(later);
+            }
+            catch (IOException &)
+            {
+                threw = true;
+            }
         }
-        catch (IOException &)
-        {
-            threw = true;
-        }
-        ::setrlimit(RLIMIT_FSIZE, &limit);
-        std::signal(SIGXFSZ, handler);
-
         CHECK(threw);
         test.checkItGoesOn({}); // the messages were given up first, for the space they take
         CHECK(test.files() == 4);

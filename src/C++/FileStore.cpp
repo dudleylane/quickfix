@@ -24,6 +24,7 @@
 #include "SessionID.h"
 #include "Utility.h"
 #include "scope_guard.hpp"
+#include <cctype>
 #include <cerrno>
 #include <cstdint>
 #include <fcntl.h>
@@ -217,7 +218,8 @@ void FileStore::open(const UtcTimeStamp &now)
 
     MemoryStore cache(now);
     NumToOffset offsets;
-    if (!readFiles(header.get(), seqNums.get(), session.get(), cache, offsets))
+    bool halfEntry = false;
+    if (!readFiles(header.get(), seqNums.get(), session.get(), cache, offsets, halfEntry))
     {
         writeCreationTime(session.get(), now, m_sessionFileName);
     }
@@ -236,18 +238,34 @@ void FileStore::open(const UtcTimeStamp &now)
     hold(m_sessionFile, session);
     m_cache = std::move(cache);
     m_offsets = std::move(offsets);
+    m_halfEntry = halfEntry;
 }
 
 bool FileStore::readFiles(FILE *headerFile, FILE *seqNumsFile, FILE *sessionFile, MemoryStore &cache,
-                          NumToOffset &offsets) const
+                          NumToOffset &offsets, bool &halfEntry) const
 {
-    SEQNUM msgSeqNum;
-    int64_t offset;
-    std::size_t size;
-    while (FILE_FSCANF(headerFile, "%" SCNu64 ",%" SCNi64 ",%zu ", &msgSeqNum, &offset, &size) == 3)
+    // An entry ends in a space: without it, its size may have been cut. What a power loss or a failed write has damaged
+    // costs only itself, as the entries after it are read all the same.
+    std::string entry;
+    for (int c = getc_unlocked(headerFile); c != EOF; c = getc_unlocked(headerFile))
     {
-        offsets.insert_or_assign(msgSeqNum, std::make_pair(offset, size));
+        if (!std::isspace(c))
+        {
+            entry += static_cast<char>(c);
+            continue;
+        }
+        SEQNUM msgSeqNum;
+        int64_t offset;
+        std::size_t size;
+        int length = 0;
+        if (sscanf(entry.c_str(), "%" SCNu64 ",%" SCNi64 ",%zu%n", &msgSeqNum, &offset, &size, &length) == 3 &&
+            static_cast<std::size_t>(length) == entry.size())
+        {
+            offsets.insert_or_assign(msgSeqNum, std::make_pair(offset, size));
+        }
+        entry.clear();
     }
+    halfEntry = !entry.empty();
 
     struct stat seqNumsFileStat;
     if (::fstat(fileno(seqNumsFile), &seqNumsFileStat) == 0 && seqNumsFileStat.st_size == sizeOf64BitSeqNumFile)
@@ -332,10 +350,13 @@ bool FileStore::set(SEQNUM msgSeqNum, const std::string &msg) EXCEPT(IOException
     writeAll(fileno(m_msgFile), msg.data(), msg.size(), m_msgFileName);
     syncFile(m_msgFile, m_msgFileName); // before its index is written, which could reach the disk first
 
+    // The mark after half an entry keeps it from running into this one, and from passing for a whole one.
     char header[96];
-    const int length = snprintf(header, sizeof(header), "%" SCNu64 ",%" PRId64 ",%zu ", msgSeqNum,
-                                static_cast<int64_t>(offset), msg.size());
+    const int length = snprintf(header, sizeof(header), "%s%" SCNu64 ",%" PRId64 ",%zu ", m_halfEntry ? "! " : "",
+                                msgSeqNum, static_cast<int64_t>(offset), msg.size());
+    m_halfEntry = true; // until all of this one is written
     writeAll(fileno(m_headerFile), header, static_cast<std::size_t>(length), m_headerFileName);
+    m_halfEntry = false;
     syncFile(m_headerFile, m_headerFileName);
 
     std::pair<NumToOffset::iterator, bool> it =
@@ -417,6 +438,7 @@ void FileStore::reset(const UtcTimeStamp &now) EXCEPT(IOException)
         replaceFile(m_headerFile, header, m_headerFileName);
         replaceFile(m_msgFile, message, m_msgFileName);
         m_offsets.clear();
+        m_halfEntry = false;
         syncFolder(); // Should the rest fail, the store goes on with these two.
 
         // The creation time goes last: a store left with the old one is still due the reset.

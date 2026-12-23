@@ -1168,7 +1168,8 @@ AppDataDictionary.FIX.4.4=FIX44.xml
 
           <td>Wait for each stored message and sequence number, and
           for each reset, to reach the disk (fdatasync, and fsync for
-          the store's folder) before going on. Without it,
+          the store's folder, which the engine must be able to
+          read as well as write to) before going on. Without it,
           stored data survives the process crashing but can be lost
           if the operating system crashes or the power fails. Each
           sent message then waits for three device writes, about

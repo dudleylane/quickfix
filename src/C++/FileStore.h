@@ -71,6 +71,11 @@ private:
  *
  *
  * The messages file is a pure stream of %FIX messages.<br><br>
+ * The header file has an entry for each of them, which ends in a space, in the format of<br>
+ * &nbsp;&nbsp;
+ *   [MsgSeqNum],[offset],[size]<br>
+ * What a power loss or a failed write can leave at its end, NULs or half an entry, is followed by an
+ * exclamation mark and a space. What is not an entry is ignored.<br><br>
  * The sequence number file is in the format of<br>
  * &nbsp;&nbsp;
  *   [SenderMsgSeqNum] : [TargetMsgSeqNum]<br><br>
@@ -110,9 +115,10 @@ private:
     /// Opens the session's files, creating those that do not exist, and takes the messages and numbers they hold. The
     /// store changes only once all of that has worked.
     void open(const UtcTimeStamp &now);
-    /// Reads the files into cache and offsets. Returns whether they hold a creation time.
-    bool readFiles(FILE *headerFile, FILE *seqNumsFile, FILE *sessionFile, MemoryStore &cache,
-                   NumToOffset &offsets) const;
+    /// Reads the files into cache and offsets, and whether the header file ends in half an entry or in NULs. Returns
+    /// whether they hold a creation time.
+    bool readFiles(FILE *headerFile, FILE *seqNumsFile, FILE *sessionFile, MemoryStore &cache, NumToOffset &offsets,
+                   bool &halfEntry) const;
     bool readFromFile(int64_t offset, int size, std::string &msg);
     void setSeqNum();
     /// In a store that syncs, waits for what a file holds to reach the disk.
@@ -124,6 +130,7 @@ private:
 
     MemoryStore m_cache;
     NumToOffset m_offsets;
+    bool m_halfEntry = false; // whether the header file may end in one, or in NULs
 
     std::string m_msgFileName;
     std::string m_headerFileName;
