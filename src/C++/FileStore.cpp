@@ -27,6 +27,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <fcntl.h>
+#include <filesystem>
 #include <fstream>
 #include <inttypes.h>
 #include <memory>
@@ -144,7 +145,12 @@ void writeCreationTime(FILE *file, const FIX::UtcTimeStamp &time, const std::str
 namespace FIX
 {
 FileStore::FileStore(const UtcTimeStamp &now, std::string path, const SessionID &sessionID)
-    : m_cache(now), m_msgFile(0), m_headerFile(0), m_seqNumsFile(0), m_sessionFile(0)
+    : FileStore(now, path, sessionID, false)
+{
+}
+
+FileStore::FileStore(const UtcTimeStamp &now, std::string path, const SessionID &sessionID, bool sync)
+    : m_cache(now), m_msgFile(0), m_headerFile(0), m_seqNumsFile(0), m_sessionFile(0), m_sync(sync)
 {
     file_mkdir(path.c_str());
 
@@ -216,6 +222,13 @@ void FileStore::open(const UtcTimeStamp &now)
         writeCreationTime(session.get(), now, m_sessionFileName);
     }
     writeSeqNums(seqNums.get(), cache.getNextSenderMsgSeqNum(), cache.getNextTargetMsgSeqNum(), m_seqNumsFileName);
+
+    // All of them, as an earlier run may not have synced what they hold, and the folder, as they may be new.
+    syncFile(message.get(), m_msgFileName);
+    syncFile(header.get(), m_headerFileName);
+    syncFile(seqNums.get(), m_seqNumsFileName);
+    syncFile(session.get(), m_sessionFileName);
+    syncFolder();
 
     hold(m_msgFile, message);
     hold(m_headerFile, header);
@@ -317,11 +330,13 @@ bool FileStore::set(SEQNUM msgSeqNum, const std::string &msg) EXCEPT(IOException
         throw IOException("Cannot seek to end of " + m_msgFileName);
     }
     writeAll(fileno(m_msgFile), msg.data(), msg.size(), m_msgFileName);
+    syncFile(m_msgFile, m_msgFileName); // before its index is written, which could reach the disk first
 
     char header[96];
     const int length = snprintf(header, sizeof(header), "%" SCNu64 ",%" PRId64 ",%zu ", msgSeqNum,
                                 static_cast<int64_t>(offset), msg.size());
     writeAll(fileno(m_headerFile), header, static_cast<std::size_t>(length), m_headerFileName);
+    syncFile(m_headerFile, m_headerFileName);
 
     std::pair<NumToOffset::iterator, bool> it =
         m_offsets.insert(NumToOffset::value_type(msgSeqNum, std::make_pair(offset, msg.size())));
@@ -402,12 +417,26 @@ void FileStore::reset(const UtcTimeStamp &now) EXCEPT(IOException)
         replaceFile(m_headerFile, header, m_headerFileName);
         replaceFile(m_msgFile, message, m_msgFileName);
         m_offsets.clear();
+        syncFolder(); // Should the rest fail, the store goes on with these two.
 
         // The creation time goes last: a store left with the old one is still due the reset.
         writeSeqNums(seqNums.get(), 1, 1, m_seqNumsFileName);
         writeCreationTime(session.get(), now, m_sessionFileName);
+        syncFile(seqNums.get(), m_seqNumsFileName);
+        syncFile(session.get(), m_sessionFileName);
         replaceFile(m_seqNumsFile, seqNums, m_seqNumsFileName);
         replaceFile(m_sessionFile, session, m_sessionFileName);
+        try
+        {
+            syncFolder();
+        }
+        catch (IOException &)
+        {
+            // The store goes on with the numbers it had, so the reset is still due in its files as well.
+            writeCreationTime(m_sessionFile, getCreationTime(), m_sessionFileName);
+            syncFile(m_sessionFile, m_sessionFileName);
+            throw;
+        }
         m_cache.reset(now);
     }
     catch (std::exception &e)
@@ -431,6 +460,31 @@ void FileStore::refresh() EXCEPT(IOException)
 void FileStore::setSeqNum()
 {
     writeSeqNums(m_seqNumsFile, getNextSenderMsgSeqNum(), getNextTargetMsgSeqNum(), m_seqNumsFileName);
+    syncFile(m_seqNumsFile, m_seqNumsFileName);
+}
+
+void FileStore::syncFile(FILE *file, const std::string &fileName) const
+{
+    if (m_sync && ::fdatasync(fileno(file)) != 0)
+    {
+        throw IOException("Unable to sync file " + fileName + " to disk " + error_strerror());
+    }
+}
+
+void FileStore::syncFolder() const
+{
+    if (!m_sync)
+    {
+        return;
+    }
+    const std::string folder = (std::filesystem::path(".") / m_sessionFileName).parent_path().string();
+    const int fd = ::open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    const auto closing = sg::make_scope_guard([fd]() { ::close(fd); });
+    // EINVAL is a file system's answer that it cannot sync a folder.
+    if (fd < 0 || (::fsync(fd) != 0 && errno != EINVAL))
+    {
+        throw IOException("Unable to sync folder " + folder + " to disk " + error_strerror());
+    }
 }
 
 bool FileStore::get(SEQNUM msgSeqNum, std::string &msg) const EXCEPT(IOException)
@@ -461,54 +515,5 @@ bool FileStore::get(SEQNUM msgSeqNum, std::string &msg) const EXCEPT(IOException
         throw IOException("Unable to read message " + std::to_string(msgSeqNum) + " from file " + m_msgFileName);
     }
     return true;
-}
-
-void FileStore::syncToDisk(bool messages, bool seqNums) EXCEPT(IOException)
-{
-    if (messages && (::fdatasync(fileno(m_msgFile)) != 0 || ::fdatasync(fileno(m_headerFile)) != 0))
-    {
-        throw IOException("Unable to sync " + m_msgFileName + " or " + m_headerFileName + " to disk");
-    }
-    if (seqNums && ::fdatasync(fileno(m_seqNumsFile)) != 0)
-    {
-        throw IOException("Unable to sync " + m_seqNumsFileName + " to disk");
-    }
-}
-
-bool SyncFileStore::set(SEQNUM msgSeqNum, const std::string &msg) EXCEPT(IOException)
-{
-    const bool result = FileStore::set(msgSeqNum, msg);
-    syncToDisk(true, false);
-    return result;
-}
-
-void SyncFileStore::setNextSenderMsgSeqNum(SEQNUM value) EXCEPT(IOException)
-{
-    FileStore::setNextSenderMsgSeqNum(value);
-    syncToDisk(false, true);
-}
-
-void SyncFileStore::setNextTargetMsgSeqNum(SEQNUM value) EXCEPT(IOException)
-{
-    FileStore::setNextTargetMsgSeqNum(value);
-    syncToDisk(false, true);
-}
-
-void SyncFileStore::incrNextSenderMsgSeqNum() EXCEPT(IOException)
-{
-    FileStore::incrNextSenderMsgSeqNum();
-    syncToDisk(false, true);
-}
-
-void SyncFileStore::incrNextTargetMsgSeqNum() EXCEPT(IOException)
-{
-    FileStore::incrNextTargetMsgSeqNum();
-    syncToDisk(false, true);
-}
-
-void SyncFileStore::reset(const UtcTimeStamp &now) EXCEPT(IOException)
-{
-    FileStore::reset(now);
-    syncToDisk(true, true);
 }
 } // namespace FIX

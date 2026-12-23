@@ -100,8 +100,8 @@ public:
     void refresh() EXCEPT(IOException);
 
 protected:
-    /// fdatasync()s the body and header files, the sequence-number file, or both (#152).
-    void syncToDisk(bool messages, bool seqNums) EXCEPT(IOException);
+    /// With sync, the store waits for all it writes to reach the disk.
+    FileStore(const UtcTimeStamp &now, std::string, const SessionID &sessionID, bool sync);
 
 private:
     typedef std::pair<int64_t, std::size_t> OffsetSize;
@@ -115,6 +115,10 @@ private:
                    NumToOffset &offsets) const;
     bool readFromFile(int64_t offset, int size, std::string &msg);
     void setSeqNum();
+    /// In a store that syncs, waits for what a file holds to reach the disk.
+    void syncFile(FILE *file, const std::string &fileName) const;
+    /// The same for the names in the store's folder, which syncing a file does not cover.
+    void syncFolder() const;
 
     bool get(SEQNUM, std::string &) const EXCEPT(IOException);
 
@@ -130,6 +134,8 @@ private:
     FILE *m_headerFile;
     FILE *m_seqNumsFile;
     FILE *m_sessionFile;
+
+    const bool m_sync;
 };
 
 /**
@@ -138,22 +144,16 @@ private:
  *
  * FileStore's writes reach the operating system at once, so they survive the process crashing, but not
  * the host: an operating system crash or a power loss can lose stored messages and sequence numbers.
- * This one fdatasync()s after every write, at the cost of the device's write latency on each message.
+ * This one fdatasync()s after every write, at the cost of the device's write latency on each message, and
+ * fsync()s its folder when it has made or replaced files.
  */
 class SyncFileStore : public FileStore
 {
 public:
     SyncFileStore(const UtcTimeStamp &now, std::string path, const SessionID &sessionID)
-        : FileStore(now, path, sessionID)
+        : FileStore(now, path, sessionID, true)
     {
     }
-
-    bool set(SEQNUM, const std::string &) EXCEPT(IOException);
-    void setNextSenderMsgSeqNum(SEQNUM value) EXCEPT(IOException);
-    void setNextTargetMsgSeqNum(SEQNUM value) EXCEPT(IOException);
-    void incrNextSenderMsgSeqNum() EXCEPT(IOException);
-    void incrNextTargetMsgSeqNum() EXCEPT(IOException);
-    void reset(const UtcTimeStamp &now) EXCEPT(IOException);
 };
 } // namespace FIX
 

@@ -565,8 +565,9 @@ application can avoid today, without changing the engine:
   per message. With no `LogFactory`, a session skips logging without taking its state lock.
 - **Choose the store deliberately.** `FileStore` makes four syscalls for each message sent and one
   for each received (#151); `MemoryStoreFactory` makes none, and `NullStoreFactory` keeps nothing.
-  `FileStoreSync=Y` adds an `fdatasync` per file written, so stored data survives a host crash, at
-  the device's write latency per message (#152). `PersistMessages=N` keeps FileStore but stops it storing message bodies. Its
+  `FileStoreSync=Y` adds an `fdatasync` per file written, and an `fsync` of the store's folder at a
+  start and a reset, so stored data survives a host crash, at the device's write latency per message
+  (#152, #313). `PersistMessages=N` keeps FileStore but stops it storing message bodies. Its
   sequence-number write per message remains. What is not stored cannot be resent, so a resend
   request is answered with a gap fill.
 - **`SocketNodelay`** is on by default since #150. With it off, Nagle's algorithm can hold a small

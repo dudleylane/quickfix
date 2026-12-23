@@ -22,13 +22,23 @@
 #include "MessageStoreTestCase.h"
 #include "TestHelper.h"
 #include <FileStore.h>
+#include <algorithm>
+#include <cerrno>
 #include <csignal>
 #include <cstdlib>
+#include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <sys/resource.h>
+#include <sys/stat.h>
+#include <utility>
 #include <vector>
 
 #include "catch_amalgamated.hpp"
@@ -334,17 +344,17 @@ namespace
 {
 // A store in a folder of its own, with the messages 1 and 2 and the numbers 3 and 5. The files it holds open go where
 // the folder is moved to, and their names then lead nowhere.
-class StoreInAFolder
+template <class Store> class InAFolder
 {
 public:
-    StoreInAFolder() : store(created, folder.string(), sessionID)
+    InAFolder() : store(created, folder.string(), sessionID)
     {
         store.set(1, "first");
         store.set(2, "second");
         store.setNextSenderMsgSeqNum(3);
         store.setNextTargetMsgSeqNum(5);
     }
-    ~StoreInAFolder()
+    ~InAFolder()
     {
         std::filesystem::remove_all(folder);
         std::filesystem::remove_all(away);
@@ -385,7 +395,7 @@ public:
     const UtcTimeStamp created{UtcTimeStamp::now()};
     const std::filesystem::path folder{make()};
     const std::filesystem::path away{folder.string() + ".away"};
-    FileStore store;
+    Store store;
 
 private:
     static std::string make()
@@ -398,6 +408,7 @@ private:
         return name;
     }
 };
+using StoreInAFolder = InAFolder<FileStore>;
 } // namespace
 
 // A stored message comes back byte for byte, whatever it holds, or get() throws IOException.
@@ -573,4 +584,299 @@ TEST_CASE("FileStoreWithoutACreationTimeRecordsOne")
     first += -7200;
     checkNumbers(FileStore(first, test.folder.string(), test.sessionID), 3, 5, first);
     checkNumbers(FileStore(UtcTimeStamp::now(), test.folder.string(), test.sessionID), 3, 5, first);
+}
+
+namespace
+{
+// What a power loss leaves of a store's folder, going by what POSIX promises. What has been synced is there: the
+// contents of each file, and the names in the folder. What has changed since may be there or not. While one lives, it
+// sees every fsync() and fdatasync() made in this process.
+class Disk
+{
+public:
+    Disk() { s_disk = this; }
+    ~Disk() { s_disk = nullptr; }
+    Disk(const Disk &) = delete;
+    Disk &operator=(const Disk &) = delete;
+
+    static int sync(int fd, int (*libcSync)(int))
+    {
+        Disk *const disk = s_disk;
+        if (!disk)
+        {
+            return libcSync(fd);
+        }
+        if (const auto look = std::exchange(disk->atEachSync, nullptr))
+        {
+            look();
+            disk->atEachSync = look;
+        }
+        const std::filesystem::path path = std::filesystem::read_symlink("/proc/self/fd/" + std::to_string(fd));
+        if (path.filename() == disk->fails && disk->passes-- <= 0)
+        {
+            errno = disk->reason;
+            return -1;
+        }
+        const int result = libcSync(fd);
+        if (result == 0)
+        {
+            disk->keep(path);
+        }
+        return result;
+    }
+
+    // The ways it can go. A bit says that the names, or one of a store's four files, are left as they are now.
+    static constexpr unsigned ways = 32;
+
+    // Writes what is left one way into another folder.
+    void restore(const std::filesystem::path &folder, unsigned way)
+    {
+        const Names left = way & 1 ? names() : m_names;
+        for (unsigned bit = 2; const auto &[name, file] : left)
+        {
+            if (!name.ends_with(".new")) // a reset's, which a start does not read
+            {
+                std::ofstream(folder / name, std::ios::binary) << (way & bit ? read(file->held) : file->synced);
+                bit <<= 1;
+            }
+        }
+    }
+
+    std::function<void()> atEachSync; // called before it
+    int syncs = 0;                    // how many have worked
+    std::filesystem::path fails;      // the file or folder whose syncs fail,
+    int passes = 0;                   // after this many that work,
+    int reason = EIO;                 // and why
+
+private:
+    struct File
+    {
+        std::ifstream held; // so that its inode number goes to no other file
+        std::string synced;
+    };
+    using Names = std::map<std::string, File *>;
+
+    static std::string read(std::ifstream &file)
+    {
+        file.clear();
+        file.seekg(0);
+        return {std::istreambuf_iterator<char>(file), {}};
+    }
+
+    File &fileAt(const std::filesystem::path &path)
+    {
+        struct stat status = {};
+        ::stat(path.c_str(), &status);
+        File &file = m_files[status.st_ino];
+        if (!file.held.is_open())
+        {
+            file.held.open(path, std::ios::binary);
+        }
+        return file;
+    }
+
+    Names names()
+    {
+        Names result;
+        for (const auto &entry : std::filesystem::directory_iterator(m_folder))
+        {
+            result[entry.path().filename()] = &fileAt(entry.path());
+        }
+        return result;
+    }
+
+    void keep(const std::filesystem::path &path)
+    {
+        ++syncs;
+        if (std::filesystem::is_directory(path))
+        {
+            m_folder = path;
+            m_names = names();
+            return;
+        }
+        m_folder = path.parent_path();
+        File &file = fileAt(path);
+        file.synced = read(file.held);
+    }
+
+    inline static Disk *s_disk = nullptr;
+    std::map<ino_t, File> m_files;
+    std::filesystem::path m_folder;
+    Names m_names; // as last synced
+};
+
+// What a store holds: its messages, its numbers and its creation time.
+std::string describe(const FileStore &store)
+{
+    std::string result;
+    for (const std::string &message : StoreInAFolder::messages(store))
+    {
+        result += message + " ";
+    }
+    return result + std::to_string(store.getNextSenderMsgSeqNum()) + ":" +
+           std::to_string(store.getNextTargetMsgSeqNum()) + " " +
+           UtcTimeStampConvertor::convert(store.getCreationTime());
+}
+} // namespace
+
+// fsync() and fdatasync() for the process, forwarding to libc's: an executable's definition of a symbol the library
+// references takes the library's calls.
+extern "C" int fsync(int fd)
+{
+    static const auto libcSync = reinterpret_cast<int (*)(int)>(::dlsym(RTLD_NEXT, "fsync"));
+    return Disk::sync(fd, libcSync);
+}
+
+extern "C" int fdatasync(int fd)
+{
+    static const auto libcSync = reinterpret_cast<int (*)(int)>(::dlsym(RTLD_NEXT, "fdatasync"));
+    return Disk::sync(fd, libcSync);
+}
+
+// With FileStoreSync=Y a power loss takes nothing that the store has said it holds.
+TEST_CASE("SyncFileStoreTests")
+{
+    Disk disk;
+    InAFolder<SyncFileStore> test;
+    UtcTimeStamp later = test.created;
+    later += 3600;
+    UtcTimeStamp restarted = test.created;
+    restarted += 7200;
+    const std::string before = " " + UtcTimeStampConvertor::convert(test.created);
+    const std::string after = " " + UtcTimeStampConvertor::convert(later);
+
+    // All that a start two hours on could find, were the power lost now.
+    auto left = [&]
+    {
+        std::set<std::string> result;
+        const std::filesystem::path folder = test.folder.string() + ".left";
+        for (unsigned way = 0; way < Disk::ways; ++way)
+        {
+            std::filesystem::create_directory(folder);
+            disk.restore(folder, way);
+            try
+            {
+                result.insert(describe(FileStore(restarted, folder.string(), test.sessionID)));
+            }
+            catch (std::exception &e)
+            {
+                result.insert(e.what());
+            }
+            std::filesystem::remove_all(folder);
+        }
+        return result;
+    };
+    // A power loss during a call leaves one of the states given, and one after it the last of them.
+    auto checkAPowerLoss = [&](const std::function<void()> &call, const std::vector<std::string> &states)
+    {
+        std::set<std::string> others;
+        disk.atEachSync = [&] { others.merge(left()); };
+        call();
+        disk.atEachSync = nullptr;
+        for (const std::string &state : states)
+        {
+            others.erase(state);
+        }
+        CHECK(others == std::set<std::string>{});
+        CHECK(left() == std::set<std::string>{states.back()});
+    };
+
+    SECTION("aNewStore")
+    {
+        checkAPowerLoss([] {}, {"first second 3:5" + before});
+    }
+
+    SECTION("aMessageAndItsNumber")
+    {
+        checkAPowerLoss([&] { test.store.set(3, "third"); },
+                        {"first second 3:5" + before, "first second third 3:5" + before});
+        checkAPowerLoss([&] { test.store.incrNextSenderMsgSeqNum(); },
+                        {"first second third 3:5" + before, "first second third 4:5" + before});
+        checkAPowerLoss([&] { test.store.incrNextTargetMsgSeqNum(); },
+                        {"first second third 4:5" + before, "first second third 4:6" + before});
+    }
+
+    SECTION("aReset")
+    {
+        checkAPowerLoss([&] { test.store.reset(later); },
+                        {"first second 3:5" + before, "3:5" + before, "1:1" + before, "1:1" + after});
+        checkAPowerLoss([&] { test.store.set(1, "another"); }, {"1:1" + after, "another 1:1" + after});
+    }
+
+    SECTION("aRefreshThatMadeTheFilesAgain")
+    {
+        for (const char *kind : {"body", "header", "seqnums", "session"})
+        {
+            std::filesystem::remove(test.file(kind));
+        }
+        test.store.refresh();
+        checkAPowerLoss([] {}, {"1:1 " + UtcTimeStampConvertor::convert(test.store.getCreationTime())});
+    }
+
+    SECTION("aStoreThatAnEarlierRunDidNotSync")
+    {
+        const StoreInAFolder earlier;
+        const SyncFileStore store(restarted, earlier.folder.string(), earlier.sessionID);
+        checkAPowerLoss([] {}, {"first second 3:5 " + UtcTimeStampConvertor::convert(earlier.created)});
+    }
+
+    SECTION("aResetWhoseSyncFailsKeepsTheNumbers")
+    {
+        // The folder is synced once the messages are gone, and at the end.
+        const auto [kind, passes] = GENERATE(
+            table<std::string, int>({{"seqnums.new", 0}, {"session.new", 0}, {"the folder", 0}, {"the folder", 1}}));
+        INFO(kind << " after " << passes);
+        const bool folder = kind == "the folder";
+        disk.fails = folder ? test.folder.filename() : test.file(kind).filename();
+        disk.passes = passes;
+        CHECK_THROWS_AS(test.store.reset(later), IOException);
+        disk.fails.clear();
+        test.checkItGoesOn({});
+        CHECK(test.files() == 4);
+
+        // The next start finds the reset still due, after a power loss as well.
+        CHECK(describe(FileStore(restarted, test.folder.string(), test.sessionID)) == "third 4:6" + before);
+        const std::set<std::string> found = left();
+        CHECK(std::ranges::all_of(found, [&](const std::string &state) { return state.ends_with(before); }));
+        if (!folder)
+        {
+            CHECK(found == std::set<std::string>{"third 4:6" + before});
+        }
+
+        test.store.reset(later);
+        checkAPowerLoss([] {}, {"1:1" + after});
+    }
+
+    SECTION("aRefreshWhoseSyncFailsChangesNothing")
+    {
+        disk.fails = test.folder.filename();
+        CHECK_THROWS_AS(test.store.refresh(), IOException);
+        disk.fails.clear();
+        test.checkItGoesOn({"first", "second"});
+    }
+
+    SECTION("aStoreThatCannotSyncDoesNotOpen")
+    {
+        disk.fails = test.folder.filename();
+        CHECK_THROWS_AS(SyncFileStore(later, test.folder.string(), test.sessionID), ConfigError);
+    }
+
+    SECTION("aFolderThatItsFileSystemCannotSyncIsLetPass")
+    {
+        disk.fails = test.folder.filename();
+        disk.reason = EINVAL;
+        test.store.refresh();
+        test.store.reset(later);
+        checkNumbers(test.store, 1, 1, later);
+    }
+}
+
+TEST_CASE("APlainFileStoreNeverSyncs")
+{
+    Disk disk;
+    StoreInAFolder test;
+    test.store.refresh();
+    test.store.reset(test.created);
+    test.store.set(1, "first");
+    CHECK(disk.syncs == 0);
 }

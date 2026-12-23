@@ -8358,24 +8358,6 @@ class SyncFileStore(FileStore):
 
     def __init__(self, now, path, sessionID):
         _quickfix.SyncFileStore_swiginit(self, _quickfix.new_SyncFileStore(now, path, sessionID))
-
-    def set(self, arg2, arg3):
-        return _quickfix.SyncFileStore_set(self, arg2, arg3)
-
-    def setNextSenderMsgSeqNum(self, value):
-        return _quickfix.SyncFileStore_setNextSenderMsgSeqNum(self, value)
-
-    def setNextTargetMsgSeqNum(self, value):
-        return _quickfix.SyncFileStore_setNextTargetMsgSeqNum(self, value)
-
-    def incrNextSenderMsgSeqNum(self):
-        return _quickfix.SyncFileStore_incrNextSenderMsgSeqNum(self)
-
-    def incrNextTargetMsgSeqNum(self):
-        return _quickfix.SyncFileStore_incrNextTargetMsgSeqNum(self)
-
-    def reset(self, now):
-        return _quickfix.SyncFileStore_reset(self, now)
     __swig_destroy__ = _quickfix.delete_SyncFileStore
 
 # Register SyncFileStore in _quickfix:

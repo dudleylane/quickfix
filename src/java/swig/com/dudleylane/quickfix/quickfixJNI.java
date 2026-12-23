@@ -6643,12 +6643,6 @@ public class quickfixJNI {
   public final static native void FileStore_reset(long jarg1, FileStore jarg1_, long jarg2, UtcTimeStamp jarg2_);
   public final static native void FileStore_refresh(long jarg1, FileStore jarg1_);
   public final static native long new_SyncFileStore(long jarg1, UtcTimeStamp jarg1_, String jarg2, long jarg3, SessionID jarg3_);
-  public final static native boolean SyncFileStore_set(long jarg1, SyncFileStore jarg1_, long jarg2, String jarg3);
-  public final static native void SyncFileStore_setNextSenderMsgSeqNum(long jarg1, SyncFileStore jarg1_, long jarg2);
-  public final static native void SyncFileStore_setNextTargetMsgSeqNum(long jarg1, SyncFileStore jarg1_, long jarg2);
-  public final static native void SyncFileStore_incrNextSenderMsgSeqNum(long jarg1, SyncFileStore jarg1_);
-  public final static native void SyncFileStore_incrNextTargetMsgSeqNum(long jarg1, SyncFileStore jarg1_);
-  public final static native void SyncFileStore_reset(long jarg1, SyncFileStore jarg1_, long jarg2, UtcTimeStamp jarg2_);
   public final static native void delete_SyncFileStore(long jarg1);
   public final static native void delete_Application(long jarg1);
   public final static native void Application_onCreate(long jarg1, Application jarg1_, long jarg2, SessionID jarg2_);

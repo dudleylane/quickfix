@@ -52,28 +52,4 @@ public class SyncFileStore extends FileStore {
     this(quickfixJNI.new_SyncFileStore(UtcTimeStamp.getCPtr(now), now, path, SessionID.getCPtr(sessionID), sessionID), true);
   }
 
-  public boolean set(long arg0, String arg1) {
-    return quickfixJNI.SyncFileStore_set(swigCPtr, this, arg0, arg1);
-  }
-
-  public void setNextSenderMsgSeqNum(long value) {
-    quickfixJNI.SyncFileStore_setNextSenderMsgSeqNum(swigCPtr, this, value);
-  }
-
-  public void setNextTargetMsgSeqNum(long value) {
-    quickfixJNI.SyncFileStore_setNextTargetMsgSeqNum(swigCPtr, this, value);
-  }
-
-  public void incrNextSenderMsgSeqNum() {
-    quickfixJNI.SyncFileStore_incrNextSenderMsgSeqNum(swigCPtr, this);
-  }
-
-  public void incrNextTargetMsgSeqNum() {
-    quickfixJNI.SyncFileStore_incrNextTargetMsgSeqNum(swigCPtr, this);
-  }
-
-  public void reset(UtcTimeStamp now) {
-    quickfixJNI.SyncFileStore_reset(swigCPtr, this, UtcTimeStamp.getCPtr(now), now);
-  }
-
 }
