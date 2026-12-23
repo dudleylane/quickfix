@@ -367,8 +367,8 @@ public class Session {
     return quickfixJNI.Session_inAllowedRemoteAddresses(swigCPtr, this, value);
   }
 
-  public void setResponder(SWIGTYPE_p_Responder pR) {
-    quickfixJNI.Session_setResponder(swigCPtr, this, Proxies.cPtr(SWIGTYPE_p_Responder.getCPtr(pR), pR));
+  public boolean setResponder(SWIGTYPE_p_Responder pR) {
+    return quickfixJNI.Session_setResponder(swigCPtr, this, Proxies.cPtr(SWIGTYPE_p_Responder.getCPtr(pR), pR));
   }
 
   public boolean send(Message arg0) {

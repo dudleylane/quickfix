@@ -6504,7 +6504,7 @@ public class quickfixJNI {
   public final static native long Session_getAllowedRemoteAddresses(long jarg1, Session jarg1_);
   public final static native void Session_setAllowedRemoteAddresses(long jarg1, Session jarg1_, long jarg2, StringSet jarg2_);
   public final static native boolean Session_inAllowedRemoteAddresses(long jarg1, Session jarg1_, String jarg2);
-  public final static native void Session_setResponder(long jarg1, Session jarg1_, long jarg2);
+  public final static native boolean Session_setResponder(long jarg1, Session jarg1_, long jarg2);
   public final static native boolean Session_send(long jarg1, Session jarg1_, long jarg2, Message jarg2_);
   public final static native void Session_next__SWIG_0(long jarg1, Session jarg1_, long jarg2, UtcTimeStamp jarg2_);
   public final static native void Session_next__SWIG_1(long jarg1, Session jarg1_, String jarg2, long jarg3, UtcTimeStamp jarg3_, boolean jarg4);

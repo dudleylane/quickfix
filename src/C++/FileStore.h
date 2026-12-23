@@ -107,11 +107,14 @@ private:
     typedef std::pair<int64_t, std::size_t> OffsetSize;
     typedef std::map<SEQNUM, OffsetSize> NumToOffset;
 
-    void open(bool deleteFile);
-    void populateCache();
+    /// Opens the session's files, creating those that do not exist, and takes the messages and numbers they hold. The
+    /// store changes only once all of that has worked.
+    void open(const UtcTimeStamp &now);
+    /// Reads the files into cache and offsets. Returns whether they hold a creation time.
+    bool readFiles(FILE *headerFile, FILE *seqNumsFile, FILE *sessionFile, MemoryStore &cache,
+                   NumToOffset &offsets) const;
     bool readFromFile(int64_t offset, int size, std::string &msg);
     void setSeqNum();
-    void setSession();
 
     bool get(SEQNUM, std::string &) const EXCEPT(IOException);
 

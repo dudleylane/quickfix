@@ -216,8 +216,18 @@ void SocketInitiator::doConnect(const SessionID &s, const Dictionary &d)
             return;
         }
 
+        SocketConnection *pSocketConnection = new SocketConnection(*this, s, result, &m_connector.getMonitor());
+        if (!pSocketConnection->getSession())
+        {
+            // The session could not take the connection, and its log says why.
+            delete pSocketConnection;
+            m_connector.getMonitor().drop(result);
+            log->onEvent("Connection failed");
+            return;
+        }
+
         // Pending only once the connection that reports the attempt's outcome is recorded.
-        m_pendingConnections[result] = new SocketConnection(*this, s, result, &m_connector.getMonitor());
+        m_pendingConnections[result] = pSocketConnection;
         setPending(s);
     }
     catch (std::exception &)

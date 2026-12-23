@@ -173,6 +173,41 @@ TEST_CASE_METHOD(resetMySQLStoreFixture, "MySQLStoreMessageTests")
         CHECK("still connected" == messages[0]);
     }
 
+    SECTION("aFailedRefreshOrResetKeepsTheNumbers")
+    {
+        const Dictionary settings = TestSettings::sessionSettings.get();
+        const std::string database = settings.getString(MYSQL_STORE_DATABASE);
+        const DatabaseConnectionID id(database, settings.getString(MYSQL_STORE_USER),
+                                      settings.getString(MYSQL_STORE_PASSWORD), settings.getString(MYSQL_STORE_HOST),
+                                      settings.has(MYSQL_STORE_PORT) ? settings.getInt(MYSQL_STORE_PORT) : 0);
+        MySQLConnectionPool pool(true);
+        MySQLStore store(UtcTimeStamp::now(),
+                         SessionID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST")), id, &pool);
+        MySQLConnection *own = pool.create(id); // the store's
+        MySQLConnection other(id);
+        const auto execute = [](MySQLConnection &connection, const std::string &sql)
+        {
+            MySQLQuery query(sql);
+            CHECK(connection.execute(query));
+        };
+
+        // In a database without its tables, the store finds no session.
+        checkAFailedRefreshKeepsTheNumbers(
+            store, [&] { execute(*own, "USE information_schema"); }, [&] { execute(*own, "USE " + database); });
+
+        // While another connection holds the sessions, a reset deletes the messages and then waits for its session.
+        execute(*own, "SET innodb_lock_wait_timeout=1");
+        checkAFailedResetKeepsTheNumbers(
+            store,
+            [&]
+            {
+                execute(other, "START TRANSACTION");
+                execute(other, "SELECT * FROM sessions FOR UPDATE");
+            },
+            [&] { execute(other, "ROLLBACK"); });
+        pool.destroy(own);
+    }
+
     SECTION("settingAgainReplacesAndAddsNoRow")
     {
         CHECK(object->set(1, "first"));

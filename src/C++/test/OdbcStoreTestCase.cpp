@@ -228,6 +228,34 @@ TEST_CASE_METHOD(resetOdbcStoreFixture, "OdbcStoreMessageTests")
         refusingFactory.destroy(store);
     }
 
+    SECTION("aFailedRefreshOrResetKeepsTheNumbers")
+    {
+        // The store's connection waits a tenth of a second for a table that another connection has locked. ConnSettings
+        // is psqlODBC's, which is the driver ut.cfg names.
+        const Dictionary settings = TestSettings::sessionSettings.get();
+        Dictionary impatient = settings;
+        impatient.setString(ODBC_STORE_CONNECTION_STRING,
+                            settings.getString(ODBC_STORE_CONNECTION_STRING) + "ConnSettings={SET lock_timeout=100};");
+        OdbcStoreFactory impatientFactory(impatient);
+        MessageStore *store = impatientFactory.create(UtcTimeStamp::now(), sessionID);
+        OdbcConnection other(settings.getString(ODBC_STORE_USER), settings.getString(ODBC_STORE_PASSWORD),
+                             settings.getString(ODBC_STORE_CONNECTION_STRING));
+        const auto execute = [&other](const std::string &sql)
+        {
+            OdbcQuery query(sql);
+            CHECK(other.execute(query));
+        };
+        const auto lock = [&execute]
+        {
+            execute("BEGIN");
+            execute("LOCK TABLE sessions");
+        };
+        const auto unlock = [&execute] { execute("ROLLBACK"); };
+        checkAFailedRefreshKeepsTheNumbers(*store, lock, unlock);
+        checkAFailedResetKeepsTheNumbers(*store, lock, unlock);
+        impatientFactory.destroy(store);
+    }
+
     SECTION("settingAgainReplacesAndAddsNoRow")
     {
         CHECK(object->set(1, "first"));

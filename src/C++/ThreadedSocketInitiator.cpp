@@ -214,6 +214,15 @@ void ThreadedSocketInitiator::doConnect(const SessionID &s, const Dictionary &d)
             new ThreadedSocketConnection(s, socket, host.address, host.port, getLog(), host.sourceAddress,
                                          host.sourcePort, getSocketQueuedWrites(d), getSocketBusyPoll(d));
 
+        if (!pConnection->getSession())
+        {
+            // The session could not take the connection, and its log says why.
+            delete pConnection;
+            socket_close(socket);
+            log->onEvent("Connection failed");
+            return;
+        }
+
         ThreadPair *pair = new ThreadPair(this, pConnection);
 
         {

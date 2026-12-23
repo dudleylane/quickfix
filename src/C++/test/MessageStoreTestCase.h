@@ -24,10 +24,64 @@
 #include <fix42/Logon.h>
 #include <fix42/NewOrderSingle.h>
 
+#include <functional>
 #include <limits.h>
 #include <map>
 #include <string>
 #include <vector>
+
+#include "catch_amalgamated.hpp"
+
+namespace FIX
+{
+// A store's numbers, and its creation time to the second, which is all that some stores keep of it.
+inline void checkNumbers(const MessageStore &store, SEQNUM sender, SEQNUM target, const UtcTimeStamp &created)
+{
+    CHECK(store.getNextSenderMsgSeqNum() == sender);
+    CHECK(store.getNextTargetMsgSeqNum() == target);
+    CHECK(UtcTimeStampConvertor::convert(store.getCreationTime()) == UtcTimeStampConvertor::convert(created));
+}
+
+// A refresh() that fails throws IOException and changes nothing. fail() makes it fail, until recover().
+inline void checkAFailedRefreshKeepsTheNumbers(MessageStore &store, const std::function<void()> &fail,
+                                               const std::function<void()> &recover)
+{
+    store.setNextSenderMsgSeqNum(3);
+    store.setNextTargetMsgSeqNum(5);
+    const UtcTimeStamp created = store.getCreationTime();
+
+    fail();
+    CHECK_THROWS_AS(store.refresh(), IOException);
+    checkNumbers(store, 3, 5, created);
+    recover();
+
+    store.refresh();
+    checkNumbers(store, 3, 5, created);
+}
+
+// A reset() that fails throws IOException and keeps the numbers and the creation time, so the reset is still due.
+inline void checkAFailedResetKeepsTheNumbers(MessageStore &store, const std::function<void()> &fail,
+                                             const std::function<void()> &recover)
+{
+    store.setNextSenderMsgSeqNum(3);
+    store.setNextTargetMsgSeqNum(5);
+    const UtcTimeStamp created = store.getCreationTime();
+    UtcTimeStamp later = created;
+    later += 3600;
+
+    fail();
+    CHECK_THROWS_AS(store.reset(later), IOException);
+    checkNumbers(store, 3, 5, created);
+    recover();
+
+    store.refresh();
+    checkNumbers(store, 3, 5, created);
+    store.reset(later);
+    checkNumbers(store, 1, 1, later);
+    store.refresh();
+    checkNumbers(store, 1, 1, later);
+}
+} // namespace FIX
 
 #define CHECK_MESSAGE_STORE_SET_GET                                                                                    \
     FIX42::Logon logon;                                                                                                \

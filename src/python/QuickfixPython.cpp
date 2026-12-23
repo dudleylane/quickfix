@@ -140397,6 +140397,7 @@ SWIGINTERN PyObject *_wrap_Session_setResponder(PyObject *self, PyObject *args) 
   void *argp2 = 0 ;
   int res2 = 0 ;
   PyObject *swig_obj[2] ;
+  bool result;
   
   (void)self;
   if (!SWIG_Python_UnpackTuple(args, "Session_setResponder", 2, 2, swig_obj)) SWIG_fail;
@@ -140423,7 +140424,7 @@ SWIGINTERN PyObject *_wrap_Session_setResponder(PyObject *self, PyObject *args) 
         {
       {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            (arg1)->setResponder(arg2);
+            result = (bool)(arg1)->setResponder(arg2);
             SWIG_PYTHON_THREAD_END_ALLOW;
           }
           return true;
@@ -140434,7 +140435,7 @@ SWIGINTERN PyObject *_wrap_Session_setResponder(PyObject *self, PyObject *args) 
       SWIG_fail;
     }
   }
-  resultobj = SWIG_Py_Void();
+  resultobj = SWIG_From_bool(static_cast< bool >(result));
   return resultobj;
 fail:
   return NULL;

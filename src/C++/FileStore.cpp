@@ -23,13 +23,16 @@
 #include "Parser.h"
 #include "SessionID.h"
 #include "Utility.h"
+#include "scope_guard.hpp"
 #include <cerrno>
 #include <cstdint>
 #include <fcntl.h>
 #include <fstream>
 #include <inttypes.h>
+#include <memory>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 #ifdef _MSC_VER
 #define FILE_SEEK _fseeki64
@@ -72,6 +75,71 @@ void appendOnly(FILE *file)
     const int fd = fileno(file);
     ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_APPEND);
 }
+
+struct CloseFile
+{
+    void operator()(FILE *file) const { fclose(file); }
+};
+using OpenedFile = std::unique_ptr<FILE, CloseFile>;
+
+// Opens a file to read and write it, creating it if it does not exist. One that does keeps what it holds, unless it is
+// to start empty.
+OpenedFile openFile(const std::string &fileName, const std::string &kind, bool empty = false)
+{
+    const int fd = ::open(fileName.c_str(), O_RDWR | O_CREAT | (empty ? O_TRUNC : 0), 0666);
+    OpenedFile file(fd < 0 ? nullptr : ::fdopen(fd, "r+"));
+    if (!file)
+    {
+        const std::string reason = FIX::error_strerror();
+        if (fd >= 0)
+        {
+            ::close(fd);
+        }
+        throw FIX::ConfigError("Could not open " + kind + " file: " + fileName + " " + reason);
+    }
+    return file;
+}
+
+// Puts an opened file in the place of the one a store holds, which is closed.
+void hold(FILE *&held, OpenedFile &opened) { const OpenedFile previous(std::exchange(held, opened.release())); }
+
+// Ends the names of a reset's files until they take the place of the store's.
+auto constexpr NEW_FILE = ".new";
+
+// Puts a file made by a reset in the place of the one a store holds, on disk as well.
+void replaceFile(FILE *&held, OpenedFile &made, const std::string &fileName)
+{
+    if (FIX::file_rename((fileName + NEW_FILE).c_str(), fileName.c_str()) != 0)
+    {
+        throw FIX::IOException("Could not replace file: " + fileName + " " + FIX::error_strerror());
+    }
+    hold(held, made);
+}
+
+// Fixed width, so one positioned write replaces the record in place (#151).
+void writeSeqNums(FILE *file, FIX::SEQNUM sender, FIX::SEQNUM target, const std::string &fileName)
+{
+    char record[64];
+    const int length = snprintf(record, sizeof(record), seqNumPairFileFormat.c_str(), sender, target);
+    if (::pwrite(fileno(file), record, static_cast<std::size_t>(length), 0) != length)
+    {
+        throw FIX::IOException("Unable to write to file " + fileName);
+    }
+}
+
+void writeCreationTime(FILE *file, const FIX::UtcTimeStamp &time, const std::string &fileName)
+{
+    rewind(file);
+    fprintf(file, "%s", FIX::UtcTimeStampConvertor::convert(time).c_str());
+    if (ferror(file))
+    {
+        throw FIX::IOException("Unable to write to file " + fileName);
+    }
+    if (fflush(file))
+    {
+        throw FIX::IOException("Unable to flush file " + fileName);
+    }
+}
 } // namespace
 namespace FIX
 {
@@ -104,7 +172,7 @@ FileStore::FileStore(const UtcTimeStamp &now, std::string path, const SessionID 
 
     try
     {
-        open(false);
+        open(now);
     }
     catch (IOException &e)
     {
@@ -132,174 +200,91 @@ FileStore::~FileStore()
     }
 }
 
-void FileStore::open(bool deleteFile)
+void FileStore::open(const UtcTimeStamp &now)
 {
-    if (m_msgFile)
-    {
-        fclose(m_msgFile);
-    }
-    if (m_headerFile)
-    {
-        fclose(m_headerFile);
-    }
-    if (m_seqNumsFile)
-    {
-        fclose(m_seqNumsFile);
-    }
-    if (m_sessionFile)
-    {
-        fclose(m_sessionFile);
-    }
+    OpenedFile message = openFile(m_msgFileName, "body");
+    OpenedFile header = openFile(m_headerFileName, "header");
+    OpenedFile seqNums = openFile(m_seqNumsFileName, "seqnums");
+    OpenedFile session = openFile(m_sessionFileName, "session");
+    appendOnly(message.get());
+    appendOnly(header.get());
 
-    m_msgFile = 0;
-    m_headerFile = 0;
-    m_seqNumsFile = 0;
-    m_sessionFile = 0;
+    MemoryStore cache(now);
+    NumToOffset offsets;
+    if (!readFiles(header.get(), seqNums.get(), session.get(), cache, offsets))
+    {
+        writeCreationTime(session.get(), now, m_sessionFileName);
+    }
+    writeSeqNums(seqNums.get(), cache.getNextSenderMsgSeqNum(), cache.getNextTargetMsgSeqNum(), m_seqNumsFileName);
 
-    if (deleteFile)
-    {
-        file_unlink(m_msgFileName.c_str());
-        file_unlink(m_headerFileName.c_str());
-        file_unlink(m_seqNumsFileName.c_str());
-        file_unlink(m_sessionFileName.c_str());
-    }
-
-    populateCache();
-    m_msgFile = file_fopen(m_msgFileName.c_str(), "r+");
-    if (!m_msgFile)
-    {
-        m_msgFile = file_fopen(m_msgFileName.c_str(), "w+");
-    }
-    if (!m_msgFile)
-    {
-        throw ConfigError("Could not open body file: " + m_msgFileName + " " + error_strerror());
-    }
-
-    m_headerFile = file_fopen(m_headerFileName.c_str(), "r+");
-    if (!m_headerFile)
-    {
-        m_headerFile = file_fopen(m_headerFileName.c_str(), "w+");
-    }
-    if (!m_headerFile)
-    {
-        throw ConfigError("Could not open header file: " + m_headerFileName + " " + error_strerror());
-    }
-    appendOnly(m_msgFile);
-    appendOnly(m_headerFile);
-
-    m_seqNumsFile = file_fopen(m_seqNumsFileName.c_str(), "r+");
-    if (!m_seqNumsFile)
-    {
-        m_seqNumsFile = file_fopen(m_seqNumsFileName.c_str(), "w+");
-    }
-    if (!m_seqNumsFile)
-    {
-        throw ConfigError("Could not open seqnums file: " + m_seqNumsFileName + " " + error_strerror());
-    }
-
-    bool setCreationTime = false;
-    m_sessionFile = file_fopen(m_sessionFileName.c_str(), "r");
-    if (!m_sessionFile)
-    {
-        setCreationTime = true;
-    }
-    else
-    {
-        fclose(m_sessionFile);
-    }
-
-    m_sessionFile = file_fopen(m_sessionFileName.c_str(), "r+");
-    if (!m_sessionFile)
-    {
-        m_sessionFile = file_fopen(m_sessionFileName.c_str(), "w+");
-    }
-    if (!m_sessionFile)
-    {
-        throw ConfigError("Could not open session file " + error_strerror());
-    }
-    if (setCreationTime)
-    {
-        setSession();
-    }
-
-    setNextSenderMsgSeqNum(getNextSenderMsgSeqNum());
-    setNextTargetMsgSeqNum(getNextTargetMsgSeqNum());
+    hold(m_msgFile, message);
+    hold(m_headerFile, header);
+    hold(m_seqNumsFile, seqNums);
+    hold(m_sessionFile, session);
+    m_cache = std::move(cache);
+    m_offsets = std::move(offsets);
 }
 
-void FileStore::populateCache()
+bool FileStore::readFiles(FILE *headerFile, FILE *seqNumsFile, FILE *sessionFile, MemoryStore &cache,
+                          NumToOffset &offsets) const
 {
-    FILE *headerFile = file_fopen(m_headerFileName.c_str(), "r+");
-    if (headerFile)
+    SEQNUM msgSeqNum;
+    int64_t offset;
+    std::size_t size;
+    while (FILE_FSCANF(headerFile, "%" SCNu64 ",%" SCNi64 ",%zu ", &msgSeqNum, &offset, &size) == 3)
     {
-        SEQNUM msgSeqNum;
-        int64_t offset;
-        std::size_t size;
-
-        while (FILE_FSCANF(headerFile, "%" SCNu64 ",%" SCNi64 ",%zu ", &msgSeqNum, &offset, &size) == 3)
-        {
-            std::pair<NumToOffset::iterator, bool> it =
-                m_offsets.insert(NumToOffset::value_type(msgSeqNum, std::make_pair(offset, size)));
-
-            if (it.second == false)
-            {
-                it.first->second = std::make_pair(offset, size);
-            }
-        }
-        fclose(headerFile);
+        offsets.insert_or_assign(msgSeqNum, std::make_pair(offset, size));
     }
 
     struct stat seqNumsFileStat;
-    FILE *seqNumsFile = file_fopen(m_seqNumsFileName.c_str(), "r+");
-
-    if (seqNumsFile && stat(m_seqNumsFileName.c_str(), &seqNumsFileStat) == 0)
+    if (::fstat(fileno(seqNumsFile), &seqNumsFileStat) == 0 && seqNumsFileStat.st_size == sizeOf64BitSeqNumFile)
     {
-        if (seqNumsFileStat.st_size == sizeOf64BitSeqNumFile)
+        SEQNUM sender, target;
+        if (FILE_FSCANF(seqNumsFile, "%" SCNu64 " : %" SCNu64, &sender, &target) == 2)
         {
-            SEQNUM sender, target;
-            if (FILE_FSCANF(seqNumsFile, "%" SCNu64 " : %" SCNu64, &sender, &target) == 2)
-            {
-                m_cache.setNextSenderMsgSeqNum(sender);
-                m_cache.setNextTargetMsgSeqNum(target);
-            }
+            cache.setNextSenderMsgSeqNum(sender);
+            cache.setNextTargetMsgSeqNum(target);
         }
-        else // try old int seq num file format
+    }
+    else // try old int seq num file format
+    {
+        int sender, target;
+        if (FILE_FSCANF(seqNumsFile, "%d : %d", &sender, &target) == 2)
         {
-            int sender, target;
-            if (FILE_FSCANF(seqNumsFile, "%d : %d", &sender, &target) == 2)
-            {
-                m_cache.setNextSenderMsgSeqNum(sender);
-                m_cache.setNextTargetMsgSeqNum(target);
-            }
+            cache.setNextSenderMsgSeqNum(sender);
+            cache.setNextTargetMsgSeqNum(target);
         }
-        fclose(seqNumsFile);
     }
 
-    FILE *sessionFile = file_fopen(m_sessionFileName.c_str(), "r+");
-    if (sessionFile)
-    {
-        // setSession writes 17 characters; 31 still fits a nanosecond timestamp, so a
-        // longer token is cut short and fails to convert. The read was unbounded into
-        // 22 bytes, and a corrupted file overflowed the stack (#126).
-        char time[32];
+    // writeCreationTime writes 17 characters; 31 still fits a nanosecond timestamp, so a
+    // longer token is cut short and fails to convert. The read was unbounded into
+    // 22 bytes, and a corrupted file overflowed the stack (#126).
+    char time[32];
 #ifdef HAVE_FSCANF_S
-        int result = FILE_FSCANF(sessionFile, "%31s", time, 32);
+    const int result = FILE_FSCANF(sessionFile, "%31s", time, 32);
 #else
-        int result = FILE_FSCANF(sessionFile, "%31s", time);
+    const int result = FILE_FSCANF(sessionFile, "%31s", time);
 #endif
-        fclose(sessionFile);
-        if (result == 1)
-        {
-            try
-            {
-                m_cache.setCreationTime(UtcTimeStampConvertor::convert(time));
-            }
-            catch (FieldConvertError &)
-            {
-                // The creation time decides session resets, so fail rather than guess.
-                throw IOException("Unreadable creation time in " + m_sessionFileName + ": " + time);
-            }
-        }
+
+    // A file that cannot be read is not an empty one, whose session would start from 1.
+    if (ferror(headerFile) || ferror(seqNumsFile) || ferror(sessionFile))
+    {
+        throw IOException("Unable to read the files of " + m_sessionFileName);
     }
+    if (result != 1)
+    {
+        return false;
+    }
+    try
+    {
+        cache.setCreationTime(UtcTimeStampConvertor::convert(time));
+    }
+    catch (FieldConvertError &)
+    {
+        // The creation time decides session resets, so fail rather than guess.
+        throw IOException("Unreadable creation time in " + m_sessionFileName + ": " + time);
+    }
+    return true;
 }
 
 MessageStore *FileStoreFactory::create(const UtcTimeStamp &now, const SessionID &sessionID)
@@ -394,10 +379,36 @@ void FileStore::reset(const UtcTimeStamp &now) EXCEPT(IOException)
 {
     try
     {
-        m_cache.reset(now);
+        // All four files are made before one of them replaces the store's, so a reset that cannot make them changes
+        // nothing. What is left of them goes at the end.
+        auto discard = sg::make_scope_guard(
+            [this]()
+            {
+                for (const std::string *fileName :
+                     {&m_msgFileName, &m_headerFileName, &m_seqNumsFileName, &m_sessionFileName})
+                {
+                    file_unlink((*fileName + NEW_FILE).c_str());
+                }
+            });
+        OpenedFile message = openFile(m_msgFileName + NEW_FILE, "body", true);
+        OpenedFile header = openFile(m_headerFileName + NEW_FILE, "header", true);
+        OpenedFile seqNums = openFile(m_seqNumsFileName + NEW_FILE, "seqnums", true);
+        OpenedFile session = openFile(m_sessionFileName + NEW_FILE, "session", true);
+        appendOnly(message.get());
+        appendOnly(header.get());
+
+        // The messages go first, as the rest may need their space on a full disk, and their index before them: it never
+        // points into a body that is gone.
+        replaceFile(m_headerFile, header, m_headerFileName);
+        replaceFile(m_msgFile, message, m_msgFileName);
         m_offsets.clear();
-        open(true);
-        setSession();
+
+        // The creation time goes last: a store left with the old one is still due the reset.
+        writeSeqNums(seqNums.get(), 1, 1, m_seqNumsFileName);
+        writeCreationTime(session.get(), now, m_sessionFileName);
+        replaceFile(m_seqNumsFile, seqNums, m_seqNumsFileName);
+        replaceFile(m_sessionFile, session, m_sessionFileName);
+        m_cache.reset(now);
     }
     catch (std::exception &e)
     {
@@ -409,9 +420,7 @@ void FileStore::refresh() EXCEPT(IOException)
 {
     try
     {
-        m_cache.reset(UtcTimeStamp::now());
-        m_offsets.clear();
-        open(false);
+        open(UtcTimeStamp::now());
     }
     catch (std::exception &e)
     {
@@ -421,28 +430,7 @@ void FileStore::refresh() EXCEPT(IOException)
 
 void FileStore::setSeqNum()
 {
-    // Fixed width, so one positioned write replaces the record in place (#151).
-    char record[64];
-    const int length = snprintf(record, sizeof(record), seqNumPairFileFormat.c_str(), getNextSenderMsgSeqNum(),
-                                getNextTargetMsgSeqNum());
-    if (::pwrite(fileno(m_seqNumsFile), record, static_cast<std::size_t>(length), 0) != length)
-    {
-        throw IOException("Unable to write to file " + m_seqNumsFileName);
-    }
-}
-
-void FileStore::setSession()
-{
-    rewind(m_sessionFile);
-    fprintf(m_sessionFile, "%s", UtcTimeStampConvertor::convert(m_cache.getCreationTime()).c_str());
-    if (ferror(m_sessionFile))
-    {
-        throw IOException("Unable to write to file " + m_sessionFileName);
-    }
-    if (fflush(m_sessionFile))
-    {
-        throw IOException("Unable to flush file " + m_sessionFileName);
-    }
+    writeSeqNums(m_seqNumsFile, getNextSenderMsgSeqNum(), getNextTargetMsgSeqNum(), m_seqNumsFileName);
 }
 
 bool FileStore::get(SEQNUM msgSeqNum, std::string &msg) const EXCEPT(IOException)

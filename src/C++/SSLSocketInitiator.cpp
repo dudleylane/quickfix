@@ -414,9 +414,19 @@ void SSLSocketInitiator::doConnect(const SessionID &sessionID, const Dictionary 
         ssl_set_sni_hostname(ssl, host.address, log);
         ssl_set_peer_host(ssl, host.address, log);
 
-        // Pending only once the connection that reports the attempt's outcome is recorded.
-        m_pendingConnections[result] =
+        SSLSocketConnection *pSocketConnection =
             new SSLSocketConnection(*this, sessionID, result, ssl, &m_connector.getMonitor());
+        if (!pSocketConnection->getSession())
+        {
+            // The session could not take the connection, and its log says why.
+            delete pSocketConnection;
+            m_connector.getMonitor().drop(result);
+            log->onEvent("Connection failed");
+            return;
+        }
+
+        // Pending only once the connection that reports the attempt's outcome is recorded.
+        m_pendingConnections[result] = pSocketConnection;
         setPending(sessionID);
     }
     catch (std::exception &ex)

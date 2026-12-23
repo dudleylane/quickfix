@@ -893,6 +893,37 @@ bool Session::sendSequenced(Message &message, SEQNUM num, bool admin)
     }
 }
 
+bool Session::setResponder(Responder *pR)
+{
+    bool ready = true;
+    if (pR)
+    {
+        try
+        {
+            // reset() calls toAdmin and onLogout, which never run under the lock (#73).
+            if (m_refreshOnLogon)
+            {
+                refresh();
+            }
+            const UtcTimeStamp now = m_timestamper();
+            if (!checkSessionTime(now))
+            {
+                logSessionTimeReset(now, false);
+                reset();
+            }
+        }
+        catch (IOException &e)
+        {
+            m_state.onEvent(e.what());
+            ready = false;
+        }
+    }
+
+    Locker l(m_mutex);
+    m_pResponder = ready ? pR : 0;
+    return ready;
+}
+
 bool Session::send(const std::string &string)
 {
     Locker l(m_mutex);

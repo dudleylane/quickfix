@@ -217,23 +217,11 @@ public:
         return (m_allowedRemoteAddresses.cend() != m_allowedRemoteAddresses.find(value));
     }
 
-    void setResponder(Responder *pR)
-    {
-        // reset() calls toAdmin and onLogout, which never run under the lock (#73).
-        if (m_refreshOnLogon)
-        {
-            refresh();
-        }
-        const UtcTimeStamp now = m_timestamper();
-        if (!checkSessionTime(now))
-        {
-            logSessionTimeReset(now, false);
-            reset();
-        }
-
-        Locker l(m_mutex);
-        m_pResponder = pR;
-    }
+    /// Gives the session the connection it sends on, or takes it away with a null one. The store is brought up to date
+    /// for a new connection: RefreshOnLogon reads it again, and a change of session time resets it. Returns false if it
+    /// cannot be, with the reason in the session's log: the session is then left without a connection, and the caller
+    /// must not serve it on this one.
+    bool setResponder(Responder *pR);
 
     bool send(Message &);
     void next(const UtcTimeStamp &now);

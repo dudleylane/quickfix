@@ -314,8 +314,9 @@ void MySQLStore::reset(const UtcTimeStamp &now) EXCEPT(IOException)
         query.throwException();
     }
 
-    m_cache.reset(now);
-    UtcTimeStamp time = m_cache.getCreationTime();
+    // The numbers a reset starts from. The store takes them once the database has.
+    MemoryStore cache(now);
+    UtcTimeStamp time = cache.getCreationTime();
 
     int year, month, day, hour, minute, second, millis;
     time.getYMD(year, month, day);
@@ -326,8 +327,8 @@ void MySQLStore::reset(const UtcTimeStamp &now) EXCEPT(IOException)
 
     std::stringstream queryString2;
     queryString2 << "UPDATE sessions SET creation_time='" << sqlTime << "', "
-                 << "incoming_seqnum=" << m_cache.getNextTargetMsgSeqNum() << ", "
-                 << "outgoing_seqnum=" << m_cache.getNextSenderMsgSeqNum() << " WHERE "
+                 << "incoming_seqnum=" << cache.getNextTargetMsgSeqNum() << ", "
+                 << "outgoing_seqnum=" << cache.getNextSenderMsgSeqNum() << " WHERE "
                  << sessionIs(*m_pConnection, m_sessionID);
 
     MySQLQuery query2(queryString2.str());
@@ -335,12 +336,22 @@ void MySQLStore::reset(const UtcTimeStamp &now) EXCEPT(IOException)
     {
         query2.throwException();
     }
+    m_cache = cache;
 }
 
 void MySQLStore::refresh() EXCEPT(IOException)
 {
-    m_cache.reset(UtcTimeStamp::now());
-    populateCache();
+    const MemoryStore before = m_cache;
+    try
+    {
+        m_cache.reset(UtcTimeStamp::now());
+        populateCache();
+    }
+    catch (std::exception &e)
+    {
+        m_cache = before;
+        throw IOException(e.what());
+    }
 }
 
 } // namespace FIX

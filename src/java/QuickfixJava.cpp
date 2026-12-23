@@ -96626,9 +96626,11 @@ SWIGEXPORT jboolean JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Session_1in
 }
 
 
-SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Session_1setResponder(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jlong jarg2) {
+SWIGEXPORT jboolean JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Session_1setResponder(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jlong jarg2) {
+  jboolean jresult = 0 ;
   FIX::Session *arg1 = (FIX::Session *) 0 ;
   Responder *arg2 = (Responder *) 0 ;
+  bool result;
   
   (void)jenv;
   (void)jcls;
@@ -96637,29 +96639,31 @@ SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Session_1setRes
   arg2 = *(Responder **)&jarg2; 
   if (!arg1) {
     SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Session_setResponder: its object was deleted, or the view ended");
-    return ;
+    return 0;
   }
   {
     try
     {
-      (arg1)->setResponder(arg2);
+      result = (bool)(arg1)->setResponder(arg2);
     }
     catch (const FIX::Exception &e)
     {
       QuickfixJava::throwToJava(jenv, e);
-      return ;
+      return 0;
     }
     catch (const std::exception &e)
     {
       SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
-      return ;
+      return 0;
     }
     catch (...)
     {
       SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
-      return ;
+      return 0;
     }
   }
+  jresult = (jboolean)result; 
+  return jresult;
 }
 
 

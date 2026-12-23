@@ -408,6 +408,15 @@ void ThreadedSSLSocketInitiator::doConnect(const SessionID &s, const Dictionary 
         ThreadedSSLSocketConnection *pConnection =
             new ThreadedSSLSocketConnection(s, socket, ssl, host.address, host.port, getLog());
 
+        if (!pConnection->getSession())
+        {
+            // The session could not take the connection, and its log says why.
+            delete pConnection;
+            SSL_free(ssl);
+            log->onEvent("Connection failed");
+            return;
+        }
+
         ConnectionStart *start = new ConnectionStart{this, pConnection, host.sourceAddress, host.sourcePort};
 
         {

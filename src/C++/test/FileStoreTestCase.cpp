@@ -22,7 +22,12 @@
 #include "MessageStoreTestCase.h"
 #include "TestHelper.h"
 #include <FileStore.h>
+#include <csignal>
+#include <cstdlib>
+#include <filesystem>
 #include <sstream>
+#include <stdexcept>
+#include <sys/resource.h>
 #include <vector>
 
 #include "catch_amalgamated.hpp"
@@ -322,4 +327,200 @@ TEST_CASE("FileStoreSyncTests")
     CHECK(reopened.getNextSenderMsgSeqNum() == 2);
     CHECK(reopened.getNextTargetMsgSeqNum() == 2);
     reopened.reset(UtcTimeStamp::now());
+}
+
+namespace
+{
+// A store in a folder of its own, with the messages 1 and 2 and the numbers 3 and 5. The files it holds open go where
+// the folder is moved to, and their names then lead nowhere.
+class StoreInAFolder
+{
+public:
+    StoreInAFolder() : store(created, folder.string(), sessionID)
+    {
+        store.set(1, "first");
+        store.set(2, "second");
+        store.setNextSenderMsgSeqNum(3);
+        store.setNextTargetMsgSeqNum(5);
+    }
+    ~StoreInAFolder()
+    {
+        std::filesystem::remove_all(folder);
+        std::filesystem::remove_all(away);
+    }
+
+    void moveAway() { std::filesystem::rename(folder, away); }
+    void moveBack() { std::filesystem::rename(away, folder); }
+
+    std::filesystem::path file(const std::string &kind) const { return folder / ("FIX.4.2-FOLDER-TEST." + kind); }
+
+    // How many files the folder holds: a store has four.
+    std::size_t files() const
+    {
+        return static_cast<std::size_t>(
+            std::distance(std::filesystem::directory_iterator(folder), std::filesystem::directory_iterator()));
+    }
+
+    static std::vector<std::string> messages(const FileStore &store)
+    {
+        std::vector<std::string> result;
+        store.get(1, 9, result);
+        return result;
+    }
+
+    // Everything a store does while it runs still works: it keeps what it is given, in its files as well.
+    void checkItGoesOn(std::vector<std::string> expected)
+    {
+        CHECK(messages(store) == expected);
+        CHECK(store.set(3, "third"));
+        store.incrNextSenderMsgSeqNum();
+        store.incrNextTargetMsgSeqNum();
+        expected.push_back("third");
+        CHECK(messages(store) == expected);
+        checkNumbers(store, 4, 6, created);
+    }
+
+    const SessionID sessionID{BeginString("FIX.4.2"), SenderCompID("FOLDER"), TargetCompID("TEST")};
+    const UtcTimeStamp created{UtcTimeStamp::now()};
+    const std::filesystem::path folder{make()};
+    const std::filesystem::path away{folder.string() + ".away"};
+    FileStore store;
+
+private:
+    static std::string make()
+    {
+        std::string name = (std::filesystem::temp_directory_path() / "quickfix-ut-store-XXXXXX").string();
+        if (!::mkdtemp(name.data()))
+        {
+            throw std::runtime_error("cannot make " + name);
+        }
+        return name;
+    }
+};
+} // namespace
+
+// refresh() and reset() either work, or throw IOException and leave a store that goes on working.
+TEST_CASE("FileStoreFailedRefreshAndResetTests")
+{
+    StoreInAFolder test;
+    UtcTimeStamp later = test.created;
+    later += 3600;
+    const std::vector<std::string> both = {"first", "second"};
+
+    SECTION("theNumbersStay")
+    {
+        checkAFailedRefreshKeepsTheNumbers(test.store, [&] { test.moveAway(); }, [&] { test.moveBack(); });
+        checkAFailedResetKeepsTheNumbers(test.store, [&] { test.moveAway(); }, [&] { test.moveBack(); });
+    }
+
+    SECTION("aRefreshThatFailsChangesNothing")
+    {
+        test.moveAway();
+        CHECK_THROWS_AS(test.store.refresh(), IOException);
+        test.checkItGoesOn(both);
+        test.moveBack();
+
+        test.store.refresh();
+        CHECK(test.messages(test.store) == std::vector<std::string>{"first", "second", "third"});
+        checkNumbers(test.store, 4, 6, test.created);
+    }
+
+    SECTION("aRefreshThatCannotOpenOneFileChangesNothing")
+    {
+        const std::string kind = GENERATE("body", "header", "seqnums", "session");
+        const std::filesystem::path file = test.file(kind);
+        std::filesystem::rename(file, test.file("kept"));
+        std::filesystem::create_directory(file);
+        CHECK_THROWS_AS(test.store.refresh(), IOException);
+        test.checkItGoesOn(both);
+        std::filesystem::remove(file);
+        std::filesystem::rename(test.file("kept"), file);
+
+        test.store.refresh();
+        CHECK(test.messages(test.store) == std::vector<std::string>{"first", "second", "third"});
+        checkNumbers(test.store, 4, 6, test.created);
+    }
+
+    SECTION("aResetThatCannotMakeItsFilesChangesNothing")
+    {
+        test.moveAway();
+        CHECK_THROWS_AS(test.store.reset(later), IOException);
+        test.checkItGoesOn(both);
+        test.moveBack();
+        CHECK(test.files() == 4);
+
+        const FileStore reopened(UtcTimeStamp::now(), test.folder.string(), test.sessionID);
+        CHECK(test.messages(reopened) == std::vector<std::string>{"first", "second", "third"});
+        checkNumbers(reopened, 4, 6, test.created);
+    }
+
+    SECTION("aResetThatCannotWriteItsFilesKeepsTheNumbers")
+    {
+        // Every write past the end of a file fails while the limit is zero, as on a full disk. Nothing else in the
+        // process writes to a file meanwhile.
+        rlimit limit;
+        REQUIRE(::getrlimit(RLIMIT_FSIZE, &limit) == 0);
+        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+        const rlimit none = {0, limit.rlim_max};
+        REQUIRE(::setrlimit(RLIMIT_FSIZE, &none) == 0);
+        bool threw = false;
+        try
+        {
+            test.store.reset(later);
+        }
+        catch (IOException &)
+        {
+            threw = true;
+        }
+        ::setrlimit(RLIMIT_FSIZE, &limit);
+        std::signal(SIGXFSZ, handler);
+
+        CHECK(threw);
+        test.checkItGoesOn({}); // the messages were given up first, for the space they take
+        CHECK(test.files() == 4);
+    }
+
+    SECTION("aResetThatCannotReplaceOneFileKeepsTheNumbers")
+    {
+        const std::string kind = GENERATE("body", "header", "seqnums", "session");
+        const std::filesystem::path file = test.file(kind);
+        std::filesystem::remove(file);
+        std::filesystem::create_directory(file);
+        CHECK_THROWS_AS(test.store.reset(later), IOException);
+        checkNumbers(test.store, 3, 5, test.created);
+        test.checkItGoesOn(kind == "body" || kind == "header" ? both : std::vector<std::string>{});
+        CHECK(test.files() == 4);
+        std::filesystem::remove(file);
+
+        test.store.reset(later);
+        CHECK(test.messages(test.store).empty());
+        checkNumbers(test.store, 1, 1, later);
+        CHECK(test.files() == 4);
+    }
+
+    SECTION("aResetThatWorksLeavesFourFilesAndWhatItWasGiven")
+    {
+        test.store.reset(later);
+        CHECK(test.files() == 4);
+        CHECK(test.messages(test.store).empty());
+        checkNumbers(test.store, 1, 1, later);
+        CHECK(test.store.set(1, "another"));
+        test.store.incrNextSenderMsgSeqNum();
+
+        const FileStore reopened(UtcTimeStamp::now(), test.folder.string(), test.sessionID);
+        CHECK(test.messages(reopened) == std::vector<std::string>{"another"});
+        checkNumbers(reopened, 2, 1, later);
+    }
+}
+
+// The creation time decides when a session resets, so a store whose session file holds none records the time it was
+// opened, and keeps to it from then on.
+TEST_CASE("FileStoreWithoutACreationTimeRecordsOne")
+{
+    StoreInAFolder test;
+    std::filesystem::resize_file(test.file("session"), 0);
+    UtcTimeStamp first = test.created;
+    first += -7200;
+    checkNumbers(FileStore(first, test.folder.string(), test.sessionID), 3, 5, first);
+    checkNumbers(FileStore(UtcTimeStamp::now(), test.folder.string(), test.sessionID), 3, 5, first);
 }

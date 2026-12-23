@@ -174,8 +174,7 @@ Session *Acceptor::getSession(const std::string &msg, Responder &responder)
         Sessions::iterator i = m_sessions.find(sessionID);
         if (i != m_sessions.end())
         {
-            i->second->setResponder(&responder);
-            return i->second;
+            return i->second->setResponder(&responder) ? i->second : 0;
         }
     }
     catch (FieldNotFound &)

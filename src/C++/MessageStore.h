@@ -62,6 +62,11 @@ public:
 /**
  * This interface must be implemented to store and retrieve messages and
  * sequence numbers.
+ *
+ * A call that fails throws IOException, and the session goes on using the
+ * store. So a reset() or refresh() that fails should leave the sequence
+ * numbers and the creation time as they were. A failed reset() may have
+ * lost the messages.
  */
 class MessageStore
 {

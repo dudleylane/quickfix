@@ -209,6 +209,34 @@ TEST_CASE_METHOD(resetPostgreSQLStoreFixture, "PostgreSQLStoreMessageTests")
         CHECK("still connected" == messages[0]);
     }
 
+    SECTION("aFailedRefreshOrResetKeepsTheNumbers")
+    {
+        // The store's connection waits a tenth of a second for a table that another connection has locked. libpq takes
+        // a whole connection string as the database name.
+        const Dictionary settings = TestSettings::sessionSettings.get();
+        Dictionary impatient = settings;
+        impatient.setString(POSTGRESQL_STORE_DATABASE, "dbname=" + settings.getString(POSTGRESQL_STORE_DATABASE) +
+                                                           " options='-c lock_timeout=100'");
+        PostgreSQLStoreFactory impatientFactory(impatient);
+        MessageStore *store = impatientFactory.create(
+            UtcTimeStamp::now(), SessionID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST")));
+        PostgreSQLConnection other(
+            settings.getString(POSTGRESQL_STORE_DATABASE), settings.getString(POSTGRESQL_STORE_USER),
+            settings.getString(POSTGRESQL_STORE_PASSWORD), settings.getString(POSTGRESQL_STORE_HOST),
+            static_cast<unsigned short>(settings.has(POSTGRESQL_STORE_PORT) ? settings.getInt(POSTGRESQL_STORE_PORT)
+                                                                            : 0));
+        const auto execute = [&other](const std::string &sql)
+        {
+            PostgreSQLQuery query(sql);
+            CHECK(other.execute(query));
+        };
+        const auto lock = [&execute] { execute("BEGIN; LOCK TABLE sessions"); };
+        const auto unlock = [&execute] { execute("ROLLBACK"); };
+        checkAFailedRefreshKeepsTheNumbers(*store, lock, unlock);
+        checkAFailedResetKeepsTheNumbers(*store, lock, unlock);
+        impatientFactory.destroy(store);
+    }
+
     SECTION("settingAgainReplacesAndAddsNoRow")
     {
         CHECK(object->set(1, "first"));

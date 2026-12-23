@@ -149,9 +149,9 @@ ThreadedSSLSocketConnection::ThreadedSSLSocketConnection(const SessionID &sessio
     FD_ZERO(&m_fds);
     FD_SET(m_socket, &m_fds);
 #endif
-    if (m_pSession)
+    if (m_pSession && !m_pSession->setResponder(this))
     {
-        m_pSession->setResponder(this);
+        m_pSession = 0; // the initiator then gives this attempt up
     }
 }
 
@@ -546,7 +546,12 @@ bool ThreadedSSLSocketConnection::setSession(const std::string &message)
     {
         m_pSession->getLog()->onEvent("Allows connections to the acceptor from " + remote_address);
     }
-    m_pSession->setResponder(this);
+    if (!m_pSession->setResponder(this))
+    {
+        Session::unregisterSession(sessionID);
+        m_pSession = 0;
+        return false;
+    }
     return true;
 }
 

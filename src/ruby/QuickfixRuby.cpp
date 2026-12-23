@@ -110244,6 +110244,8 @@ _wrap_Session_setResponder(int argc, VALUE *argv, VALUE self) {
   int res1 = 0 ;
   void *argp2 = 0 ;
   int res2 = 0 ;
+  bool result;
+  VALUE vresult = Qnil;
   
   if ((argc < 1) || (argc > 1)) {
     rb_raise(rb_eArgError, "wrong # of arguments(%d for 1)",argc); SWIG_fail;
@@ -110264,7 +110266,7 @@ _wrap_Session_setResponder(int argc, VALUE *argv, VALUE self) {
         {
       return withoutGvl([&]() mutable -> VALUE
             {
-        (arg1)->setResponder(arg2);
+        result = (bool)(arg1)->setResponder(arg2);
               return self;
             });
         }, caught) == Qnil)
@@ -110279,7 +110281,8 @@ _wrap_Session_setResponder(int argc, VALUE *argv, VALUE self) {
     }
     redeliverKill();
   }
-  return Qnil;
+  vresult = SWIG_From_bool(static_cast< bool >(result));
+  return vresult;
 fail:
   return Qnil;
 }
