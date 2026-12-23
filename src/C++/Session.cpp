@@ -279,13 +279,22 @@ void Session::nextLogon(const Message &logon, const UtcTimeStamp &now)
 
     // A reset is applied only once verify() has accepted the Logon, including the
     // application's fromAdmin: a Logon that is then refused must leave the store
-    // and the sequence numbers as they were. The too-low check is deferred to
-    // after the reset, since a resetting Logon is numbered from 1.
+    // and the sequence numbers as they were. The too-low check is not verify()'s
+    // either, since a resetting Logon is numbered from 1.
     const bool resetRequested = m_state.receivedReset() && !m_state.sentReset();
     const bool resetOnLogon = !m_state.initiate() && m_resetOnLogon;
 
     if (!verify(logon, false, !(resetRequested || resetOnLogon)))
     {
+        return;
+    }
+
+    if ((resetRequested || resetOnLogon) && logon.getHeader().getField<MsgSeqNum>().getValue() < 1)
+    {
+        const std::string refusal = "MsgSeqNum too low, expecting 1 but received 0";
+        generateLogout(refusal);
+        m_state.onEvent(refusal);
+        disconnect();
         return;
     }
 
@@ -296,12 +305,6 @@ void Session::nextLogon(const Message &logon, const UtcTimeStamp &now)
     if (resetRequested || resetOnLogon)
     {
         m_state.reset(m_timestamper());
-
-        if (isTargetTooLow(logon.getHeader().getField<MsgSeqNum>().getValue()))
-        {
-            doTargetTooLow(logon);
-            return;
-        }
     }
     m_state.receivedLogon(true);
 
@@ -482,7 +485,7 @@ void Session::nextSequenceReset(const Message &sequenceReset, const UtcTimeStamp
         }
         else if (newSeqNo < getExpectedTargetNum() && !isGapFill)
         {
-            generateReject(sequenceReset, SessionRejectReason_VALUE_IS_INCORRECT);
+            LOGEX(generateReject(sequenceReset, SessionRejectReason_VALUE_IS_INCORRECT));
         }
     }
 }
@@ -939,7 +942,7 @@ void Session::disconnect()
     m_state.logoutReason();
     if (m_resetOnDisconnect)
     {
-        m_state.reset(m_timestamper());
+        LOGEX(m_state.reset(m_timestamper()));
     }
 
     m_state.resendRange(0, 0);
@@ -1828,19 +1831,28 @@ void Session::next(const Message &message, const UtcTimeStamp &now, bool queued)
     }
     catch (UnsupportedVersion &)
     {
-        if (header.getField(FIELD::MsgType) == MsgType_Logout)
+        // In a try of its own, as the clauses beside this one do not apply to it.
+        try
         {
-            nextLogout(message, now);
+            if (header.getField(FIELD::MsgType) == MsgType_Logout)
+            {
+                nextLogout(message, now);
+            }
+            else if (!m_state.receivedLogon())
+            {
+                m_state.onEvent("Incorrect BeginString");
+                disconnect();
+            }
+            else
+            {
+                generateLogout("Incorrect BeginString");
+                m_state.incrNextTargetMsgSeqNum();
+            }
         }
-        else if (!m_state.receivedLogon())
+        catch (Exception &e)
         {
-            m_state.onEvent("Incorrect BeginString");
+            m_state.onEvent(e.what());
             disconnect();
-        }
-        else
-        {
-            generateLogout("Incorrect BeginString");
-            m_state.incrNextTargetMsgSeqNum();
         }
     }
     catch (IOException &e)
@@ -1865,7 +1877,15 @@ void Session::next(const Message &message, const UtcTimeStamp &now, bool queued)
 
     if (!queued)
     {
-        nextQueued(now);
+        try
+        {
+            nextQueued(now);
+        }
+        catch (IOException &e)
+        {
+            m_state.onEvent(e.what());
+            disconnect();
+        }
     }
 
     if (isLoggedOn())
