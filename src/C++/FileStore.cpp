@@ -440,21 +440,26 @@ bool FileStore::get(SEQNUM msgSeqNum, std::string &msg) const EXCEPT(IOException
     {
         return false;
     }
-    const OffsetSize &offset = find->second;
-    if (FILE_SEEK(m_msgFile, offset.first, SEEK_SET))
+    const auto &[offset, size] = find->second;
+    if (FILE_SEEK(m_msgFile, offset, SEEK_SET))
     {
         throw IOException("Unable to seek in file " + m_msgFileName);
     }
-    char *buffer = new char[offset.second + 1];
-    size_t result = fread(buffer, sizeof(char), offset.second, m_msgFile);
-    if (ferror(m_msgFile) || result != (size_t)offset.second)
+    // By its length, as a data field may hold any byte, a NUL included.
+    try
     {
-        delete[] buffer;
-        throw IOException("Unable to read from file " + m_msgFileName);
+        msg.resize_and_overwrite(size, [this](char *data, std::size_t length)
+                                 { return fread(data, sizeof(char), length, m_msgFile); });
     }
-    buffer[offset.second] = 0;
-    msg = buffer;
-    delete[] buffer;
+    catch (std::exception &)
+    {
+        // A damaged header file may give a size that no memory holds.
+        msg.clear();
+    }
+    if (msg.size() != size)
+    {
+        throw IOException("Unable to read message " + std::to_string(msgSeqNum) + " from file " + m_msgFileName);
+    }
     return true;
 }
 

@@ -25,6 +25,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <sys/resource.h>
@@ -398,6 +399,55 @@ private:
     }
 };
 } // namespace
+
+// A stored message comes back byte for byte, whatever it holds, or get() throws IOException.
+TEST_CASE("FileStoreMessageTests")
+{
+    StoreInAFolder test;
+
+    SECTION("aMessageHoldingANulComesBackWhole")
+    {
+        std::string message = "8=FIX.4.2\x01"
+                              "95=3\x01"
+                              "96=a";
+        message.push_back('\0');
+        message += "b\x01"
+                   "10=000\x01";
+        CHECK(test.store.set(1, message));
+        CHECK(test.messages(test.store) == std::vector<std::string>{message, "second"});
+    }
+
+    SECTION("aMessageHoldingEveryByteComesBackWhole")
+    {
+        const auto length = GENERATE(as<size_t>{}, 1, 256, 70000);
+        std::string message(length, '\0');
+        for (size_t i = 0; i < length; ++i)
+        {
+            message[i] = static_cast<char>(i);
+        }
+        CHECK(test.store.set(1, message));
+        test.store.refresh();
+        const std::vector<std::string> messages = test.messages(test.store);
+        REQUIRE(messages.size() == 2);
+        CHECK(messages[0].size() == length);
+        CHECK(messages[0] == message);
+        CHECK(messages[1] == "second");
+    }
+
+    // The header file says where each message is. The body holds 11 bytes here: "firstsecond".
+    SECTION("anEntryOutsideTheBodyIsAnIOException")
+    {
+        const auto entry = GENERATE(as<std::string>{}, "5,7", "5,-2", "5,-1", "-1,5");
+        INFO(entry);
+        std::ofstream(test.file("header")) << "1,0,5 2," << entry << " ";
+        test.store.refresh();
+        std::vector<std::string> messages;
+        CHECK_THROWS_AS(test.store.get(1, 2, messages), IOException);
+        // The next message asked for is not affected.
+        CHECK_NOTHROW(test.store.get(1, 1, messages));
+        CHECK(messages == std::vector<std::string>{"first"});
+    }
+}
 
 // refresh() and reset() either work, or throw IOException and leave a store that goes on working.
 TEST_CASE("FileStoreFailedRefreshAndResetTests")
