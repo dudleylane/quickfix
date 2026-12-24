@@ -244,8 +244,8 @@ over TLS, through Python and Ruby, and ordermatch -- and checks every order is a
 on every push and pull request).
 
 The acceptance harness has tests of its own -- the comparator that judges each definition, and the
-parser, reflector and socket server around it: `cd test && ruby -I. test.rb` (a few seconds; CI
-runs it on every push).
+parser, reflector and socket server around it -- and so has the driver of the example run:
+`cd test && ruby -I. test.rb` (a few seconds; CI runs it on every push).
 
 CI runs the whole suite on every push to `master` and every pull request: the Debug and Release
 builds and `ut`; the SWIG and generated-code checks, the binding suites, the staged install with

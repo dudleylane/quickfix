@@ -86,8 +86,12 @@ for case in $cases; do
     status=${PIPESTATUS[0]}
     if ! kill -0 "$pid" 2> /dev/null; then
         echo "[$case] FAILED: the acceptor exited"
-        tail -5 "$run/acceptor.log"
         status=1
+    fi
+    if [ "$status" -ne 0 ]; then
+        # The driver shows tradeclient's side of a failure; this is the other, and both logs go with $work (#319).
+        echo "[$case] the acceptor's last lines:"
+        tail -n 400 "$run/acceptor.log" | sed "s/^/[$case] /"
     fi
     pkill -P "$pid" 2> /dev/null
     kill "$pid" 2> /dev/null
