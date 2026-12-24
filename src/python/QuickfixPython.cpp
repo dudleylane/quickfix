@@ -7507,6 +7507,8 @@ static std::vector<const Marking *> s_markings;
 // they run, which Construction forgets as each ends.
 static thread_local int t_constructing = 0;
 static thread_local std::vector<const void *> t_told;
+// For the tests (fix._beforeNextKeep): called once, by the next registration of a view, before it decides.
+static PyObject *s_beforeNextKeep = nullptr;
 
 // Whether a director method is onCreate, by its name (the SessionID directorin in ../quickfix.i).
 constexpr bool isOnCreate(std::string_view method) { return method == "onCreate"; }
@@ -7612,6 +7614,15 @@ static void prune()
 // exception set, if it could not be registered.
 int registerView(PyObject *view, const void *address, bool session)
 {
+  if (PyObject *hook = s_beforeNextKeep)
+  {
+    s_beforeNextKeep = nullptr;
+    PyObject *returned = PyObject_CallNoArgs(hook);
+    Py_DECREF(hook);
+    if (!returned)
+      return -1;
+    Py_DECREF(returned);
+  }
   SwigPyObject *proxy = SWIG_Python_GetSwigThis(view);
   if (!proxy)
   {
@@ -7802,6 +7813,17 @@ PyObject *quickfixTestMayKeep(PyObject *view, bool session)
   }
   int keep = QuickfixTransportViews::mayKeep(proxy->ptr, session);
   return keep < 0 ? NULL : PyBool_FromLong(keep);
+}
+void quickfixTestBeforeNextKeep(PyObject *hook)
+{
+  PyObject *previous = QuickfixTransportViews::s_beforeNextKeep;
+  QuickfixTransportViews::s_beforeNextKeep = nullptr;
+  if (hook != Py_None)
+  {
+    Py_INCREF(hook);
+    QuickfixTransportViews::s_beforeNextKeep = hook;
+  }
+  Py_XDECREF(previous);
 }
 
 
@@ -168295,6 +168317,34 @@ fail:
 }
 
 
+SWIGINTERN PyObject *_wrap__beforeNextKeep(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  PyObject *arg1 = (PyObject *) 0 ;
+  PyObject *swig_obj[1] ;
+  
+  (void)self;
+  if (!args) SWIG_fail;
+  swig_obj[0] = args;
+  arg1 = swig_obj[0];
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      quickfixTestBeforeNextKeep(arg1);
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_Py_Void();
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
 SWIGINTERN PyObject *_wrap__inCallback(PyObject *self, PyObject *args) {
   PyObject *resultobj = 0;
   bool result;
@@ -169686,6 +169736,7 @@ static PyMethodDef SwigMethods[] = {
 	 { "_markedCount", _wrap__markedCount, METH_NOARGS, NULL},
 	 { "_toldCount", _wrap__toldCount, METH_NOARGS, NULL},
 	 { "_mayKeep", _wrap__mayKeep, METH_VARARGS, NULL},
+	 { "_beforeNextKeep", _wrap__beforeNextKeep, METH_O, NULL},
 	 { "_inCallback", _wrap__inCallback, METH_NOARGS, NULL},
 	 { "_quickfixPin", _wrap__quickfixPin, METH_VARARGS, NULL},
 	 { "_quickfixPinOwn", _wrap__quickfixPinOwn, METH_O, NULL},

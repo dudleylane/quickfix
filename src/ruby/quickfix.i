@@ -741,11 +741,13 @@ VALUE isAcceptorBlocking(VALUE, VALUE object)
 // (#104). Each such engine thread has one of its own, its worker, made at the thread's first callback and ended once
 // the thread has ended. Callbacks from different engine threads therefore run on different Ruby threads, and may
 // overlap, as they do in C++ and Python, where each runs on the thread that made it; one SynchronizedApplication
-// serving every transport still runs an Application's callbacks one at a time. Only a Ruby thread can make a Ruby
-// thread, so one more, "quickfix spawner", started with the first adapter, makes each worker. When none can be made, it
-// runs the callback itself rather than skip it. Once a worker has ended -- killed, or ended by Ruby at exit -- its
-// engine thread's later callbacks are skipped, and once the spawner has ended, so are those of an engine thread with
-// no worker, as a stopped transport thread's are.
+// serving every transport still runs an Application's callbacks one at a time. When one Ruby thread ran them all, a
+// callback waited its turn while its engine thread held its session's locks (below), so a callback that sent on another
+// session could wait for a lock whose owner waited for that same Ruby thread, and the process hung
+// (GHSA-pf7j-4cr3-mqpg). Only a Ruby thread can make a Ruby thread, so one more, "quickfix spawner", started with the
+// first adapter, makes each worker. When none can be made, it runs the callback itself rather than skip it. Once a
+// worker has ended -- killed, or ended by Ruby at exit -- its engine thread's later callbacks are skipped, and once the
+// spawner has ended, so are those of an engine thread with no worker, as a stopped transport thread's are.
 // The waiting thread keeps the engine's locks it holds: a SynchronizedApplication's around its callbacks, and the
 // session's around a Log's. Both are recursive, and in C++, where the callback runs on that thread, an engine call the
 // callback makes -- a reply sent from fromApp -- takes them again. Made on the Ruby thread, the call waited for them
@@ -2728,10 +2730,11 @@ VALUE yieldToBlock(VALUE) { return rb_yield(Qnil); }
 } // namespace
 
 // Quickfix._toItsEnd { ... }: runs the block to its end, again from its start each time it raises, and then raises the
-// first exception it raised; after toItsEndRuns runs that each raised, raises that. Any other jump out of it, a throw
-// or a kill, goes on at once. Between runs no Ruby runs, and $! is cleared, as Ruby asks of an rb_protect caller that
-// goes on. Its blocks (quickfix_ruby.rb's _uninterrupted) can each be run again from its start. Nothing here needs
-// unwinding: the frame holds no C++ object.
+// first exception it raised; after toItsEndRuns runs that each raised, raises that. So a trap proc that raises in it,
+// which no mask defers, cannot leave it half done (GHSA-pj86-5g8j-376h). Any other jump out of it, a throw or a kill,
+// goes on at once. Between runs no Ruby runs, and $! is cleared, as Ruby asks of an rb_protect caller that goes on.
+// Its blocks (quickfix_ruby.rb's _uninterrupted) can each be run again from its start. Nothing here needs unwinding:
+// the frame holds no C++ object.
 VALUE quickfixToItsEnd(VALUE)
 {
   rb_need_block();

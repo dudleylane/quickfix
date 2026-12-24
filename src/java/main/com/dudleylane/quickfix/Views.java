@@ -153,16 +153,19 @@ final class Views {
     // -- ends the views of what its destructor frees, before and after it runs, and a constructor that throws ends
     // those of the sessions it had made. Rare, so a walk of every view kept; registering one is what is frequent.
     //
-    // A view is handed out only of what is made: the sessions, and the logs, of the transports whose constructors
-    // have returned, until their delete() begins. Java makes a session only in a transport's constructor, and frees
-    // one only in a transport's delete() or in a constructor that throws, so what is made stays there until a
-    // delete()'s first end, which ends its views. A session's store and log are its own state, so their views are
-    // handed out as their session's would be. Two threads are let off: the one a delete() runs on keeps its views of
-    // what that delete() will free (its Marking), since the destructor's own callbacks run on it, and the second end
-    // ends them; and one inside a transport's constructor keeps its views of the sessions its onCreate has been told
-    // of while that constructor runs (toldHere), since onCreate runs on it before its sessions are made, and
-    // constructing() ends them if the constructor throws. Anything else is not handed out: the call returns null, as
-    // for what does not exist. Session.registerSession registers only a session a lookup would hand out (registering).
+    // A lookup finds its session holding no lock of the binding's, so before its view is kept another thread can
+    // delete the transport, or a constructor on another thread can throw and free the session it was making. Those
+    // walks then miss the view, which once stayed live over a freed session (GHSA-pj86-5g8j-376h). So a view is handed
+    // out only of what is made: the sessions, and the logs, of the transports whose constructors have returned, until
+    // their delete() begins. Java makes a session only in a transport's constructor, and frees one only in a
+    // transport's delete() or in a constructor that throws, so what is made stays there until a delete()'s first end,
+    // which ends its views. A session's store and log are its own state, so their views are handed out as their
+    // session's would be. Two threads are let off: the one a delete() runs on keeps its views of what that delete()
+    // will free (its Marking), since the destructor's own callbacks run on it, and the second end ends them; and one
+    // inside a transport's constructor keeps its views of the sessions its onCreate has been told of while that
+    // constructor runs (toldHere), since onCreate runs on it before its sessions are made, and constructing() ends them
+    // if the constructor throws. Anything else is not handed out: the call returns null, as for what does not exist.
+    // Session.registerSession registers only a session a lookup would hand out (registering).
 
     /** A kept view: weak, so a view the GC collects leaves the set. session is its session's address, or 0. */
     private static final class Kept extends WeakReference<Object> {

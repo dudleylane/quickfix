@@ -3,7 +3,9 @@
 # SynchronizedApplication's around its callbacks, and the session's around a Log's. An engine call a callback makes
 # -- a reply sent from fromApp -- runs on that waiting thread, which can take them again, as in C++; made on the
 # callbacks thread, it waited for them, and the process hung (#266). Each mode prints key=value lines, and a hang is
-# killed by the parent. The peer is a SocketInitiator, whose callbacks run on its own Ruby thread.
+# killed by the parent. The peer is a SocketInitiator, whose callbacks run on its own Ruby thread. crosslog and
+# crosswrapper make the call on another session than the callback's, whose connection thread holds the locks meanwhile
+# (GHSA-pf7j-4cr3-mqpg).
 require 'quickfix_ruby'
 require 'socket'
 $stdout.sync = true
@@ -120,19 +122,20 @@ app = App.new
 peerApp = Peer.new
 logs = HookLogFactory.new
 quiet = Quickfix::ScreenLogFactory.new(false, false, false)
-# reply, nested, exceptions, skips and construct serve the application through the wrapper, whose mutex the
-# connection thread holds around each callback. log, kill and killqueued serve it as itself: log so that only the
-# session's lock is held, killqueued so that a connection's first callback waits for the spawner instead of for the
-# wrapper's mutex. killqueued also logs in C++, so that fromAdmin is each connection's first callback.
+# reply, nested, exceptions, skips, construct and crosswrapper serve the application through the wrapper, whose mutex
+# the connection thread holds around each callback. log, kill, killqueued and crosslog serve it as itself: log and
+# crosslog so that only the session's lock is held, killqueued so that a connection's first callback waits for the
+# spawner instead of for the wrapper's mutex. killqueued also logs in C++, so that fromAdmin is each connection's first
+# callback, and crosswrapper so that only a wrapper's mutex is held.
 sync = Quickfix::SynchronizedApplication.new(app)
-served = %w[log kill killqueued].include?(mode) ? app : sync
-second = mode == 'killqueued'
+served = %w[log kill killqueued crosslog].include?(mode) ? app : sync
+second = %w[killqueued crosslog].include?(mode)
 port = free_port
 acceptor = Quickfix::ThreadedSocketAcceptor.new(served, Quickfix::MemoryStoreFactory.new, settings(dir, 'acceptor',
 	"ConnectionType=acceptor\nSocketAcceptPort=#{port}\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC\n" \
 	"TargetCompID=INI\n" + (second ? "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC\nTargetCompID=INI2\n" \
 		"[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC\nTargetCompID=INI3\n" : '')),
-	second ? quiet : logs)
+	%w[killqueued crosswrapper].include?(mode) ? quiet : logs)
 peer = Quickfix::SocketInitiator.new(peerApp, Quickfix::MemoryStoreFactory.new,
 	settings(dir, 'peer', initiator_body(port, 'INI', 'ACC')), quiet)
 acceptor.start
@@ -254,6 +257,62 @@ when 'kill'
 	puts "status=#{$callbackThread.status.inspect}"
 	puts "outgoing=#{outgoing}"
 	puts "received=#{received(peerApp)}"
+when 'crosslog', 'crosswrapper'
+	# INI's fromApp forwards its order to INI2's session while that session's connection thread waits for a callback
+	# of its own: the session's Log's onIncoming, called holding the session's lock, or, on an acceptor with a wrapper
+	# of its own, the other application's fromApp, called holding that wrapper's mutex. That callback returns a moment
+	# after the forward has begun, which waits for the lock until then. Were one thread to run every connection's
+	# callbacks, it could not start before INI's returned: held is false then, and the forward, made after all, never
+	# returns.
+	app2 = App.new
+	peer2App = Peer.new
+	port2 = port
+	if mode == 'crosswrapper'
+		port2 = free_port
+		acceptor2 = Quickfix::ThreadedSocketAcceptor.new(Quickfix::SynchronizedApplication.new(app2),
+			Quickfix::MemoryStoreFactory.new, settings(dir, 'acceptor2', "ConnectionType=acceptor\n" \
+				"SocketAcceptPort=#{port2}\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC2\n" \
+				"TargetCompID=INI2\n"), quiet)
+		acceptor2.start
+	end
+	sender2 = acceptor2 ? 'ACC2' : 'ACC'
+	other = Quickfix::SessionID.new('FIX.4.2', sender2, 'INI2')
+	peer2 = Quickfix::SocketInitiator.new(peer2App, Quickfix::MemoryStoreFactory.new,
+		settings(dir, 'peer2', initiator_body(port2, 'INI2', sender2)), quiet)
+	peer2Thread = peer2.start
+	secondOn = -> { peer2.isLoggedOn && Quickfix::Session.lookupSession(other).isLoggedOn }
+	deadline = Time.now + 20
+	sleep 0.05 until secondOn.call || Time.now > deadline
+	puts "second_logged_on=#{secondOn.call}"
+	forwarding = Queue.new
+	holding = Queue.new
+	begun = Queue.new
+	hold = lambda do
+		holding << true
+		begun.pop(timeout: 10)
+		sleep 0.2
+	end
+	app.on_fromapp = lambda do |id|
+		next unless id == 'F1'
+		forwarding << true
+		RESULTS << "held=#{!holding.pop(timeout: 5).nil?}"
+		begun << true
+		RESULTS << "forwarded=#{Quickfix::Session.sendToTarget(order('re-F1'), other)}"
+	end
+	if mode == 'crosslog'
+		logs.hooks[:incoming] = lambda { |s| hold.call if s.include?("\x0111=H1\x01") }
+	else
+		app2.on_fromapp = lambda { |id| hold.call if id == 'H1' }
+	end
+	Quickfix::Session.sendToTarget(order('F1'), PEER)
+	puts "forwarding=#{!forwarding.pop(timeout: 20).nil?}"
+	Quickfix::Session.sendToTarget(order('H1'), Quickfix::SessionID.new('FIX.4.2', 'INI2', sender2))
+	puts result
+	puts result
+	puts "received=#{received(peer2App)}"
+	peer2.stop
+	peer2Thread.join(15)
+	acceptor2&.stop
 when 'killqueued'
 	# The thread that runs a connection's first callback ends while another connection's first callback waits for it:
 	# the waiting one is skipped, and its connection thread released, so the acceptor stops. That thread is the spawner,

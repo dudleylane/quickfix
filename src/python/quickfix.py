@@ -9304,6 +9304,9 @@ def _toldCount():
 def _mayKeep(view, session):
     return _quickfix._mayKeep(view, session)
 
+def _beforeNextKeep(hook):
+    return _quickfix._beforeNextKeep(hook)
+
 def _inCallback():
     return _quickfix._inCallback()
 

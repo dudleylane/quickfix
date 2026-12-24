@@ -8,6 +8,12 @@ require_relative 'ChildLoadPath'
 # Log's. An engine call the callback makes runs on that waiting thread, which can take them again, as in C++; made
 # on the callbacks thread it waited for them, and the process hung (#266). Each child runs in a process of its own,
 # and one that hangs is killed, as before #266 each mode did whose callbacks call the engine under one of those locks.
+#
+# When the call is on another session, the locks can be the ones that session's own connection thread holds while it
+# waits for a callback of its own. With one callbacks thread for every connection, that callback waited for the one
+# making the call, which waited for the locks: the process hung for good, under two counterparties' ordinary traffic
+# or a peer's refused Logons (GHSA-pf7j-4cr3-mqpg). With a callbacks thread for each connection it returns, and the
+# locks with it.
 class DispatchedCallTestCase < Test::Unit::TestCase
 	# fromApp replies through the SynchronizedApplication whose mutex the connection thread holds.
 	def test_a_callback_replies_through_a_synchronized_application
@@ -25,6 +31,17 @@ class DispatchedCallTestCase < Test::Unit::TestCase
 		assert_equal('true', lines['replied'], output)
 		assert_equal('re-L1', lines['received'], output)
 		assert_ended(lines, status, output)
+	end
+
+	# fromApp sends to another session while that session's connection thread holds its lock, for its Log's onIncoming.
+	def test_a_callback_sends_on_a_session_whose_log_callback_is_running
+		assert_forwarded('crosslog')
+	end
+
+	# The same while the other session's connection thread holds the mutex of a SynchronizedApplication of its own, for
+	# its fromApp.
+	def test_a_callback_sends_on_a_session_whose_application_callback_is_running
+		assert_forwarded('crosswrapper')
 	end
 
 	# The reply's toApp and onOutgoing run as callbacks of the handed call, and the onOutgoing, called holding the
@@ -97,6 +114,17 @@ class DispatchedCallTestCase < Test::Unit::TestCase
 		assert_equal('true', lines['killed'], output)
 		assert_equal('INI2', lines['ran'], output)
 		assert_not_match(/lost before it could be delivered/, output)
+		assert_ended(lines, status, output)
+	end
+
+	def assert_forwarded(mode)
+		lines, status, output = runChild(mode)
+		assert_equal('true', lines['logged_on'], output)
+		assert_equal('true', lines['second_logged_on'], output)
+		assert_equal('true', lines['forwarding'], output)
+		assert_equal('true', lines['held'], output)
+		assert_equal('true', lines['forwarded'], output)
+		assert_equal('re-F1', lines['received'], output)
 		assert_ended(lines, status, output)
 	end
 

@@ -3,9 +3,11 @@ require 'test/unit'
 require_relative 'LandingRounds'
 
 # An exception an engine call throws reaches Ruby as its own class, through tryRubyException and raiseCaught
-# (../quickfix.i), and once it has, std::current_exception() finds none outside a handler. A Thread#raise or a
-# Thread#kill that lands while a call ends views goes on in place of what the call then throws (#147, #196), with the
-# same result.
+# (../quickfix.i), and once it has, std::current_exception() finds none outside a handler. One raised into Ruby from
+# inside its handler, as each once was, leaves it by longjmp: the handler never ends, std::current_exception() still
+# finds the C++ exception, and the runtime never frees it (GHSA-qqx2-5vrv-ww8r; ExceptionLeakTestCase counts the
+# bytes). A Thread#raise or a Thread#kill that lands while a call ends views goes on in place of what the call then
+# throws (#147, #196), with the same result.
 class ExceptionTestCase < Test::Unit::TestCase
 
 	include LandingRounds

@@ -793,16 +793,19 @@ size_t quickfixTestViewCount()
 // address of what it views, held and pruned as the group views' are above, and whether that is a session. A map of
 // their own, walked only when a transport is destroyed or its constructor throws. With the GIL throughout.
 //
-// A view is handed out only of what is made, as what it is: a session's view of the sessions (s_madeSessions), and a
-// log's of the logs (s_madeLogs), of the transports whose constructors have returned, until a Teardown takes them
-// out, before the transport's destructor runs. Python makes a session only in a transport's constructor, and frees
-// one only in a transport's destructor or in a constructor that throws, so what is made stays there until a
-// Teardown's first end, which ends its views. Two threads are let off: the one a Teardown runs on keeps its views of
-// what only its own Teardowns will free (s_markings), since the destructor's own callbacks run on it, and the
-// Teardown's second end ends them; and one inside a transport's constructor keeps its views of the sessions that
-// onCreate has told the script of on it while that constructor runs (t_told), since onCreate runs on it before its
-// sessions are made, and Construction ends them if the constructor throws. Session.registerSession registers only a
-// session a lookup would hand out there and then (mayRegister).
+// A lookup finds its session without the GIL, so before its view is registered another thread can delete the
+// transport, or a constructor on another thread can throw and free the session it was making. Those walks then miss
+// the view, which once stayed live over a freed session (GHSA-pj86-5g8j-376h). So a view is handed out only of what
+// is made, as what it is: a session's view of the sessions (s_madeSessions), and a log's of the logs (s_madeLogs), of
+// the transports whose constructors have returned, until a Teardown takes them out, before the transport's destructor
+// runs. Python makes a session only in a transport's constructor, and frees one only in a transport's destructor or
+// in a constructor that throws, so what is made stays there until a Teardown's first end, which ends its views. Two
+// threads are let off: the one a Teardown runs on keeps its views of what only its own Teardowns will free
+// (s_markings), since the destructor's own callbacks run on it, and the Teardown's second end ends them; and one
+// inside a transport's constructor keeps its views of the sessions that onCreate has told the script of on it while
+// that constructor runs (t_told), since onCreate runs on it before its sessions are made, and Construction ends them
+// if the constructor throws. Session.registerSession registers only a session a lookup would hand out there and then
+// (mayRegister).
 %{
 #include <string_view>
 #include <thread>
@@ -833,6 +836,8 @@ static std::vector<const Marking *> s_markings;
 // they run, which Construction forgets as each ends.
 static thread_local int t_constructing = 0;
 static thread_local std::vector<const void *> t_told;
+// For the tests (fix._beforeNextKeep): called once, by the next registration of a view, before it decides.
+static PyObject *s_beforeNextKeep = nullptr;
 
 // Whether a director method is onCreate, by its name (the SessionID directorin in ../quickfix.i).
 constexpr bool isOnCreate(std::string_view method) { return method == "onCreate"; }
@@ -938,6 +943,15 @@ static void prune()
 // exception set, if it could not be registered.
 int registerView(PyObject *view, const void *address, bool session)
 {
+  if (PyObject *hook = s_beforeNextKeep)
+  {
+    s_beforeNextKeep = nullptr;
+    PyObject *returned = PyObject_CallNoArgs(hook);
+    Py_DECREF(hook);
+    if (!returned)
+      return -1;
+    Py_DECREF(returned);
+  }
   SwigPyObject *proxy = SWIG_Python_GetSwigThis(view);
   if (!proxy)
   {
@@ -1101,7 +1115,9 @@ inline int mayRegister(const FIX::SessionID &id)
 // fix._madeCount() how many sessions and logs are made; fix._markedCount() how many addresses the Teardowns under way
 // have marked; fix._toldCount() how many sessions onCreate has told the script of on this thread while its
 // constructors run; and fix._mayKeep(view, session) whether a view of what view views may be handed out on this
-// thread now, as a session's or as a transport log's (QuickfixTransportViews). It keeps nothing.
+// thread now, as a session's or as a transport log's (QuickfixTransportViews). It keeps nothing. And
+// fix._beforeNextKeep(fn) has fn called once, with the GIL, by the next registration of such a view, after what it
+// views was found and before it is kept or refused (None cancels it).
 %rename(_transportViewCount) quickfixTestTransportViewCount;
 %nothread quickfixTestTransportViewCount;
 %rename(_madeCount) quickfixTestMadeCount;
@@ -1112,6 +1128,8 @@ inline int mayRegister(const FIX::SessionID &id)
 %nothread quickfixTestToldCount;
 %rename(_mayKeep) quickfixTestMayKeep;
 %nothread quickfixTestMayKeep;
+%rename(_beforeNextKeep) quickfixTestBeforeNextKeep;
+%nothread quickfixTestBeforeNextKeep;
 %inline %{
 size_t quickfixTestTransportViewCount()
 {
@@ -1143,6 +1161,17 @@ PyObject *quickfixTestMayKeep(PyObject *view, bool session)
   }
   int keep = QuickfixTransportViews::mayKeep(proxy->ptr, session);
   return keep < 0 ? NULL : PyBool_FromLong(keep);
+}
+void quickfixTestBeforeNextKeep(PyObject *hook)
+{
+  PyObject *previous = QuickfixTransportViews::s_beforeNextKeep;
+  QuickfixTransportViews::s_beforeNextKeep = nullptr;
+  if (hook != Py_None)
+  {
+    Py_INCREF(hook);
+    QuickfixTransportViews::s_beforeNextKeep = hook;
+  }
+  Py_XDECREF(previous);
 }
 %}
 

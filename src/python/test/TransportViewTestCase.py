@@ -3,6 +3,11 @@
 # the sessions it had made: using one then raises ReferenceError instead of reaching freed memory (#197). What a
 # transport was made with is returned as the very object, and getSessionSettings as a copy. None of these transports
 # is started, so none listens or connects.
+#
+# A lookup runs without the GIL, so another thread can close the transport of the session it found before its view is
+# kept. A Session it then handed out outlived its transport, and a call through it read freed memory
+# (GHSA-pj86-5g8j-376h). So did one that a transport's constructor on one thread handed out of a session that another
+# thread's was making, and freed when it raised. Such a lookup returns None, as one of a session that is not there.
 import gc
 import os
 import threading
@@ -194,13 +199,14 @@ class TransportViewTestCase(unittest.TestCase):
         before = fix._madeCount()
         for transport in TRANSPORTS:
             made = transport(App(), fix.MemoryStoreFactory(), settings(transport, 'VM' + transport.__name__))
-            self.assertGreater(fix._madeCount(), before, transport.__name__)
+            # Its session and its log, and nothing else.
+            self.assertEqual(before + 2, fix._madeCount(), transport.__name__)
             made.close()
             self.assertEqual(before, fix._madeCount(), transport.__name__)
             self.assertEqual(0, fix._markedCount(), transport.__name__)
         for transport in (fix.SocketAcceptor, fix.SocketInitiator):
             made = transport(App(), fix.MemoryStoreFactory(), settings(transport, 'VMD' + transport.__name__))
-            self.assertGreater(fix._madeCount(), before, transport.__name__)
+            self.assertEqual(before + 2, fix._madeCount(), transport.__name__)
             del made
             gc.collect()
             self.assertEqual(before, fix._madeCount(), transport.__name__)
@@ -329,6 +335,52 @@ class TransportViewTestCase(unittest.TestCase):
             self.assertEqual((True, False), kinds(made.getSession(sessionID(sender))), f'{name}: its session')
             self.assertEqual((False, True), kinds(made.getLog()), f'{name}: its log')
             made.close()
+
+    def test_a_lookup_whose_session_is_freed_before_its_view_is_kept_returns_None(self):
+        lookups = {'lookupSession': lambda sender: fix.Session.lookupSession(sessionID(sender)),
+                   'lookupSession(string)': lambda sender: fix.Session.lookupSession(header(sender), False),
+                   'registerSession': lambda sender: fix.Session.registerSession(sessionID(sender))}
+        self.addCleanup(fix._beforeNextKeep, None)
+        for transport in (fix.SocketAcceptor, fix.SocketInitiator):
+            for i, (name, lookup) in enumerate(lookups.items()):
+                what = f'{transport.__name__}: {name}'
+                sender = f'VO{i}{transport.__name__}'
+                # Closed there.
+                made = transport(App(), fix.MemoryStoreFactory(), settings(transport, sender))
+                fix._beforeNextKeep(made.close)
+                self.assertIsNone(lookup(sender), f'{what}, closed')
+                self.assertIsNone(fix.Session.lookupSession(sessionID(sender)), f'{what}: closed')
+                self.assertFalse(fix.Session.isSessionRegistered(sessionID(sender)), f'{what}: left registered')
+                # Its last reference let go there.
+                held = [transport(App(), fix.MemoryStoreFactory(), settings(transport, sender))]
+                fix._beforeNextKeep(lambda: (held.clear(), gc.collect()))
+                self.assertIsNone(lookup(sender), f'{what}, let go')
+                self.assertIsNone(fix.Session.lookupSession(sessionID(sender)), f'{what}: let go')
+                # Nothing there: a view.
+                made = transport(App(), fix.MemoryStoreFactory(), settings(transport, sender))
+                fix._beforeNextKeep(lambda: None)
+                view = lookup(sender)
+                self.assertEqual(sender, view.getSessionID().getSenderCompID().getValue(), what)
+                made.close()
+                self.assertEnded(view, what)
+
+    def test_a_constructors_lookup_whose_session_is_freed_before_its_view_is_kept_returns_None(self):
+        # A thread inside a transport's constructor is let off only for the sessions its own onCreate was told of.
+        self.addCleanup(fix._beforeNextKeep, None)
+        other = fix.SocketAcceptor(App(), fix.MemoryStoreFactory(), settings(fix.SocketAcceptor, 'VXO'))
+
+        def closingOther(id):
+            fix._beforeNextKeep(lambda: elsewhere(other.close))
+            return fix.Session.lookupSession(sessionID('VXO')), fix.Session.lookupSession(id)
+
+        app = App(onCreated=closingOther)
+        made = fix.SocketAcceptor(app, fix.MemoryStoreFactory(), settings(fix.SocketAcceptor, 'VXN'))
+        [(closed, own)] = app.seen
+        self.assertIsNone(closed)
+        self.assertIsNone(fix.Session.lookupSession(sessionID('VXO')))
+        self.assertEqual('VXN', own.getSessionID().getSenderCompID().getValue())
+        made.close()
+        self.assertEnded(own)
 
     def test_a_script_log_is_returned_itself(self):
         # A Log a Python LogFactory made is the script's own object, which outlives the transport: not a view.

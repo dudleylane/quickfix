@@ -8,6 +8,11 @@ require 'weakref'
 # made: using one then raises ObjectPreviouslyDeleted instead of reaching freed memory (#197). What a transport was
 # made with is returned as the very object, and getSessionSettings as a copy. None of these transports is started,
 # so none listens or connects.
+#
+# A lookup runs without the GVL, so its transport can be made, deleted or collected on another thread between any two
+# of its steps. A Session it then handed out outlived its transport, and a call through it read freed memory
+# (GHSA-pj86-5g8j-376h). The tests with a held lookup stop it at one step, let the other thread go on to one of its
+# own, and check that the lookup returns nil, or a view that holds its transport.
 class TransportViewTestCase < Test::Unit::TestCase
 	CERTS = File.expand_path('../../../bin/cfg/certs', __dir__)
 	TRANSPORTS = [Quickfix::SocketAcceptor, Quickfix::SocketInitiator, Quickfix::ThreadedSocketAcceptor,
@@ -222,6 +227,167 @@ class TransportViewTestCase < Test::Unit::TestCase
 			assert(addresses.all? { |each| Quickfix._dyingAt(each).zero? }, short(transport))
 			assert(addresses.all? { |each| Quickfix._dyingElsewhere(each).zero? }, short(transport))
 		end
+	end
+
+	# Runs the block a thread armed for a step at that thread's next pass of it, or at the one after skip more, once.
+	# The steps are found, once a lookup has found its session and before its view is kept; owner, once keep has read
+	# the session's transport; delete, once a delete has ended the views it knew of and before the C++ delete; and
+	# freed, once a delete or a constructor that raised has freed its sessions and before their views are ended.
+	module Step
+		class << self
+			def arm(step, skip = 0, &block)
+				@armed = { thread: Thread.current, step: step, skip: skip, block: block }
+			end
+
+			def disarm
+				@armed = nil
+			end
+
+			def reached(step)
+				armed = @armed
+				return unless armed && armed[:step] == step && armed[:thread].equal?(Thread.current)
+				return if (armed[:skip] -= 1) >= 0
+				@armed = nil
+				armed[:block].call
+			end
+		end
+
+		module Views
+			def keep(view, owner, views)
+				Step.reached(:found)
+				super
+			end
+
+			def sessionsFreed
+				Step.reached(:freed)
+				super
+			end
+		end
+		Quickfix::TransportViews.singleton_class.prepend(Views)
+
+		module Owners
+			def [](address)
+				owner = super
+				Step.reached(:owner)
+				owner
+			end
+		end
+		Quickfix::TransportViews::OWNERS.singleton_class.prepend(Owners)
+
+		module Deletes
+			def _destroyInitiator(transport)
+				Step.reached(:delete)
+				super
+			end
+
+			def _destroyAcceptor(transport)
+				Step.reached(:delete)
+				super
+			end
+		end
+		Quickfix.singleton_class.prepend(Deletes)
+	end
+
+	# The static lookups of sender's session, and the keep of each that a test holds: registerSession looks the session
+	# up, and keeps a view of it, before it registers it.
+	LOOKUPS = {
+		'lookupSession' => [0, ->(test, sender) { Quickfix::Session.lookupSession(test.sessionID(sender)) }],
+		'lookupSession(string)' =>
+			[0, ->(test, sender) { Quickfix::Session.lookupSession(test.header(sender), false) }],
+		'registerSession, before it registers' =>
+			[0, ->(test, sender) { Quickfix::Session.registerSession(test.sessionID(sender)) }],
+		'registerSession' => [1, ->(test, sender) { Quickfix::Session.registerSession(test.sessionID(sender)) }]
+	}
+
+	# Makes a transport, with a session from sender, that nothing holds, and returns its sessions' addresses: made on a
+	# thread of its own, whose stack is gone once it ends.
+	def dropped(transport, sender)
+		Thread.new do
+			made = transport.new(App.new, Quickfix::MemoryStoreFactory.new, settings(transport, sender))
+			Quickfix._sessionAddresses(made)
+		end.value
+	end
+
+	def test_a_lookup_whose_session_is_freed_before_its_view_is_kept_returns_nil
+		[Quickfix::SocketAcceptor, Quickfix::SocketInitiator].each do |transport|
+			LOOKUPS.each_with_index do |(name, (skip, lookup)), i|
+				what = "#{short(transport)}: #{name}"
+				# Deleted there.
+				sender = "VFD#{i}#{short(transport)}"
+				made = transport.new(App.new, Quickfix::MemoryStoreFactory.new, settings(transport, sender))
+				Step.arm(:found, skip) { made.close }
+				assert_nil(lookup.call(self, sender), "#{what}, deleted")
+				assert(Quickfix._released(made), "#{what}: the delete was made")
+				assert_false(Quickfix::Session.isSessionRegistered(sessionID(sender)), "#{what}: left registered")
+				# Collected there.
+				sender = "VFC#{i}#{short(transport)}"
+				addresses = dropped(transport, sender)
+				Step.arm(:found, skip) { 3.times { GC.start(full_mark: true, immediate_sweep: true) } }
+				assert_nil(lookup.call(self, sender), "#{what}, collected")
+				assert(addresses.none? { |address| Quickfix._liveSessions.include?(address) }, "#{what}: collected")
+				# Nothing there: a view.
+				sender = "VFN#{i}#{short(transport)}"
+				made = transport.new(App.new, Quickfix::MemoryStoreFactory.new, settings(transport, sender))
+				Step.arm(:found, skip) {}
+				view = lookup.call(self, sender)
+				assert(owner(view).equal?(made), what)
+				made.close
+				assert_ended(view, what)
+			end
+		end
+	ensure
+		Step.disarm
+	end
+
+	def test_a_lookup_between_a_collections_mark_and_its_sweep_returns_nil
+		# Once the GC has marked, OWNERS no longer has a transport it found unreachable, but the transport's sessions
+		# exist until the sweep frees it, which a view could not prevent. A round misses only if the GC kept the
+		# transport, whose view then holds it, or had swept it already.
+		between = 0
+		holdingNothing = []
+		20.times do |i|
+			sender = "VMS#{i}"
+			address = dropped(Quickfix::SocketAcceptor, sender).first
+			GC.start(full_mark: true, immediate_sweep: false)
+			view = Quickfix::Session.lookupSession(sessionID(sender))
+			if view
+				holdingNothing << sender unless owner(view)
+			elsif Quickfix._liveSessions.include?(address)
+				between += 1
+			end
+		end
+		assert_equal([], holdingNothing)
+		assert_operator(between, :>, 0, 'no lookup was made between the mark and the sweep: the test proves nothing')
+	ensure
+		GC.start(full_mark: true, immediate_sweep: true)
+	end
+
+	def test_a_lookup_that_meets_a_delete_returns_nil
+		# The lookup has found its session when another thread begins to delete the transport, and keeps its view once
+		# that thread has ended the views it knew of: before the C++ delete, or after it and before it ends views again.
+		[Quickfix::SocketAcceptor, Quickfix::SocketInitiator].each do |transport|
+			{ delete: 'before the C++ delete', freed: 'after the C++ delete' }.each do |step, name|
+				what = "#{short(transport)}, #{name}"
+				sender = "VDS#{step}#{short(transport)}"
+				made = transport.new(App.new, Quickfix::MemoryStoreFactory.new, settings(transport, sender))
+				reached = Queue.new
+				looked = Queue.new
+				deleting = nil
+				Step.arm(:found) do
+					deleting = Thread.new do
+						Step.arm(step) { reached << true; looked.pop(timeout: 30) }
+						Quickfix._destroyTransport(made)
+					end
+					assert_not_nil(reached.pop(timeout: 30), "#{what}: the delete got there")
+				end
+				view = Quickfix::Session.lookupSession(sessionID(sender))
+				looked << true
+				assert(deleting.value, "#{what}: deleted")
+				assert_nil(view, what)
+			end
+		end
+	ensure
+		Step.disarm
 	end
 
 	# Raises Raised from the TransportViews.endAt countdown calls from now, once.
@@ -443,6 +609,45 @@ class TransportViewTestCase < Test::Unit::TestCase
 		end
 	end
 
+	# Calls the block it was made with from each onCreate.
+	class CallingApp < App
+		def initialize(&call)
+			super()
+			@call = call
+		end
+
+		def onCreate(sessionID)
+			@call.call(sessionID)
+		end
+	end
+
+	def test_a_lookup_that_began_before_its_transport_was_made_holds_it
+		# Another thread's lookup, from onCreate, reads OWNERS before its transport is in it, and goes on once the
+		# constructor has returned. Its view was kept before that read, so the constructor's end gave it its owner; kept
+		# after it, the view would have held nothing.
+		TRANSPORTS.each do |transport|
+			name = short(transport)
+			read = Queue.new
+			returned = Queue.new
+			looking = nil
+			app = CallingApp.new do |id|
+				looking = Thread.new do
+					Step.arm(:owner) { read << true; returned.pop(timeout: 30) }
+					Quickfix::Session.lookupSession(id)
+				end
+				read.pop(timeout: 30)
+			end
+			made = transport.new(app, Quickfix::MemoryStoreFactory.new, settings(transport, "VLB#{name}"))
+			returned << true
+			view = looking.value
+			assert(owner(view).equal?(made), name)
+			made.close
+			assert_ended(view, name)
+		end
+	ensure
+		Step.disarm
+	end
+
 	# Holds the thread set here at the next Quickfix._sessionAddresses it calls, once: in a transport's constructor, once
 	# C++ has made the transport and before its sessions are made in Ruby. Hands the transport over through held, and
 	# waits for release.
@@ -492,6 +697,34 @@ class TransportViewTestCase < Test::Unit::TestCase
 		end
 	ensure
 		HeldConstruction.thread = nil
+	end
+
+	class Landed < StandardError; end
+
+	def test_a_raise_into_a_constructors_end_waits_for_it
+		# VWB exists already, so a transport with VWA and VWB makes VWA, whose onCreate takes a view of it, and then
+		# raises at VWB, freeing VWA. A raise into the constructing thread, as its ensure counts that free, waits until
+		# the view is ended: delivered there, it left the view live over the freed session.
+		holder = Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
+		                                      settings(Quickfix::SocketAcceptor, 'VWB'))
+		app = App.new(true)
+		frees = Quickfix._frees
+		Step.arm(:freed) do
+			constructing = Thread.current
+			Thread.new { constructing.raise(Landed) }.join
+			Thread.pass until Thread.pending_interrupt?
+		end
+		assert_raise(Landed) do
+			Quickfix::SocketAcceptor.new(app, Quickfix::MemoryStoreFactory.new,
+			                             settings(Quickfix::SocketAcceptor, 'VWA', 'VWB'))
+		end
+		assert_operator(Quickfix._frees, :>, frees)
+		assert_equal(1, app.taken.size)
+		assert_ended(app.taken[0])
+		assert_equal([0, 0, 0], Quickfix._constructions)
+		assert(Quickfix._destroyTransport(holder))
+	ensure
+		Step.disarm
 	end
 
 	# Raises Raised from the next TransportViews.endDangling, once.
@@ -709,6 +942,113 @@ class TransportViewTestCase < Test::Unit::TestCase
 			assert_same_variables(app.snapshot, TransportViewTestCase.variables(made), short(transport))
 			assert(Quickfix._destroyTransport(made), short(transport))
 		end
+	end
+
+	# What the binding wrote on a transport, or on the thread closing it, raised FrozenError once a script had frozen
+	# either, and cut short what followed: views left live over freed sessions, or a session with no transport to hold.
+	def test_close_deletes_a_frozen_transport_and_ends_its_views
+		TRANSPORTS.each do |transport|
+			name = short(transport)
+			made = transport.new(App.new, Quickfix::MemoryStoreFactory.new, settings(transport, "VZC#{name}"))
+			view = Quickfix::Session.lookupSession(sessionID("VZC#{name}"))
+			sessions = Quickfix._sessionAddresses(made)
+			made.freeze
+			assert_nil(made.close, name)
+			assert(Quickfix._released(made), name)
+			assert_ended(view, name)
+			assert_nil(Quickfix::Session.lookupSession(sessionID("VZC#{name}")), name)
+			assert(sessions.none? { |address| Quickfix::TransportViews::OWNERS[address].equal?(made) }, name)
+			assert_nil(made.close, "#{name}: closed again")
+		end
+	end
+
+	def test_a_view_the_delete_of_a_frozen_transport_hands_out_ends_with_it
+		TRANSPORTS.each do |transport|
+			name = short(transport)
+			factory = ProbingLogFactory.new
+			made = transport.new(App.new, Quickfix::MemoryStoreFactory.new,
+			                     settings(transport, "VZOA#{name}", "VZOB#{name}"), factory)
+			factory.probe = -> { Quickfix::Session.lookupSession(sessionID("VZOB#{name}")) }
+			made.freeze
+			assert_nil(made.close, name)
+			assert_not_nil(factory.seen, "#{name}: the delete's own lookup")
+			assert_ended(factory.seen, name)
+		end
+	end
+
+	def test_a_frozen_thread_closes_a_transport
+		made = Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
+		                                    settings(Quickfix::SocketAcceptor, 'VZT'))
+		view = Quickfix::Session.lookupSession(sessionID('VZT'))
+		raised = Thread.new do
+			Thread.current.freeze
+			made.close
+			nil
+		rescue StandardError => e
+			e
+		end.value
+		assert_nil(raised)
+		assert(Quickfix._released(made))
+		assert_ended(view)
+	end
+
+	def test_a_transport_frozen_while_its_constructor_runs_is_made_and_owned
+		TRANSPORTS.each do |transport|
+			name = short(transport)
+			made = nil
+			# Hands itself out before super, as a subclass can.
+			subclass = Class.new(transport) do
+				define_method(:initialize) do |*args|
+					made = self
+					super(*args)
+				end
+			end
+			app = CallingApp.new { made.freeze }
+			subclass.new(app, Quickfix::MemoryStoreFactory.new, settings(transport, "VZK#{name}"))
+			assert(made.frozen?, name)
+			assert_equal([0, 0, 0], Quickfix._constructions, name)
+			assert_not_nil(made.getMessageStoreFactory, name)
+			view = Quickfix::Session.lookupSession(sessionID("VZK#{name}"))
+			assert(owner(view).equal?(made), name)
+			assert_nil(made.close, name)
+			assert_ended(view, name)
+		end
+	end
+
+	def test_views_frozen_before_their_transport_is_made_are_ended
+		# They cannot be given their transport, which they would then not hold. The other sessions' views are.
+		TRANSPORTS.each do |transport|
+			name = short(transport)
+			senders = %w[VZV1 VZV2 VZV3].map { |sender| sender + name }
+			kept = []
+			app = CallingApp.new do |id|
+				kept << Quickfix::Session.lookupSession(id)
+				kept.last.freeze unless kept.size == 2
+			end
+			made = transport.new(app, Quickfix::MemoryStoreFactory.new, settings(transport, *senders))
+			assert_equal(3, kept.size, name)
+			assert_ended(kept[0], name)
+			assert(owner(kept[1]).equal?(made), name)
+			assert_ended(kept[2], name)
+			again = senders.map { |sender| Quickfix::Session.lookupSession(sessionID(sender)) }
+			assert(again.all? { |view| owner(view).equal?(made) }, name)
+			made.close
+		end
+	end
+
+	def test_a_frozen_transport_does_not_start
+		# Its thread cannot be recorded, so no close() would wait for it. An initiator's block() runs until stopped, its
+		# connects refused: a thread that ran it would not end.
+		made = Quickfix::SocketInitiator.new(App.new, Quickfix::MemoryStoreFactory.new,
+		                                     settings(Quickfix::SocketInitiator, 'VZS'))
+		before = Thread.list
+		made.freeze
+		assert_raise(FrozenError) { made.start }
+		assert((Thread.list - before).all? { |thread| thread.join(5) }, 'the thread start() made has ended')
+		assert(made.isStopped)
+		assert_nil(made.instance_variable_get(:@quickfixThread))
+	ensure
+		made&.close
 	end
 
 	# Calls the block it was armed with from the next TransportViews.endAt, once, then goes on.

@@ -479,7 +479,9 @@ keep past its owner and so read freed memory (#194):
   valid until the transport is destroyed -- in Python and Ruby at `close()`, or when Python's last reference to it
   goes once it is not running (#241) or Ruby's exit hook runs, in Java at `close()` or `delete()` -- and the transport's destructor ends it first; a transport constructor
   that raises after making sessions, at a duplicate session or a bad setting, ends the views its application's
-  `onCreate` took of them. A call through an ended view raises as one through a deleted object does, where it
+  `onCreate` took of them. A lookup returns `nil`, `None` or `null`, as for a session that does not exist, while
+  another thread is making or destroying the session's transport, since a view handed out then could outlive it
+  (GHSA-pj86-5g8j-376h). A call through an ended view raises as one through a deleted object does, where it
   read freed memory (#197). In Ruby and Java a view also keeps its transport, so the GC never collects a
   transport a view can reach. A view used on another thread while its transport is destroyed is still a use
   after free, as in C++. A log that a Python `LogFactory` made is returned as the script's own object, not a view.

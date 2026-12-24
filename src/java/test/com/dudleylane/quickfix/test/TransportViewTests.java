@@ -23,6 +23,11 @@ import java.util.function.Supplier;
  * those of the sessions it had made: a call through one then throws NullPointerException instead of reaching freed
  * memory (#197). What a transport was made with is returned as the very object, and getSessionSettings and a
  * session's getAllowedRemoteAddresses as copies. None of these transports is started, so none listens or connects.
+ *
+ * Another thread can close the transport of the session a lookup found before its view is kept. A Session it then
+ * handed out outlived its transport, and a call through it read freed memory (GHSA-pj86-5g8j-376h). So did one that a
+ * transport's constructor on one thread handed out of a session that another thread's was making, and freed when it
+ * threw. Such a lookup returns null, as one of a session that is not there.
  */
 public class TransportViewTests {
     interface Maker {
@@ -711,6 +716,68 @@ public class TransportViewTests {
             for (int i = 0; i < 3; ++i) {
                 ended(own[i], name + ": after close()");
             }
+        }
+    }
+
+    static void closing(Object transport) {
+        try {
+            close(transport);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /**
+     * What a wrapper returns once its native call has found address, of type and owned by owner, and that it is null,
+     * and its new view ended.
+     */
+    static void notHandedOut(Class<?> type, long address, Object owner, String what) {
+        Object found = proxy(type, address);
+        Check.isTrue(handOut(type, found, address, owner) == null, what + ": handed out");
+        Check.equal(0L, address(found), what + ": its view");
+    }
+
+    public void testALookupWhoseSessionIsFreedBeforeItsViewIsKeptGetsNull() throws Exception {
+        for (Kind kind : KINDS) {
+            String sender = "VK" + kind.name();
+            Object made = kind.make(new App(), new MemoryStoreFactory(), settings(kind, sender));
+            Session session = getSession(made, id(sender));
+            // What the native calls find: the session, its log and the transport's log. Then another thread's close().
+            long[] found = addresses(made, session);
+            elsewhere(() -> {
+                closing(made);
+                return Boolean.TRUE;
+            });
+            notHandedOut(Session.class, found[0], null, kind.name() + ": a lookup's session");
+            notHandedOut(Session.class, found[0], made, kind.name() + ": getSession's");
+            notHandedOut(Log.class, found[2], session, kind.name() + ": a session's log");
+            notHandedOut(Log.class, found[3], made, kind.name() + ": the transport's log");
+        }
+    }
+
+    public void testAConstructorsLookupWhoseSessionIsFreedBeforeItsViewIsKeptGetsNull() throws Exception {
+        // A thread inside a transport's constructor is let off only for the sessions its own onCreate was told of.
+        for (Kind kind : KINDS) {
+            String other = "VKO" + kind.name(), making = "VKM" + kind.name();
+            Object made = kind.make(new App(), new MemoryStoreFactory(), settings(kind, other));
+            long found = address(getSession(made, id(other)));
+            App app = new App(id -> {
+                try {
+                    elsewhere(() -> {
+                        closing(made);
+                        return Boolean.TRUE;
+                    });
+                    notHandedOut(Session.class, found, null, kind.name() + ": another transport's session");
+                    return Session.lookupSession(id);
+                } catch (Throwable e) { // one a callback lets out ends the process
+                    return e;
+                }
+            });
+            Object constructed = kind.make(app, new MemoryStoreFactory(), settings(kind, making));
+            Session own = (Session) seenOnce(app, kind.name());
+            Check.isTrue(owner(own) == constructed, kind.name() + ": its own session's view");
+            close(constructed);
+            ended(own, kind.name() + ": after close()");
         }
     }
 

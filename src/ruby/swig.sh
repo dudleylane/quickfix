@@ -3,7 +3,9 @@
 swig -I../C++ -D__cpp_noexcept_function_type -DHAVE_SSL=1 -DHAVE_MYSQL -DHAVE_POSTGRESQL -ruby -c++ -o QuickfixRuby.cpp quickfix.i
 
 # SWIG's Ruby directors pass a callback's arguments to Ruby in an array from
-# new[], and delete it once the call has returned. Give each director the array
+# new[], and delete it once the call has returned. A callback that raises an
+# exception the engine expects leaves its director by a throw instead, and the
+# array was never freed (GHSA-qqx2-5vrv-ww8r). Give each director the array
 # on its own stack instead, which needs no freeing however the director is left.
 # Known to need it: SWIG 4.3.0, whose every array is one line
 # `args.argv = new VALUE[n];` followed, before the next, by one line
