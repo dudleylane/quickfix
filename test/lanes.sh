@@ -144,7 +144,7 @@ run_part() {
         (cd src/java && $isolated ./test-java.sh)
         ;;
     acceptance)
-        # The at-driven Ruby runner, about 7.5 minutes for the 470 definitions. Until 2026-11-22 it ran only on pull
+        # The at-driven Ruby runner, about 7.5 minutes for the 478 definitions. Until 2026-11-22 it ran only on pull
         # requests and manual runs, which left most commits on master without it: changes land here as direct pushes.
         # Under the sanitizers, runat.sh fails if at exits non-zero -- a LeakSanitizer or ThreadSanitizer report (#84).
         cd test

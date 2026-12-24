@@ -42,6 +42,25 @@ inline void checkNumbers(const MessageStore &store, SEQNUM sender, SEQNUM target
     CHECK(UtcTimeStampConvertor::convert(store.getCreationTime()) == UtcTimeStampConvertor::convert(created));
 }
 
+// Every byte, and quotes and backslashes next to each other and last, come back as they were stored. A statement holds
+// them only if they are escaped for the server it goes to, or bound to it.
+inline void checkQuotesAndBackslashesComeBack(MessageStore &store)
+{
+    std::string everyByte;
+    for (int byte = 0; byte < 256; ++byte)
+    {
+        everyByte += static_cast<char>(byte);
+    }
+    const std::vector<std::string> stored{everyByte, "58=' \" \\ \\' \\\" '' \"\" \\\\ ; --", "58='", "58=\"", "58=\\"};
+    for (std::size_t i = 0; i < stored.size(); ++i)
+    {
+        CHECK(store.set(i + 1, stored[i]));
+    }
+    std::vector<std::string> messages;
+    store.get(1, stored.size(), messages);
+    CHECK(messages == stored);
+}
+
 // A refresh() that fails throws IOException and changes nothing. fail() makes it fail, until recover().
 inline void checkAFailedRefreshKeepsTheNumbers(MessageStore &store, const std::function<void()> &fail,
                                                const std::function<void()> &recover)

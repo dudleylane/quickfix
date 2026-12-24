@@ -35,10 +35,12 @@ if (QUICKFIX_TESTS)
   ${PROJECT_SOURCE_DIR}/src/C++/test/PostgreSQLLogTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/PostgreSQLStoreTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/ReadAfterDisconnectTestCase.cpp
+  ${PROJECT_SOURCE_DIR}/src/C++/test/SessionExceptionTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SessionFactoryTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SessionIDTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SessionSettingsTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SessionStateTestCase.cpp
+  ${PROJECT_SOURCE_DIR}/src/C++/test/SessionStoreFailureTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SessionTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SettingsTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SharedArrayTestCase.cpp

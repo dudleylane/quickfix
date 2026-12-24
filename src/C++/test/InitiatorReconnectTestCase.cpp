@@ -192,6 +192,11 @@ template <typename InitiatorType> bool noAttemptWhilePolled(AttemptLogFactory &l
     return logFactory.attempts("RETRY") == before;
 }
 
+// A session is attempted again after an attempt that failed before it had a connection (GHSA-v8wm-q77x-629v). In the
+// first part socket() fails once, as it does when the process has no file descriptor left: the reactors had already
+// marked the session as connecting, and never attempted it again. In the second each connect() fails at once, as it
+// does without a route, since TCP has none to a multicast address: SocketInitiator took the socket for connected, and
+// its reactor spun until LogonTimeout.
 template <typename InitiatorType> void checkGoesOnRetrying(const std::string &extra, Drive drive = Drive::start)
 {
     auto run = [drive](InitiatorType &initiator) -> std::function<void()>

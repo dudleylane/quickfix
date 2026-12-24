@@ -67,6 +67,24 @@ struct mySQLLogFixture : DatabaseLogFixture
 };
 
 using Rows = std::vector<std::string>;
+
+// Each message in hex, as HEX() gives its row. select() reads a value as a C string, which ends at a NUL.
+Rows inHex(const Rows &messages)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    Rows result;
+    for (const std::string &message : messages)
+    {
+        std::string hex;
+        for (char c : message)
+        {
+            hex += digits[static_cast<unsigned char>(c) >> 4];
+            hex += digits[static_cast<unsigned char>(c) & 0x0F];
+        }
+        result.push_back(hex);
+    }
+    return result;
+}
 } // namespace
 
 TEST_CASE_METHOD(mySQLLogFixture, "MySQLLogTests")
@@ -142,20 +160,32 @@ TEST_CASE_METHOD(mySQLLogFixture, "MySQLLogTests")
         }
         factory.destroy(log);
 
-        // Compared in hex, since select() reads each value as a C string, which ends at a NUL.
-        static const char digits[] = "0123456789ABCDEF";
-        Rows expected;
-        for (const std::string &message : messages)
+        CHECK(select("SELECT HEX(text) FROM messages_log ORDER BY id") == inHex(messages));
+    }
+
+    SECTION("everyRowHoldsItsMessageWhateverTheSqlMode")
+    {
+        // The server's sql_mode says how it reads a string (GHSA-jfjx-j4gx-h3fm). The log wrote its text in double
+        // quotes, with a backslash before each quote in it, whatever the mode. With NO_BACKSLASH_ESCAPES a backslash
+        // escapes nothing, so a quote in a message ended the string and the rest was read as SQL. With ANSI_QUOTES
+        // double quotes hold a name and not a string, so every row was lost.
+        const std::string mode = GENERATE("NO_BACKSLASH_ESCAPES", "ANSI_QUOTES", "NO_BACKSLASH_ESCAPES,ANSI_QUOTES");
+        const DatabaseConnectionID id(database, user, password, host, port);
+        MySQLConnectionPool pool(true);
+        MySQLConnection *own = pool.create(id); // the log's
+        MySQLQuery setMode("SET sql_mode=CONCAT(@@sql_mode, '," + mode + "')");
+        REQUIRE(own->execute(setMode));
+        const Rows messages = databaseLogTextSamples();
         {
-            std::string hex;
-            for (char c : message)
+            MySQLLog log(apostrophe, id, &pool);
+            for (const std::string &message : messages)
             {
-                hex += digits[static_cast<unsigned char>(c) >> 4];
-                hex += digits[static_cast<unsigned char>(c) & 0x0F];
+                log.onIncoming(message);
             }
-            expected.push_back(hex);
         }
-        CHECK(select("SELECT HEX(text) FROM messages_log ORDER BY id") == expected);
+        pool.destroy(own);
+
+        CHECK(select("SELECT HEX(text) FROM messages_log ORDER BY id") == inHex(messages));
     }
 }
 

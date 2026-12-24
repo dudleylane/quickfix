@@ -150,6 +150,20 @@ TEST_CASE_METHOD(resetPostgreSQLStoreFixture, "PostgreSQLStoreMessageTests")
         CHECK(message == messages[0]);
     }
 
+    SECTION("aMessageComesBackWholeWhereABackslashEscapes")
+    {
+        // On a server that takes a backslash for an escape, as in PostgreSQLLogTests.
+        Dictionary escaping = TestSettings::sessionSettings.get();
+        escaping.setString(POSTGRESQL_STORE_DATABASE,
+                           "dbname=" + escaping.getString(POSTGRESQL_STORE_DATABASE) +
+                               " options='-c standard_conforming_strings=off -c escape_string_warning=off'");
+        PostgreSQLStoreFactory escapingFactory(escaping);
+        MessageStore *store = escapingFactory.create(
+            UtcTimeStamp::now(), SessionID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST")));
+        checkQuotesAndBackslashesComeBack(*store);
+        escapingFactory.destroy(store);
+    }
+
     SECTION("aMessageTheServerRefusesThrows")
     {
         // libpq takes a whole connection string as the database name. Reporting success turns a resend into a gap fill.

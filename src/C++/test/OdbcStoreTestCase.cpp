@@ -171,6 +171,19 @@ TEST_CASE_METHOD(resetOdbcStoreFixture, "OdbcStoreMessageTests")
         CHECK(message == messages[0]);
     }
 
+    SECTION("aMessageComesBackWholeWhereABackslashEscapes")
+    {
+        // On a server that takes a backslash for an escape, as in OdbcLogTests.
+        Dictionary escaping = TestSettings::sessionSettings.get();
+        escaping.setString(ODBC_STORE_CONNECTION_STRING,
+                           escaping.getString(ODBC_STORE_CONNECTION_STRING) +
+                               "ConnSettings={SET standard_conforming_strings=off;SET escape_string_warning=off};");
+        OdbcStoreFactory escapingFactory(escaping);
+        MessageStore *store = escapingFactory.create(UtcTimeStamp::now(), sessionID);
+        checkQuotesAndBackslashesComeBack(*store);
+        escapingFactory.destroy(store);
+    }
+
     SECTION("aMessageHoldingANulIsNotStoredCut")
     {
         std::string message = "8=FIX.4.2\x01"

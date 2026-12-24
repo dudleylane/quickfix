@@ -238,6 +238,27 @@ TEST_CASE_METHOD(resetMySQLStoreFixture, "MySQLStoreMessageTests")
         factory.destroy(store);
     }
 
+    SECTION("aMessageComesBackWholeWhateverTheSqlMode")
+    {
+        // The modes that say how the server reads a string, as in MySQLLogTests.
+        const std::string mode = GENERATE("NO_BACKSLASH_ESCAPES", "ANSI_QUOTES", "NO_BACKSLASH_ESCAPES,ANSI_QUOTES");
+        const Dictionary settings = TestSettings::sessionSettings.get();
+        const DatabaseConnectionID id(settings.getString(MYSQL_STORE_DATABASE), settings.getString(MYSQL_STORE_USER),
+                                      settings.getString(MYSQL_STORE_PASSWORD), settings.getString(MYSQL_STORE_HOST),
+                                      settings.has(MYSQL_STORE_PORT) ? settings.getInt(MYSQL_STORE_PORT) : 0);
+        MySQLConnectionPool pool(true);
+        MySQLConnection *own = pool.create(id); // the store's
+        MySQLQuery setMode("SET sql_mode=CONCAT(@@sql_mode, '," + mode + "')");
+        REQUIRE(own->execute(setMode));
+        MySQLStore store(UtcTimeStamp::now(),
+                         SessionID(BeginString("FIX.4.2"), SenderCompID("O'NEIL"), TargetCompID("T'EST"), "Q'UAL"), id,
+                         &pool);
+        store.reset(UtcTimeStamp::now());
+        checkQuotesAndBackslashesComeBack(store);
+        store.reset(UtcTimeStamp::now());
+        pool.destroy(own);
+    }
+
     SECTION("aQualifiedSessionKeepsItsOwnMessages")
     {
         SessionID qualifiedID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST"), "QUALIFIED");

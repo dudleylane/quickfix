@@ -145,6 +145,27 @@ TEST_CASE_METHOD(postgreSQLLogFixture, "PostgreSQLLogTests")
               Rows{"FIX.4.2|LOG|TEST|NULL|first", "FIX.4.2|OTHER|TEST|NULL|second"});
     }
 
+    SECTION("textIsEscapedForTheLogsOwnConnection")
+    {
+        // With standard_conforming_strings off, a backslash escapes what follows it. The log escaped its text for the
+        // connection the process had made last, whichever server that was (GHSA-jfjx-j4gx-h3fm). libpq takes a whole
+        // connection string as the database name.
+        Dictionary escaping = defaults;
+        escaping.setString(POSTGRESQL_LOG_DATABASE,
+                           "dbname=" + database +
+                               " options='-c standard_conforming_strings=off -c escape_string_warning=off'");
+        const std::string text = "8=FIX.4.2\x01"
+                                 "58=' \" \\ \\' \\\" ; --\x01"
+                                 "10=000\x01";
+        PostgreSQLLogFactory factory(settingsFor(escaping));
+        Log *log = factory.create(plain);
+        const PostgreSQLConnection last(database, user, password, host, port);
+        log->onIncoming(text);
+        factory.destroy(log);
+
+        CHECK(select("SELECT text FROM messages_log") == Rows{text});
+    }
+
     SECTION("wellFormedUtf8IsWrittenAsItIsOnAUtf8Connection")
     {
         REQUIRE(select("SHOW server_encoding") == Rows{"UTF8"});

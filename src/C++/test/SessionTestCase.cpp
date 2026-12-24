@@ -373,6 +373,10 @@ public:
             {
                 throw RejectLogon("refused by test");
             }
+            if (refuseLogonsByTagValue)
+            {
+                throw IncorrectTagValue(FIELD::Password);
+            }
             break;
         case '0':
             fromHeartbeat++;
@@ -395,6 +399,7 @@ public:
     void fromApp(const FIX::Message &message, const SessionID &)
         EXCEPT(FieldNotFound, IncorrectDataFormat, IncorrectTagValue, UnsupportedMessageType)
     {
+        ++fromApplication;
         MsgType msgType;
         message.getHeader().getField(msgType);
         if (msgType == "8")
@@ -453,11 +458,13 @@ public:
     int fromLogout = 0;
     int fromReject = 0;
     int fromSequenceReset = 0;
+    int fromApplication = 0;
     int resent = 0;
     int disconnected = 0;
 
     int checkForDoNotSend = false;
     bool refuseLogons = false;
+    bool refuseLogonsByTagValue = false;
 
     MemoryStoreFactory factory;
 };
@@ -3436,6 +3443,170 @@ TEST_CASE("ApplicationLockOrderTests")
         synchronized.m_mutex.unlock();
         other.join();
         CHECK(3 == syncResponder.wire().size());
+    }
+}
+
+// A session takes nothing but a Logon until its counterparty has logged on (GHSA-w37h-r2j4-pv92).
+TEST_CASE_METHOD(acceptorFixture, "NothingIsTakenBeforeTheLogonTests")
+{
+    // What was sent was refused: the connection was closed, nothing reached the application or the counterparty, and
+    // no number moved, so that the counterparty can log on.
+    const auto refused = [this]()
+    {
+        CHECK(1 == disconnected);
+        CHECK(0 == fromApplication);
+        CHECK(0 == fromHeartbeat + fromTestRequest + fromLogout + fromReject + fromSequenceReset);
+        CHECK(lastSent.empty());
+        CHECK(1 == object->getExpectedSenderNum());
+        CHECK(1 == object->getExpectedTargetNum());
+        CHECK(!object->receivedLogon());
+
+        refuseLogonsByTagValue = false;
+        object->setResponder(this);
+        object->next(createLogon("ISLD", "TW", 1), now);
+        CHECK(object->isLoggedOn());
+    };
+
+    SECTION("aHeartbeat")
+    {
+        object->next(createHeartbeat("ISLD", "TW", 1), now);
+        refused();
+    }
+    SECTION("aTestRequest")
+    {
+        object->next(createTestRequest("ISLD", "TW", 1, "ID"), now);
+        refused();
+    }
+    SECTION("aResendRequest")
+    {
+        object->next(createResendRequest("ISLD", "TW", 1, 1, 0), now);
+        refused();
+    }
+    SECTION("aReject")
+    {
+        object->next(createReject("ISLD", "TW", 1, 1), now);
+        refused();
+    }
+    SECTION("aSequenceReset")
+    {
+        object->next(createSequenceReset("ISLD", "TW", 1, 1000), now);
+        refused();
+    }
+    SECTION("aSequenceResetBelowTheExpectedNumber")
+    {
+        // The Reject it drew was refused by an exception that nothing caught, which ended the process.
+        CHECK_NOTHROW(object->next(createSequenceReset("ISLD", "TW", 1, 0), now));
+        refused();
+    }
+    SECTION("aGapFill")
+    {
+        FIX42::SequenceReset gapFill = createSequenceReset("ISLD", "TW", 1, 1000);
+        gapFill.set(GapFillFlag(true));
+        object->next(gapFill, now);
+        refused();
+    }
+    SECTION("aLogout")
+    {
+        object->next(createLogout("ISLD", "TW", 1), now);
+        refused();
+    }
+    SECTION("anOrder")
+    {
+        object->next(createNewOrderSingle("ISLD", "TW", 1), now);
+        refused();
+    }
+    SECTION("anInvalidOrder")
+    {
+        FIX42::NewOrderSingle order = createNewOrderSingle("ISLD", "TW", 1);
+        order.setField(FIELD::Text, "");
+        object->next(order, now);
+        refused();
+    }
+    SECTION("aMessageInAnotherBeginString")
+    {
+        FIX42::Heartbeat heartbeat = createHeartbeat("ISLD", "TW", 1);
+        heartbeat.getHeader().setField(BeginString(BeginString_FIX44));
+        object->next(heartbeat, now);
+        refused();
+    }
+    SECTION("aLogonInAnotherBeginString")
+    {
+        FIX42::Logon logon = createLogon("ISLD", "TW", 1);
+        logon.getHeader().setField(BeginString(BeginString_FIX44));
+        object->next(logon, now);
+        refused();
+    }
+    SECTION("aLogonThatFailsValidation")
+    {
+        FIX42::Logon logon = createLogon("ISLD", "TW", 1);
+        logon.setField(FIELD::Text, "");
+        object->next(logon, now);
+        refused();
+    }
+    SECTION("aLogonWithAResetThatTheApplicationRefusesByTagValue")
+    {
+        refuseLogonsByTagValue = true;
+        FIX42::Logon logon = createLogon("ISLD", "TW", 1);
+        logon.set(ResetSeqNumFlag(true));
+        object->next(logon, now);
+        refused();
+    }
+}
+
+// The same for an initiator, whose own Logon awaits its answer: only a Logout or a Reject may come before the
+// counterparty's Logon.
+TEST_CASE_METHOD(sessionFixture, "NothingButARefusalIsTakenBeforeTheLogonsAnswerTests")
+{
+    createSession(1);
+    object->next(now);
+    REQUIRE(object->sentLogon());
+    REQUIRE(1 == toLogon);
+
+    SECTION("aSequenceReset")
+    {
+        object->next(createSequenceReset("ISLD", "TW", 1, 1000), now);
+        CHECK(0 == fromSequenceReset);
+        CHECK(1 == disconnected);
+        CHECK(1 == object->getExpectedTargetNum());
+    }
+    SECTION("aSequenceResetBelowTheExpectedNumber")
+    {
+        CHECK_NOTHROW(object->next(createSequenceReset("ISLD", "TW", 1, 0), now));
+        CHECK(0 == fromSequenceReset);
+        CHECK(1 == disconnected);
+        CHECK(1 == object->getExpectedTargetNum());
+    }
+    SECTION("anOrder")
+    {
+        object->next(createNewOrderSingle("ISLD", "TW", 1), now);
+        CHECK(0 == fromApplication);
+        CHECK(1 == disconnected);
+        CHECK(1 == object->getExpectedTargetNum());
+    }
+    SECTION("aMessageInAnotherBeginStringAndAnOrder")
+    {
+        FIX42::Heartbeat heartbeat = createHeartbeat("ISLD", "TW", 1);
+        heartbeat.getHeader().setField(BeginString(BeginString_FIX44));
+        object->next(heartbeat, now);
+        CHECK(1 == disconnected);
+        CHECK(0 == toLogout);
+        object->next(createNewOrderSingle("ISLD", "TW", 2), now);
+        CHECK(0 == fromApplication);
+        CHECK(1 == object->getExpectedTargetNum());
+    }
+    SECTION("aRejectOfTheLogon")
+    {
+        object->next(createReject("ISLD", "TW", 1, 1), now);
+        CHECK(1 == fromReject);
+        CHECK(0 == disconnected);
+        CHECK(2 == object->getExpectedTargetNum());
+    }
+    SECTION("aLogout")
+    {
+        object->next(createLogout("ISLD", "TW", 1), now);
+        CHECK(1 == fromLogout);
+        CHECK(1 == disconnected);
+        CHECK(2 == object->getExpectedTargetNum());
     }
 }
 

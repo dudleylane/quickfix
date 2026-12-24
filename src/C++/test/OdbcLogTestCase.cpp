@@ -87,6 +87,17 @@ TEST_CASE_METHOD(odbcLogFixture, "OdbcLogTests")
 
     SECTION("whatEveryLogWritingTextDoes") { checkDatabaseLogText<OdbcLogFactory>(*this); }
 
+    SECTION("whatEveryLogWritingTextDoesWhereABackslashEscapes")
+    {
+        // The log doubled each quote in its text and left a backslash alone. Where the server takes a backslash for an
+        // escape, one before a quote took the first of the two, so the second ended the string and the rest was read
+        // as SQL (GHSA-jfjx-j4gx-h3fm). ConnSettings is psqlODBC's, which is the driver ut.cfg names.
+        defaults.setString(ODBC_LOG_CONNECTION_STRING,
+                           connectionString +
+                               "ConnSettings={SET standard_conforming_strings=off;SET escape_string_warning=off};");
+        checkDatabaseLogText<OdbcLogFactory>(*this);
+    }
+
     SECTION("aLogConstructedDirectlyWrites")
     {
         {
