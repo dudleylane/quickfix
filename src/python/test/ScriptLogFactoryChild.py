@@ -1,8 +1,8 @@
 # Run by ScriptLogFactoryTestCase in a process of its own. The engine holds each Log a LogFactory creates until it
 # calls destroy with it; the binding keeps the script's Log alive meanwhile and hands destroy the object create
 # returned (#205).
-#   drop:  a LogFactory that keeps no reference to the Log it returns. After the logs are collected, events keep
-#          reaching them -- on the unfixed binding the collected Log's director is used and the process crashes.
+#   drop:  a LogFactory that keeps no reference to the Log it returns. After the logs are collected, a message still
+#          reaches one -- on the unfixed binding the collected Log's director is used and the process crashes.
 #   match: a LogFactory that keeps each created Log keyed by id() and drops it in destroy by the same id. After the
 #          transport is deleted it must hold 0 (destroy was handed the create object); unfixed, destroy gets a
 #          different proxy, so the pop misses and every log is still held.
@@ -27,10 +27,13 @@ class App(fix.Application):
     def fromApp(self, message, sessionID): pass
 
 
+INCOMING = []    # the messages the logs were told of
+
+
 class QuietLog(fix.Log):
     def clear(self): pass
     def backup(self): pass
-    def onIncoming(self, text): pass
+    def onIncoming(self, text): INCOMING.append(text)
     def onOutgoing(self, text): pass
     def onEvent(self, text): pass
 
@@ -121,15 +124,19 @@ if mode == 'drop':
     initiator = fix.SocketInitiator(App(), fix.MemoryStoreFactory(), settings('initiator', port, 'CLI', 'ACC'), quiet())
     acceptor.start()
     initiator.start()
+    # Both sides: what the initiator sends before it has read the answer to its Logon is stored, and never sent (#315).
     deadline = time.time() + 20
-    while not acceptor.isLoggedOn() and time.time() < deadline:
+    while not (acceptor.isLoggedOn() and initiator.isLoggedOn()) and time.time() < deadline:
         time.sleep(0.05)
-    print(f'loggedOn={acceptor.isLoggedOn()}', flush=True)
+    print(f'loggedOn={acceptor.isLoggedOn() and initiator.isLoggedOn()}', flush=True)
     for _ in range(5):
         gc.collect()                 # frees the dropped logs on the unfixed binding
-    # Drive events to the acceptor's logs after the collection: a message in, and heartbeats over the wait.
+    INCOMING.clear()                 # the Logon
     fix.Session.sendToTarget(fix.Message(), fix.SessionID('FIX.4.2', 'CLI', 'ACC'))
-    time.sleep(3)
+    deadline = time.time() + 20
+    while not INCOMING and time.time() < deadline:
+        time.sleep(0.05)
+    print(f'logged_after_gc={len(INCOMING) > 0}', flush=True)
     print('survived=true', flush=True)
 
 elif mode == 'match':

@@ -18,11 +18,12 @@ class ScriptLogFactoryTestCase(unittest.TestCase):
         self.assertEqual('true', lines.get('survived'), result.stdout)
         return lines, result.stdout
 
-    # A factory that keeps nothing: after its logs are collected, events still reach them, because the binding keeps
-    # them. On the unfixed binding the collected director is used and the process crashes.
+    # A factory that keeps nothing: after its logs are collected, a message still reaches one, because the binding
+    # keeps them. On the unfixed binding the collected director is used and the process crashes.
     def test_a_factory_that_keeps_nothing(self):
         lines, output = self.child('drop')
         self.assertEqual('True', lines.get('loggedOn'), output)
+        self.assertEqual('True', lines.get('logged_after_gc'), output)
 
     # A factory that matches destroy by identity holds nothing once the transport is deleted, because destroy is
     # handed the object create returned; the binding's own keep map empties too (release fired).

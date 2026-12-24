@@ -151,9 +151,12 @@ when 'constructors', 'methods', 'close'
 	                                                  settings(dir, 'i', initiator_body(port, 'INI', 'ACC')), quiet)
 	acceptor.start
 	initiator.start
+	# Both sides: what the initiator sends before it has read the acceptor's answer to its Logon is stored, and never
+	# sent, and nothing would park (#315).
+	loggedOn = -> { acceptor.isLoggedOn && initiator.isLoggedOn }
 	deadline = Time.now + 20
-	sleep 0.05 until acceptor.isLoggedOn || Time.now > deadline
-	puts "logged_on=#{acceptor.isLoggedOn}"
+	sleep 0.05 until loggedOn.call || Time.now > deadline
+	puts "logged_on=#{loggedOn.call}"
 	toAcceptor = Quickfix::SessionID.new('FIX.4.2', 'INI', 'ACC')
 	# The initiator sends an application message; the acceptor's fromApp parks on it. Returns once it has.
 	park = lambda do

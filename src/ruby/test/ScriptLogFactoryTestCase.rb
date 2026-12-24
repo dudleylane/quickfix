@@ -7,10 +7,11 @@ require_relative 'ChildLoadPath'
 # failure here.
 class ScriptLogFactoryTestCase < Test::Unit::TestCase
 
-	# A factory that keeps nothing: after GC, events still reach its logs because the binding keeps them.
+	# A factory that keeps nothing: after GC, a message still reaches its log because the binding keeps it.
 	def test_a_factory_that_keeps_nothing
 		lines = child('drop')
 		assert_equal('true', lines['loggedOn'], lines.inspect)
+		assert_equal('true', lines['logged_after_gc'], lines.inspect)
 	end
 
 	# destroy is handed the object create returned (the script's own dict empties), and the binding releases its own

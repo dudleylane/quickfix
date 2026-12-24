@@ -1,7 +1,7 @@
 # Run by ScriptLogFactoryTestCase in a process of its own. The engine holds each Log a LogFactory creates until it
 # calls destroy with it; the binding keeps the script's Log alive meanwhile and hands destroy the object create
 # returned (#205).
-#   drop:  a LogFactory that keeps no reference to the Log it returns. After GC, events keep reaching the logs -- on
+#   drop:  a LogFactory that keeps no reference to the Log it returns. After GC, a message still reaches the log -- on
 #          the unfixed binding the collected Log's director is used and the process crashes.
 #   match: a LogFactory that keeps each created Log keyed by object_id and drops it in destroy by the same id. After
 #          the transport is destroyed it must hold 0 (destroy was handed the create object); unfixed, destroy gets a
@@ -29,10 +29,13 @@ class App < Quickfix::Application
   def fromApp(m, s); end
 end
 
+# The messages the logs were told of.
+INCOMING = Queue.new
+
 class QuietLog < Quickfix::Log
   def clear; end
   def backup; end
-  def onIncoming(s); end
+  def onIncoming(s); INCOMING << s; end
   def onOutgoing(s); end
   def onEvent(s); end
 end
@@ -111,12 +114,15 @@ when 'drop'
   acc = Quickfix::SocketAcceptor.new(App.new, mem, cfg('acceptor', port, 'ACC', 'CLI'), DroppingLogFactory.new)
   ini = Quickfix::SocketInitiator.new(App.new, mem, cfg('initiator', port, 'CLI', 'ACC'), quiet)
   acc.start; ini.start
+  # Both sides: what the initiator sends before it has read the answer to its Logon is stored, and never sent (#315).
+  loggedOn = -> { acc.isLoggedOn && ini.isLoggedOn }
   deadline = Time.now + 20
-  sleep 0.05 until acc.isLoggedOn || Time.now > deadline
-  puts "loggedOn=#{acc.isLoggedOn}"
+  sleep 0.05 until loggedOn.call || Time.now > deadline
+  puts "loggedOn=#{loggedOn.call}"
   5.times { GC.start }                   # frees the dropped logs on the unfixed binding
+  INCOMING.clear                         # the Logon
   Quickfix::Session.sendToTarget(Quickfix::Message.new, Quickfix::SessionID.new('FIX.4.2', 'CLI', 'ACC'))
-  sleep 3
+  puts "logged_after_gc=#{!INCOMING.pop(timeout: 20).nil?}"
   puts 'survived=true'
 when 'match'
   factory = MatchingLogFactory.new

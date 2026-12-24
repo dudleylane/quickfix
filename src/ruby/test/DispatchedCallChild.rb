@@ -137,9 +137,12 @@ peer = Quickfix::SocketInitiator.new(peerApp, Quickfix::MemoryStoreFactory.new,
 	settings(dir, 'peer', initiator_body(port, 'INI', 'ACC')), quiet)
 acceptor.start
 peerThread = peer.start
+# Both sides: the acceptor is on once it has answered the Logon, the peer once it has read the answer. What the peer
+# sends in between is stored, and never sent (#315).
+loggedOn = -> { acceptor.isLoggedOn && peer.isLoggedOn }
 deadline = Time.now + 20
-sleep 0.05 until acceptor.isLoggedOn || Time.now > deadline
-puts "logged_on=#{acceptor.isLoggedOn}"
+sleep 0.05 until loggedOn.call || Time.now > deadline
+puts "logged_on=#{loggedOn.call}"
 
 case mode
 when 'reply'

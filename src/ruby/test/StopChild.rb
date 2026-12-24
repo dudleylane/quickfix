@@ -148,11 +148,14 @@ when 'other'
 	a.start
 	b.start
 	peer.start
-	puts "logged_on=#{wait_for(20) { a.isLoggedOn && b.isLoggedOn }}"
+	# The sender itself too: what it sends before it has read a's answer to its Logon is stored, and never sent (#315).
+	# peer.isLoggedOn would be true with either of its sessions on.
+	sender = Quickfix::SessionID.new('FIX.4.2', 'INI1', 'ACCA')
+	puts "logged_on=#{wait_for(20) { a.isLoggedOn && b.isLoggedOn && Quickfix::Session.lookupSession(sender).isLoggedOn }}"
 	order = Quickfix::Message.new
 	order.getHeader.setField(Quickfix::StringField.new(35, 'D'))
 	order.setField(Quickfix::StringField.new(11, 'S1'))
-	Quickfix::Session.sendToTarget(order, Quickfix::SessionID.new('FIX.4.2', 'INI1', 'ACCA'))
+	Quickfix::Session.sendToTarget(order, sender)
 	report(result, 40)
 	puts "a_running=#{!a.isStopped}"
 	puts "a_pinned=#{Quickfix._running(a)}"
