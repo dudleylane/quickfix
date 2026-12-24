@@ -23,7 +23,7 @@
 cmake_minimum_required(VERSION 3.31)
 project(myapp CXX)
 set(CMAKE_CXX_STANDARD 23)
-find_package(quickfix 22 CONFIG REQUIRED)   # any 22.x: the major version is the soname
+find_package(quickfix 23 CONFIG REQUIRED)   # any 23.x: the major version is the soname
 add_executable(myapp main.cpp)
 target_link_libraries(myapp PRIVATE quickfix::quickfix)
 </pre>

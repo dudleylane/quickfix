@@ -51,7 +51,13 @@ ALTER TABLE messages ALTER COLUMN message TYPE BYTEA
   USING convert_to(message, current_setting('server_encoding'));
 </pre>
     <p>A plain cast will not do: it parses the text as <code>BYTEA</code>'s input format rather than
-    keeping its bytes. The log tables stay <code>TEXT</code>.</p>
+    keeping its bytes.</p>
+    <p>The log tables stay <code>TEXT</code>, which cannot hold every byte, so PostgreSQLLog writes
+    a NUL, and any byte the database might refuse, as <code>\x</code> and two hex digits. Where the
+    connection and the database are both UTF8, those are the bytes that are not well-formed UTF-8;
+    otherwise they are all bytes over <code>7F</code>. A backslash that would read as the start of
+    such an escape is written <code>\x5C</code>, so turning each <code>\x</code> and its two digits
+    back into a byte gives the message exactly.</p>
 
     <br/><hr/>
     <h1>ODBC</h1>
@@ -62,6 +68,8 @@ ALTER TABLE messages ALTER COLUMN message TYPE BYTEA
     <p>OdbcStore asks the driver what type the <code>message</code> column is. A binary column keeps
     every byte. A text column, which is what <code>mssql.sql</code> has, may not: a message holding
     a NUL is read back, and refused if the server did not keep it. Only psqlODBC has been run.</p>
+    <p>OdbcLog writes a NUL and every byte over <code>7F</code> as <code>\x</code> and two hex
+    digits, by the same rule as PostgreSQLLog.</p>
   </div>
 </body>
 </html>

@@ -1,3 +1,232 @@
+23.0.0
+------
+
+Everyone running 22.3.0 or earlier should upgrade. This release fixes thirteen security defects,
+two of them critical, and a peer that never logs on can use most of them. It also adds a Java
+binding and settings for lower latency, and fixes many ways a program could crash or hang when it
+stopped, restarted or dropped a transport.
+
+The soname is libquickfix.so.23. The transports, the connection classes, FileStore and the
+PostgreSQL and ODBC classes changed layout, so rebuild everything that uses the library against
+these headers, your Python and Ruby modules included. Read the INCOMPATIBLE entries first: some
+defaults, rules and database columns changed.
+
+Security. Thirteen advisories are published with this release. Each says who is affected and what
+helps until you can upgrade. Unless an entry says otherwise, every release through 22.3.0 has the
+defect. A build with the fixes reports QUICKFIX_VERSION_MAJOR >= 23 in QuickFIXVersion.h.
+
+In the engine, whatever language your application is written in:
+
+- GHSA-w37h-r2j4-pv92 (critical): on all four acceptors, a peer that knew a session's CompIDs but
+  never logged on could end the process, deliver application messages to fromApp(), be sent the
+  session's stored messages, and change its sequence numbers. Until its counterparty has logged on,
+  a session now takes nothing but a Logon.
+- GHSA-r3vw-v9c7-cv5f (high): from 19.0.0 on, a Logon that reset the sequence numbers and was itself
+  numbered 0 ended the process, on acceptors and initiators. In every release, so did a logged-on
+  peer's Logout in another BeginString, if fromAdmin() threw for it.
+- GHSA-vf94-f5cj-459h (high): a connection that an acceptor refused still reached the session it had
+  named. On the threaded acceptors it got past AllowedRemoteAddresses, and could reach an
+  initiator's session in the same process.
+- GHSA-j7qq-wr8v-wjcx (medium): on SocketAcceptor and SSLSocketAcceptor, one connection that kept
+  sending stopped the heartbeats and timeouts of every quiet session.
+- GHSA-v8wm-q77x-629v (medium): on SocketInitiator and SSLSocketInitiator, a session whose reconnect
+  failed before it had a connection could stay down for good, or keep a CPU busy.
+- GHSA-4w83-2jpp-wx36 (medium): a message store that failed while it was refreshed or reset could
+  end the process.
+
+In the database stores and logs:
+
+- GHSA-jfjx-j4gx-h3fm (high): with some server settings, a peer's first message could run SQL
+  through MySQLLog or OdbcLog.
+- GHSA-rv8v-mqrc-p76q (medium): OdbcStore wrote past its buffer when it read back a message longer
+  than 4,095 bytes.
+- GHSA-fm48-pp7q-jcrj (medium): PostgreSQLLog and OdbcLog lost the row of a message holding bytes
+  that the database's encoding does not allow, and cut one short at a NUL. They now write such bytes
+  as \x and two hex digits.
+
+In the bindings:
+
+- GHSA-6c2x-x7qg-cgcx (critical, Ruby): an exception raised in a callback while another thread was
+  in the same callback ended the thread that runs the threaded transports' callbacks. A Logon the
+  application had refused was then accepted, and the peer was sent what the application sends to
+  that session.
+- GHSA-px5q-796g-rqjh (high, Python) and GHSA-qqx2-5vrv-ww8r (high, Ruby): exceptions passing
+  between the application and the engine were never freed, so a peer could make the process grow
+  without limit.
+- GHSA-pf7j-4cr3-mqpg (medium, Ruby, from 22.1.0 on): a program with a threaded acceptor hung when
+  one session's callback called the engine on another session whose callbacks held a lock.
+
+Two more advisories cover defects that no release had: GHSA-3v4c-v4v7-hjff (Java) and
+GHSA-pj86-5g8j-376h (Ruby, Python and Java). They matter only if you built a binding from master
+yourself, between 2026-10-25 and 2026-12-14.
+
+INCOMPATIBLE, configuration:
+
+- SocketNodelay is now Y unless you set it; it was N. SocketNodelay=N brings Nagle's algorithm back
+  (#150).
+- Sessions that share a SocketAcceptPort must have the same SocketNodelay, SocketSendBufferSize and
+  SocketReceiveBufferSize, or the acceptor does not start (ConfigError). Before, the first session's
+  values silently applied to them all. Initiators now honour each session's own values, where they
+  read only [DEFAULT] (#150, #170).
+- A connection attempt fails, and the session's log says why, when its SocketConnectSourceHost or
+  SocketConnectSourcePort cannot be resolved or bound. Before, it was made from an address or port
+  the system chose, while the log named the configured one. ThreadedSSLSocketInitiator ignored both
+  settings and now uses them (#245).
+- A database port that is not a number, or is out of range, is a ConfigError (#182).
+
+INCOMPATIBLE, databases. An existing database keeps its old columns until you change them. Stop
+every session that uses it, upgrade the library, and then run this once on PostgreSQL:
+
+    ALTER TABLE messages ALTER COLUMN message TYPE BYTEA
+      USING convert_to(message, current_setting('server_encoding'));
+    GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO quickfix;
+
+or this on MySQL, and the last statement for messages_backup_log, event_log and event_backup_log
+too:
+
+    ALTER TABLE messages MODIFY message MEDIUMBLOB NOT NULL;
+    ALTER TABLE messages_log MODIFY text MEDIUMBLOB NOT NULL;
+
+Keep that order on PostgreSQL: an older library cannot read the new column. PostgreSQL 9.5 or later
+is needed. Until you run the statements, PostgreSQL refuses a message holding a NUL or a byte its
+encoding does not allow, PostgreSQLLog loses every row if its user lacks the grant, and MySQL cannot
+hold a message over 64 KB (#82, #180, #181).
+
+INCOMPATIBLE, applications in any language:
+
+- On a transport you drive with poll(), stop() and stop(true) return at once, and the polls after
+  them log the sessions out. Go on polling until poll() returns false before you destroy it (#203,
+  #221, #232).
+- stop() now waits for what it used to run beside: another thread's stop(), a start() or first
+  poll() that is still initializing, and a callback that has itself called stop(). Hold no lock that
+  a callback needs when you call it (#174, #233, #253, #255).
+- An acceptor that is already running refuses start(), block() and a first poll() with a
+  RuntimeError, also when a callback that its own poll() delivers makes the call. A start() made
+  while a stop() is under way does nothing (#222, #251, #252).
+- The database stores throw IOException when the server refuses a message. They reported success, so
+  the message was sent and could not be resent. Now it is not sent, and the log says why (#82,
+  #181).
+- A MessageStore you wrote yourself must now keep the rule in MessageStore.h: refresh() and reset()
+  either work, or throw IOException and leave the numbers as they were. Session::setResponder()
+  returns whether the session took the connection (GHSA-4w83-2jpp-wx36).
+- A counterparty that sends a SequenceReset or a Reject before its Logon is refused, and one whose
+  Logon cannot be used is disconnected at once (GHSA-w37h-r2j4-pv92).
+- Session::next() makes a Logon only when the session has a Responder, which every transport gives
+  it. Code that drives a Session by hand, such as a test, must set one (#290).
+- SocketConnector::connect() returns INVALID_SOCKET_HANDLE for an attempt that cannot start. Check
+  for it if you call that class yourself (GHSA-v8wm-q77x-629v).
+- On FIXT sessions, a business message reject gives the rejected message's version in RefApplVerID
+  (1130). It carried DefaultApplVerID (1137), a Logon field, and a counterparty that validates
+  refused it (#173).
+
+INCOMPATIBLE, Python and Ruby:
+
+- A message handed to a callback, and whatever you take from it, can be used only until the callback
+  returns. Later use raises ReferenceError in Python and ObjectPreviouslyDeleted in Ruby, where it
+  read freed or reused memory. To keep a message, copy it inside the callback:
+  quickfix.Message(message), or Quickfix::Message.new(message) (#199).
+- A running transport is no longer freed when your last reference to it goes. It runs on, with its
+  sessions registered, until stop(), close() or the end of the program, which logs them out. close()
+  is new: it stops a transport and frees it at once, and raises if a callback calls it (#207, #241,
+  #256, #263).
+- Two SessionIDs with the same contents are equal and hash alike (#190, #193).
+- Some calls that handed out the engine's own objects now return copies or raise once the object is
+  gone, and some internals are no longer wrapped, among them FieldMap.groups(), addGroupPtr() and a
+  Session's getStore() and getLog(). README, "What a binding call returns from inside another
+  object", lists what each call returns (#194-#198, #209).
+- Ruby: callbacks of a threaded transport's different connections can now run at the same time, as
+  in C++ and Python. Guard what they share with a Mutex, or give all your threaded transports one
+  SynchronizedApplication. What a Log's callbacks share always needs a Mutex of its own
+  (GHSA-pf7j-4cr3-mqpg).
+- Ruby: when a callback sends a message, a DoNotSend raised in that send's own toApp stops that send
+  only, and an exception the engine does not expect ends the process, as in any other callback. Both
+  used to reach the outer callback (GHSA-6c2x-x7qg-cgcx).
+- Ruby: requiring the binding raises LoadError under RUBY_MN_THREADS=1, which it cannot support
+  (#277).
+
+New:
+
+- A Java binding. -DHAVE_JAVA=ON builds libquickfixjava.so and quickfix.jar for Java 21, in package
+  com.dudleylane.quickfix, with a class for every field and message of every FIX version. It has the
+  transports, stores and logs that Python and Ruby have, and is not compatible with QuickFIX/J. The
+  examples are an executor, an order matcher and a trading client. README, "The Java binding", says
+  how to use it (#148).
+- SocketBusyPoll=Y, for ThreadedSocketAcceptor and ThreadedSocketInitiator: a connection's thread
+  spins on its socket instead of sleeping. A round trip takes 16 us with it and 28.5 us without, for
+  one CPU core per connection (#175).
+- SocketQueuedWrites=Y, for the same two: threads sending on one session no longer wait for each
+  other's writes. With one order in flight it is slower, so leave it off there (#166, #177).
+- SocketThreadAffinity, for all four threaded transports: the CPUs a session's connection thread may
+  run on (#165).
+- FileStoreSync=Y: FileStore waits until each message and number is on the disk, so they survive a
+  power loss. A sent message then takes about 5 ms here (#152, #313).
+- FileLogFlush=N: FileLog writes message lines in blocks, about one write for 30 messages. A crash
+  can lose the last lines (#153).
+- A session that resets for its session time says so in its log (#188).
+- ptsenders, a benchmark for several threads sending on one session (#184).
+
+Faster:
+
+- Against 22.3.0 on the same machine: with one order in flight, a round trip takes 29.7 us on
+  SocketInitiator and SocketAcceptor, not 34.1, and 28.5 us on the threaded pair, not 29.6. In a
+  steady stream an order takes 3.8 us on either pair, not 5.3 and 4.1. Creating an order takes 18%
+  less time and storing it in FileStore 66% less. Parsing takes the same time or up to 5% less.
+- SocketAcceptor and SocketInitiator send from the caller's buffer and empty a backlog in one pass
+  (#156). A SocketInitiator with many sessions no longer checks them all at every message (#157).
+- Reading the time takes 23 ns, not 74, and threads no longer wait for each other to do it (#158).
+- FileStore makes four system calls for a sent message, not six, and one for a received one, not two
+  (#151).
+- MessageCracker goes straight to a message's type. The last type of FIX 5.0 SP2 took 3.5 us to find
+  and now takes 33 ns (#159).
+- Sending, receiving and moving fields allocate less (#154, #161, #162, #167).
+
+Fixed, stores and logs:
+
+- FileStore cut a stored message at a NUL. A ResendRequest whose range held such a message was not
+  answered at all. Messages already stored come back whole (#312).
+- After a power loss or a full disk, FileStore could lose track of every message stored since. It
+  now reads past the damage, in files that already have it too (#314).
+- MemoryStore resent nothing when the range began below its first message or in a gap (#305).
+- The PostgreSQL and ODBC stores and logs work for a CompID with an apostrophe, and the MySQL ones
+  on a server with ANSI_QUOTES. A store that fails to start closes its connection (#185).
+
+Fixed, sessions and transports:
+
+- A program could use a transport's memory after freeing it when stop() met a start(), a second
+  stop(), or a callback or log event that itself called stop() (#174, #211, #212, #233, #251, #253,
+  #255, #264).
+- A Logon read together with its session's Logout logged the session on again with no connection.
+  The numbers no longer matched, and the counterparty's next Logon was refused (#300).
+- SocketInitiator used up a sequence number for every connection attempt that failed: 2,880 a day at
+  the default interval (#246). A session disconnected by its counterparty could do the same (#290).
+- Threaded initiators driven by poll() tried each session once and never reconnected (#280). A
+  reactor initiator with ReconnectInterval=0 retried hundreds of times a second (#283).
+- stop() on an initiator let sessions log on while it waited (#282), left connections open (#250),
+  and could wait two minutes for a server that did not answer (#288). A TLS handshake that got no
+  answer held its session for good (#248).
+- A signal handled on a connection's thread ended the connection, or failed the attempt to make one
+  (#238, #249).
+- A threaded acceptor kept its ports after a start that failed (#247), and an acceptor whose block()
+  failed refused every later start (#231). A SocketAcceptor on SocketAcceptPort=0 found no session
+  for any connection (#171).
+- Session::disconnect() from another thread left a reactor initiator spinning a CPU (#236).
+- Stopping one transport could stop the admin server (HttpAcceptPort) that another had started. Only
+  start() starts it now; block() and poll() leave it alone (#254, #287).
+
+Fixed, in the Python and Ruby bindings:
+
+- Crashes when a transport, or its application, factories or logs, were dropped, collected or left
+  to the end of the program (#201, #204, #205, #208, #213, #214, #223, #224, #226, #275, #276).
+- Ruby programs that hung in stop(), close(), a transport's constructor, a callback that called the
+  engine, or at exit (#219, #220, #228, #239, #240, #266, #267). stop() can now be called from a
+  threaded transport's callback (#269), and start() returns only once the transport runs (#206).
+
+Building and testing:
+
+- CMake stops, and says why, when the compiler has no std::flat_map, as GCC 14 has none.
+- Every push now runs the whole suite: both builds, both sanitizers, both transports, the bindings,
+  the examples and all three database backends.
+
 22.3.0
 ------
 
