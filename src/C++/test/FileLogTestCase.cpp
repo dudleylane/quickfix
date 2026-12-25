@@ -21,10 +21,13 @@
 
 #include <FileLog.h>
 #include <Utility.h>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <sstream>
 
+#include "../scope_guard.hpp"
 #include "catch_amalgamated.hpp"
 
 using namespace FIX;
@@ -151,4 +154,57 @@ TEST_CASE("FileLogFlushTests")
     const std::string written = contents();
     CHECK(written.find(" : in\n") != std::string::npos);
     CHECK(written.find(" : out\n") != std::string::npos);
+}
+
+// The log create() makes without a session is that of the transports: all those of a factory get the same one, until
+// the last of them is gone, whether the factory was made with a path or with settings.
+TEST_CASE("FileLogFactoryTests")
+{
+    std::string directory = (std::filesystem::temp_directory_path() / "quickfix-ut-log-XXXXXX").string();
+    REQUIRE(::mkdtemp(directory.data()) != nullptr);
+    auto removeDirectory = sg::make_scope_guard([&directory]() { std::filesystem::remove_all(directory); });
+    const std::string backup = directory + "/backup";
+    const auto holds = [](const std::string &fileName, const std::string &line)
+    {
+        std::ifstream file(fileName);
+        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        return text.find(" : " + line + "\n") != std::string::npos;
+    };
+
+    const auto check = [&](FileLogFactory &factory)
+    {
+        Log *first = factory.create();
+        REQUIRE(first != nullptr);
+        Log *second = factory.create();
+        REQUIRE(second == first);
+        factory.destroy(first);
+
+        second->onEvent("one transport left");
+        CHECK(holds(directory + "/GLOBAL.event.current.log", "one transport left"));
+        second->onIncoming("backed up");
+        second->backup();
+        CHECK(holds(backup + "/GLOBAL.messages.backup.1.log", "backed up"));
+        factory.destroy(second);
+
+        Log *later = factory.create();
+        REQUIRE(later != nullptr);
+        later->onEvent("a later transport");
+        CHECK(holds(directory + "/GLOBAL.event.current.log", "a later transport"));
+        factory.destroy(later);
+    };
+
+    SECTION("madeWithAPath")
+    {
+        FileLogFactory factory(directory, backup);
+        check(factory);
+    }
+    SECTION("madeWithSettings")
+    {
+        std::stringstream config("[DEFAULT]\nConnectionType=acceptor\nFileLogPath=" + directory +
+                                 "\nFileLogBackupPath=" + backup +
+                                 "\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=GLOBAL\nTargetCompID=TEST\n");
+        const SessionSettings settings(config);
+        FileLogFactory factory(settings);
+        check(factory);
+    }
 }

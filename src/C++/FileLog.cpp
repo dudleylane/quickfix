@@ -23,37 +23,61 @@
 
 namespace FIX
 {
+namespace
+{
+/// The log all the transports of a factory share. Its calls take a lock, as a session's take the session's.
+class SharedFileLog : public FileLog
+{
+public:
+    using FileLog::FileLog;
+
+    void clear() override
+    {
+        Locker l(m_mutex);
+        FileLog::clear();
+    }
+    void backup() override
+    {
+        Locker l(m_mutex);
+        FileLog::backup();
+    }
+    void onIncoming(const std::string &value) override
+    {
+        Locker l(m_mutex);
+        FileLog::onIncoming(value);
+    }
+    void onOutgoing(const std::string &value) override
+    {
+        Locker l(m_mutex);
+        FileLog::onOutgoing(value);
+    }
+    void onEvent(const std::string &value) override
+    {
+        Locker l(m_mutex);
+        FileLog::onEvent(value);
+    }
+
+private:
+    Mutex m_mutex;
+};
+} // namespace
+
 Log *FileLogFactory::create()
 {
-    if (++m_globalLogCount > 1)
+    if (!m_globalLog)
     {
-        return m_globalLog;
-    }
-
-    if (m_path.size())
-    {
-        return new FileLog(m_path);
-    }
-
-    try
-    {
-
-        const Dictionary &settings = m_settings.get();
-        std::string path = settings.getString(FILE_LOG_PATH);
-        std::string backupPath = path;
-
-        if (settings.has(FILE_LOG_BACKUP_PATH))
+        std::string path = m_path;
+        std::string backupPath = m_backupPath;
+        if (path.empty())
         {
-            backupPath = settings.getString(FILE_LOG_BACKUP_PATH);
+            const Dictionary &settings = m_settings.get();
+            path = settings.getString(FILE_LOG_PATH);
+            backupPath = settings.has(FILE_LOG_BACKUP_PATH) ? settings.getString(FILE_LOG_BACKUP_PATH) : path;
         }
-
-        return m_globalLog = new FileLog(path, backupPath);
+        m_globalLog = new SharedFileLog(path, backupPath);
     }
-    catch (ConfigError &)
-    {
-        m_globalLogCount--;
-        throw;
-    }
+    ++m_globalLogCount;
+    return m_globalLog;
 }
 
 Log *FileLogFactory::create(const SessionID &s)
@@ -86,9 +110,14 @@ Log *FileLogFactory::create(const SessionID &s)
 
 void FileLogFactory::destroy(Log *pLog)
 {
-    if (pLog != m_globalLog || --m_globalLogCount == 0)
+    if (pLog != m_globalLog)
     {
         delete pLog;
+    }
+    else if (pLog && --m_globalLogCount == 0)
+    {
+        delete pLog;
+        m_globalLog = 0;
     }
 }
 
