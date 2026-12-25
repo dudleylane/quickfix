@@ -9,8 +9,20 @@ if(UNIX)
   add_definitions(-D_FILE_OFFSET_BITS=64)
 endif()
 
-project(${quickfix_PROJECT_NAME} VERSION 19.0.0 LANGUAGES CXX C)
+project(${quickfix_PROJECT_NAME} VERSION 1.0.0 LANGUAGES CXX C)
 message("-- Project name ${CMAKE_PROJECT_NAME}")
+
+# The releases are named dudleylane-quickfix and numbered from 1: v1.0.0 was first published as v19.0.0
+# (#330). Builds that call themselves 18.0.0 to 23.0.0 are installed, and whatever compares numbers takes
+# them for newer than 5.0.0, so a new number never goes under a name that was compared with the old ones:
+# the library is libdudleylane-quickfix, its pkg-config file is dudleylane-quickfix.pc, and
+# QuickFIXVersion.h has DUDLEYLANE_QUICKFIX_VERSION to compare, 50000 for 5.0.0. Majors 18 to 23 are used
+# up, because find_package(quickfix 18) must not mean two releases.
+if(PROJECT_VERSION_MAJOR GREATER_EQUAL 18 AND PROJECT_VERSION_MAJOR LESS_EQUAL 23)
+  message(FATAL_ERROR "Majors 18 to 23 belong to releases from before they were numbered from 1 (#330): use 24.")
+endif()
+math(EXPR QUICKFIX_VERSION_NUMBER
+     "${PROJECT_VERSION_MAJOR} * 10000 + ${PROJECT_VERSION_MINOR} * 100 + ${PROJECT_VERSION_PATCH}")
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
