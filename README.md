@@ -4,6 +4,14 @@
 
 A correctness-hardened fork of [QuickFIX](https://github.com/quickfix/quickfix), the open-source [FIX protocol](http://www.fixprotocol.org/) engine. Supports FIX 4.0 through 5.0 SP2, including FIXT 1.1.
 
+## Versions
+
+Releases are named `dudleylane-quickfix` and numbered from 1: the tag of 5.0.0 is `v5.0.0`, and its library is `libdudleylane-quickfix.so.5.0.0`. Until December 2026 the numbers were 18 higher and the library was `libquickfix` (#330). v5.0.0 was v23.0.0, v4.3.0 was v22.3.0 and v1.0.0 was v19.0.0; v18.0.0 and v18.0.1, from before 1.0.0, are v0.0.0 and v0.0.1. The twelve releases of that time are published again under the new names: each tag is the commit released then plus one that changes only names and numbers.
+
+A program built against `libquickfix` goes on loading it, without any later fix, until it is built again. To see what a build is, look for `DUDLEYLANE_QUICKFIX_VERSION` in its `quickfix/QuickFIXVersion.h`. It is the version as one number, 50100 for 5.1.0. A header without it is from before the change, and `#if DUDLEYLANE_QUICKFIX_VERSION >= 50100` is false there, as it should be. Don't compare `QUICKFIX_VERSION_MAJOR`: it is up to 23 in those headers and not a number in the new ones.
+
+A clone from before the change still has the old tags, and a tool that picks the highest one finds v23.0.0. `git fetch --prune --prune-tags origin` removes them, along with any other tag that is not on GitHub.
+
 ## Changes from upstream
 
 This fork applies the following fixes and improvements over [quickfix/quickfix](https://github.com/quickfix/quickfix):
@@ -104,7 +112,7 @@ remains in git history.
 - **TBB allocator**: New `ENABLE_TBB_ALLOCATOR` CMake option with automatic `tbbmalloc` link dependency
 - **HAVE_ODBC**: Moved from `add_definitions()` to `cmake_config.h.in` for consistency with MySQL/PostgreSQL
 - **Removed**: Dead AIX/Solaris platform code, duplicate `configure_file` call
-- **Soname `libquickfix.so.18`**: upstream uses 17, and the fork has changed the layout of exported classes (`FieldBase`, `Message`), so a binary built against upstream must not load this library. The fork has never tagged a release, so 18 covers the untagged series; after the first tag, any layout change to an exported class bumps `quickfix_VERSION_MAJOR` again
+- **Library `libdudleylane-quickfix.so.0`**: the fork has changed the layout of exported classes (`FieldBase`, `Message`), so a binary built against upstream must not load this library. Upstream's is `libquickfix.so`, and so was this one until #330, with sonames from 18 on. Upstream's autotools build uses `libquickfix.so.18` too, and where both were installed, a program could load the wrong one (#51). Any layout change to an exported class bumps `quickfix_VERSION_MAJOR` again
 
 ## Supported Platforms
 

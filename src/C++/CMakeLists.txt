@@ -1,10 +1,11 @@
 add_subdirectory(test)
 
-# The major version is the soname. It is 18 rather than upstream's 17 because
-# the fork has changed the layout of exported classes (FieldBase, Message), so
-# a binary built against upstream 17 must not load this library. Bump it again
-# for the first such change after a release is tagged.
-set(quickfix_VERSION_MAJOR 18)
+# The library is libdudleylane-quickfix, and its major version is the soname. The name is the fork's
+# own because the fork changed the layout of exported classes (FieldBase, Message), and upstream's
+# library is libquickfix: with one name for both, a program built against either could load the
+# other and corrupt memory (#51). This library was libquickfix too, with a number 18 higher, until
+# #330. Bump the major for the first layout change after a release is tagged.
+set(quickfix_VERSION_MAJOR 0)
 set(quickfix_VERSION_MINOR 0)
 set(quickfix_VERSION_PATCH 0)
 set(quickfix_VERSION ${quickfix_VERSION_MAJOR}.${quickfix_VERSION_MINOR}.${quickfix_VERSION_PATCH} )
@@ -105,9 +106,13 @@ target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_23)
 target_include_directories(${PROJECT_NAME} INTERFACE ${PROJECT_SOURCE_DIR}/include)
 target_include_directories(${PROJECT_NAME} PRIVATE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/src/C++)
 
-set_target_properties(${PROJECT_NAME} PROPERTIES VERSION ${quickfix_VERSION} SOVERSION ${quickfix_VERSION_MAJOR} )
+set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME dudleylane-quickfix
+                      VERSION ${quickfix_VERSION} SOVERSION ${quickfix_VERSION_MAJOR})
 
 install(TARGETS ${PROJECT_NAME} DESTINATION lib)
+# -lquickfix, the library's old name (#330). An install over an older release would otherwise leave that
+# release's libquickfix.so beside the new headers, and -lquickfix would link its library.
+install(FILES ${PROJECT_SOURCE_DIR}/cmake/libquickfix.ld DESTINATION lib RENAME libquickfix.so)
 
 get_target_property(debug_postfix ${PROJECT_NAME} DEBUG_POSTFIX)
 if(${debug_postfix} STREQUAL debug_postfix-NOTFOUND)

@@ -1,6 +1,10 @@
+The sections below were written before the releases were numbered from 1 and the library was named
+libdudleylane-quickfix (#330). Each heading has the number that release was first published with, and
+the text uses those numbers and the library's old name: 18.0.0 and libquickfix.so.18 there are 0.0.0
+and libdudleylane-quickfix.so.0 now. A program built against libquickfix has to be built again to use it.
 
-1.16.1-hardened
----------------
+dudleylane-quickfix 0.0.0 (was 18.0.0)
+--------------------------------------
 
 INCOMPATIBLE: FIXnn::Message::getHeader() and getTrailer() now return FIX::Header& and
 FIX::Trailer& rather than the per-version subclass. The previous accessors downcast a FIX::Header
