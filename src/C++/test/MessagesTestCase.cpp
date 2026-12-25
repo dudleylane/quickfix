@@ -44,6 +44,11 @@
 #include <fix44/NewOrderCross.h>
 
 #include "catch_amalgamated.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
 
 using namespace FIX;
 using namespace FIX42;
@@ -509,6 +514,34 @@ TEST_CASE("MessageTests")
                << "</message>";
 
         CHECK(stream.str() == message.toXML());
+    }
+
+    SECTION("getXML_DictionaryNamesWithMarkup")
+    {
+        // A data dictionary of the user's own may name a field or a value with characters that mean something to XML.
+        std::string path = (std::filesystem::temp_directory_path() / "quickfix-ut-names-XXXXXX").string();
+        const int fd = ::mkstemp(path.data());
+        REQUIRE(fd >= 0);
+        ::close(fd);
+        std::ofstream(path) << R"(<fix type='FIX' major='5' minor='0'>
+<messages><message name='News' msgcat='app' msgtype='B'><field name='Headline' required='N'/></message></messages>
+<fields>
+<field number='148' name='Headline' type='STRING'/>
+<field number='58' name='Text &amp; more' type='STRING'>
+<value enum='X' description='&lt;A&gt; &amp; &quot;B&quot;'/>
+</field>
+</fields>
+</fix>)";
+        const bool loaded = FIX::Message::InitializeXML(path);
+        std::remove(path.c_str());
+        FIX::Message message;
+        message.setField(Text("X"));
+        const std::string xml = message.toXML();
+        FIX::Message::InitializeXML(FIX::TestSettings::pathForSpec("FIX42"));
+
+        CHECK(loaded);
+        CHECK(xml.find("<field name=\"Text &amp; more\" number=\"58\" enum=\"&lt;A> &amp; &quot;B&quot;\">") !=
+              std::string::npos);
     }
 
     SECTION("reverseRoute")

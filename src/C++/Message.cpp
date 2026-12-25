@@ -23,9 +23,51 @@
 #include "Utility.h"
 #include "Values.h"
 #include <iomanip>
+#include <string_view>
 
 namespace FIX
 {
+namespace
+{
+/// text as it is written between the double quotes of an XML attribute.
+std::string xmlAttribute(const std::string &text)
+{
+    std::string result;
+    for (const char c : text)
+    {
+        switch (c)
+        {
+        case '&':
+            result += "&amp;";
+            break;
+        case '<':
+            result += "&lt;";
+            break;
+        case '"':
+            result += "&quot;";
+            break;
+        default:
+            result += c;
+        }
+    }
+    return result;
+}
+
+/// text as it is written as the content of an XML element.
+std::string xmlContent(const std::string &text)
+{
+    static constexpr std::string_view start = "<![CDATA[";
+    static constexpr std::string_view end = "]]>";
+    std::string result(start);
+    std::string::size_type from = 0;
+    for (std::string::size_type at = text.find(end); at != std::string::npos; at = text.find(end, from))
+    {
+        result.append(text, from, at + 2 - from).append(end).append(start);
+        from = at + 2;
+    }
+    return result.append(text, from).append(end);
+}
+} // namespace
 
 int const headerOrder[] = {FIELD::BeginString, FIELD::BodyLength, FIELD::MsgType};
 
@@ -267,15 +309,15 @@ std::string Message::toXMLFields(const FieldMap &fields, int space) const
         stream << std::setw(space) << " " << "<field ";
         if (s_dataDictionary.get() && s_dataDictionary->getFieldName(tag, name))
         {
-            stream << "name=\"" << name << "\" ";
+            stream << "name=\"" << xmlAttribute(name) << "\" ";
         }
         stream << "number=\"" << tag << "\"";
         if (s_dataDictionary.get() && s_dataDictionary->getValueName(tag, value, name))
         {
-            stream << " enum=\"" << name << "\"";
+            stream << " enum=\"" << xmlAttribute(name) << "\"";
         }
         stream << ">";
-        stream << "<![CDATA[" << value << "]]>";
+        stream << xmlContent(value);
         stream << "</field>" << std::endl;
     }
 
