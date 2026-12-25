@@ -4,6 +4,14 @@
 
 A correctness-hardened fork of [QuickFIX](https://github.com/quickfix/quickfix), the open-source [FIX protocol](http://www.fixprotocol.org/) engine. Supports FIX 4.0 through 5.0 SP2, including FIXT 1.1.
 
+## Versions
+
+Releases are named `dudleylane-quickfix` and numbered from 1: the tag of 5.0.0 is `v5.0.0`, and its library is `libdudleylane-quickfix.so.5.0.0`. Until December 2026 the numbers were 18 higher and the library was `libquickfix` (#330). v5.0.0 was v23.0.0, v4.3.0 was v22.3.0 and v1.0.0 was v19.0.0; v18.0.0 and v18.0.1, from before 1.0.0, are v0.0.0 and v0.0.1. The twelve releases of that time are published again under the new names: each tag is the commit released then plus one that changes only names and numbers.
+
+A program built against `libquickfix` goes on loading it, without any later fix, until it is built again. To see what a build is, look for `DUDLEYLANE_QUICKFIX_VERSION` in its `quickfix/QuickFIXVersion.h`. It is the version as one number, 50100 for 5.1.0. A header without it is from before the change, and `#if DUDLEYLANE_QUICKFIX_VERSION >= 50100` is false there, as it should be. Don't compare `QUICKFIX_VERSION_MAJOR`: it is up to 23 in those headers and not a number in the new ones.
+
+A clone from before the change still has the old tags, and a tool that picks the highest one finds v23.0.0. `git fetch --prune --prune-tags origin` removes them, along with any other tag that is not on GitHub.
+
 ## Changes from upstream
 
 This fork applies the following fixes and improvements over [quickfix/quickfix](https://github.com/quickfix/quickfix). It no longer merges from upstream (see [Upstream](#upstream)), so check a hand-ported upstream fix against this list: a port into a file changed here can quietly undo one of these changes.
@@ -22,7 +30,7 @@ This fork applies the following fixes and improvements over [quickfix/quickfix](
 - **Threaded transports stopped while starting** (#113): `start()` makes the accept or connection threads on a thread of its own, and `onStart` made them without checking for a `stop()` that had already taken the threads to join, so one could outlive the transport (a use after free) and an acceptor's listener stay bound. Each is now made only after a check under the lock that `onStop` takes them under, in all four threaded transports, and a threaded acceptor's `onStop` closes every listener and forgets them, where a restart used to make accept threads on old descriptor numbers and the next `stop()` close whatever had reused them
 - **Ruby binding and the GVL** (#102): `Initiator#start` and `Acceptor#start` run the transport on a Ruby thread that, in upstream's wrapper, never released the GVL, so no other Ruby thread ran after `start` and SIGTERM went unanswered. The wrappers of `Session`, `Initiator` and `Acceptor` methods release it, as SWIG's `-threads` does for Python. So do the transports' constructors, whose sessions call `onCreate` through the application, `SynchronizedApplication`'s methods, and the delete that `close` and the exit hook make, whose destructor calls `onLogout` for each session still logged on. Each waits for that wrapper's mutex, which a threaded transport's connection thread holds while a callback that needs the GVL runs for it: holding the GVL, they hung the process (#239, #267). A transport the collector frees is still deleted holding it (#273). An `Application`, `LogFactory` or `Log` written in Ruby reaches the engine behind an adapter that takes it back for each callback. `Thread#kill` on a transport's thread, or the threads ending at exit, stops the transport. The threaded transports call back on threads Ruby did not create, which nothing can make Ruby threads, so their callbacks run on Ruby threads the binding starts for them, `quickfix callbacks`, while the engine's thread waits (#104). Callbacks from different connections may run at once, as they do in C++ and Python, a `Log`'s and a `LogFactory`'s as well as an `Application`'s; one `SynchronizedApplication` serving every threaded transport runs an `Application`'s callbacks one at a time, but not a `Log`'s, so state that `Log` callbacks share needs a `Mutex` of its own. The waiting thread keeps the engine's locks it holds -- a `SynchronizedApplication`'s, and the session's around a `Log` call -- so an engine call one of those callbacks makes, such as a reply sent from `fromApp`, runs on it, as in C++, and takes them again; made on the binding's thread, it waited for them and hung the process (#266). A callback may `stop` a transport, its own included, as in C++ and Python (#269): the stop runs on the engine thread waiting for the callback. On the callback's own transport it cannot log that thread's session out or join the thread: unforced, it returns once the engine has waited for that logout, 10 s, and on an acceptor up to 5 s more (#260, #261), and the transport is kept from the collector until a later `stop`, `close` or the exit hook joins that thread. Only a callback the binding runs without a thread of its own, when none can be made for it, still gets `ThreadError` from `stop`: there the stop would wait for engine threads whose callbacks queue behind that one, as every callback queued while one Ruby thread ran them all (#111). A method Ruby will not run without the GVL, because an interrupt is already pending on the calling thread, is not run holding it either, which could deadlock against a callback waiting for the GVL (#220, #228): the binding delivers the interrupt -- a `Thread#raise` or `Thread#kill` then leaves the method without the call made -- and tries the call again, and `block` and `stop` return to a Ruby loop that does the same (#219)
 - **Ruby callback exceptions at any call depth** (GHSA-6c2x-x7qg-cgcx, `5c97c7cd`): SWIG's generated code counts the calls under way in each callback for the whole process, and when there was more than one it raised a callback's exception across the engine's C++ frames instead of handing it to the engine. That ended the Ruby thread that ran the callbacks, and a Logon the application had refused was accepted. `src/ruby/swig.sh` rewrites that code, so every such exception reaches the engine
-- **A Ruby thread for each connection's callbacks** (GHSA-pf7j-4cr3-mqpg, `abaf318d`): from 22.1.0 to 22.3.0, one Ruby thread ran the callbacks of all threaded transports, one at a time, while the connection waiting for its callback held an engine lock. A callback that called the engine on another session could wait for that lock for good. Callbacks of different connections can now run at the same time, as in C++ and Python
+- **A Ruby thread for each connection's callbacks** (GHSA-pf7j-4cr3-mqpg, `abaf318d`): from 4.1.0 to 4.3.0, one Ruby thread ran the callbacks of all threaded transports, one at a time, while the connection waiting for its callback held an engine lock. A callback that called the engine on another session could wait for that lock for good. Callbacks of different connections can now run at the same time, as in C++ and Python
 
 ### Memory safety
 - **FieldMap copy assignment**: Copy-and-swap idiom for strong exception guarantee — fixes memory leak when copy throws mid-group
@@ -171,7 +179,7 @@ Those rows have no drift figure, because `2c9ed23a`'s numbers came from the old 
 single capture taken at `2c9ed23a`, in another session. It spans many changes and cannot be
 attributed to any of them, and `pt` built at `2c9ed23a` exits non-zero partway through its run here,
 so the two cannot be alternated now. The controlled comparison for the #149 latency work is CI run
-39733737504, `ptgate` against 22.3.0 (`41ec3246`) on a quiet machine, two alternating pairs: Store
+39733737504, `ptgate` against 4.3.0 (`41ec3246`) on a quiet machine, two alternating pairs: Store
 NewOrderSingle −65.8% and −65.8%, Socket streaming −37.6% and −38.2%, ThreadedSocket streaming −11.9%
 and −11.1%, Create NewOrderSingle −15.2% and −19.7%, Deserialize QuoteRequest −5.3% and −5.1%, and
 nothing slower by over 10% in both pairs. `ptgate` runs each commit's own `pt`, and both commits there
@@ -238,13 +246,13 @@ remains in git history.
 - **CMake 3.31**: Minimum version raised from 3.5
 - **Conditional compilation**: MySQL, PostgreSQL, ODBC sources now conditionally compiled (matching SSL pattern) — no longer requires database headers when features are disabled
 - **TBB allocator**: New `ENABLE_TBB_ALLOCATOR` CMake option with automatic `tbbmalloc` link dependency; the choice is recorded in the installed `QuickFIXBuildConfig.h`, so a consumer compiles against the library's allocator (`3a112309`)
-- **Package files**: `cmake --install` ships a CMake package config (`quickfix::quickfix`) and `quickfix.pc` (`a19da887`)
+- **Package files**: `cmake --install` ships a CMake package config (`quickfix::quickfix`) and a pkg-config file, `dudleylane-quickfix.pc` (`a19da887`)
 - **HAVE_ODBC**: Moved from `add_definitions()` to `cmake_config.h.in` for consistency with MySQL/PostgreSQL
 - **Removed**: Dead AIX/Solaris platform code, duplicate `configure_file` call
 - **Generated code**: `spec/generate.sh` reproduces the checked-in tree (`d0214a62`), and the generated `FixFields.h` and `FixFieldNumbers.h` restore a caller's `ReplaceText` macro instead of losing it (`52d7a4f7`)
 - **Bindings**: the Python and Ruby bindings build again from the current headers, and CI builds and tests both (`4cb3d655`, `68bb468f`, `d0ff75c7`, `96abec8a`) -- every transport, the threaded SSL ones since #139. An `Application`, `LogFactory` or `Log` can be written in Python or Ruby; a `MessageStore` or `MessageStoreFactory` cannot: only those three are SWIG directors, so subclassing a store fails (Python: the class is abstract; Ruby: no allocator). Use `FileStoreFactory`, `MemoryStoreFactory`, `NullStoreFactory` or a database factory (#140)
 - **Java binding** (#148): SWIG-generated, like the Python and Ruby ones, over the same `src/quickfix.i`, in package `com.dudleylane.quickfix`, plus a class per field and per message generated from `spec/` (`spec/GeneratorJava.rb`). Upstream's hand-written JNI binding was dropped in 1.13.0; this is not a revival of it, and is not compatible with QuickFIX/J, whose package names it avoids. See [The Java binding](#the-java-binding)
-- **Soname `libquickfix.so.23`**: the fork has changed the layout of exported classes (`FieldBase`, `Message`), so a binary built against upstream must not load this library. 19.0.0 changed the layout of `Parser`, `Session` and the connection classes again, 20.0.0 that of `Acceptor` and the threaded acceptors, 21.0.0 changed no layout but the callback contract (`toApp` and `toAdmin` no longer see `MsgSeqNum`, #73), 22.0.0 no layout but what `message_order` stores, which its inline comparison reads (#86), and 23.0.0 the layout of the transports, the connection classes, `FileStore` and the PostgreSQL and ODBC classes, so a binary built against an earlier major must be rebuilt. Upstream's CMake build uses 17 and its autotools build `libquickfix.so.18`, which collided with this fork's 18.x where both were installed (#51); 19 and later no longer do. 18 also covered the untagged series before the first release, v18.0.0; from v18.0.0 on, any layout change to an exported class, or a change to the callback contract, bumps the major version in `project()` (top-level `CMakeLists.txt`), the one place the version is set — the soname, `QuickFIXVersion.h` and the Python module all take it from there
+- **Library `libdudleylane-quickfix.so.5`**: the fork has changed the layout of exported classes (`FieldBase`, `Message`), so a binary built against upstream must not load this library. Upstream's is `libquickfix.so`, and so was this one until #330, with sonames from 18 on. Upstream's autotools build uses `libquickfix.so.18` too, and where both were installed, a program could load the wrong one (#51). 1.0.0 changed the layout of `Parser`, `Session` and the connection classes again, 2.0.0 that of `Acceptor` and the threaded acceptors, 3.0.0 changed no layout but the callback contract (`toApp` and `toAdmin` no longer see `MsgSeqNum`, #73), 4.0.0 no layout but what `message_order` stores, which its inline comparison reads (#86), and 5.0.0 the layout of the transports, the connection classes, `FileStore` and the PostgreSQL and ODBC classes, so a binary built against an earlier major must be rebuilt. Any layout change to an exported class, or a change to the callback contract, bumps the major version in `project()` (top-level `CMakeLists.txt`), the one place the version is set — the soname, `QuickFIXVersion.h` and the Python module all take it from there
 
 ## Supported Platforms
 
@@ -311,15 +319,17 @@ Programs built against the installed headers get the matching allocator from the
 `cmake --install` ships a CMake package and a pkg-config file. The headers need C++23.
 
 ```cmake
-find_package(quickfix 23 CONFIG REQUIRED)   # any 23.x: the major version is the soname
+find_package(quickfix 5 CONFIG REQUIRED)   # any 5.x: the major version is the soname
 target_link_libraries(app PRIVATE quickfix::quickfix)
 ```
 
 ```bash
-g++ -std=c++23 app.cpp $(pkg-config --cflags --libs quickfix)
+g++ -std=c++23 app.cpp $(pkg-config --cflags --libs dudleylane-quickfix)
 ```
 
-`cmake --install` puts `quickfix.pc` in `<prefix>/lib/pkgconfig`, and the library in `<prefix>/lib`.
+`cmake --install` puts `dudleylane-quickfix.pc` in `<prefix>/lib/pkgconfig`, and the library in
+`<prefix>/lib`. The old names still work, `quickfix` for pkg-config and `-lquickfix`, but the first has no
+version to require.
 Under `/usr/local` neither is on every distribution's default search path -- RHEL's pkg-config looks
 only in `/usr/lib64/pkgconfig` and `/usr/share/pkgconfig` -- so set
 `PKG_CONFIG_PATH=/usr/local/lib/pkgconfig`, and run `sudo ldconfig` (with `/usr/local/lib` in
