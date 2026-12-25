@@ -71,7 +71,7 @@ public:
 /**
  * Takes another Application and serialises all of its callbacks under one recursive mutex, so
  * only one thread runs the application's code at a time. A callback may send, and so may a
- * thread holding m_mutex: the Session calls back without holding its own lock (#73), which 20.x
+ * thread holding m_mutex: the Session calls back without holding its own lock (#73), which 2.x
  * did not, and this class was deprecated there for the deadlock that caused (#45).
  */
 class SynchronizedApplication : public Application

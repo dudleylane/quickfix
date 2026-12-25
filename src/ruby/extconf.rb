@@ -29,7 +29,7 @@ end
 require 'mkmf'
 
 dir_config("quickfix", ["../..", "../../include", "../C++", "../swig"], "../../lib")
-have_library("quickfix")
+have_library("dudleylane-quickfix")
 
 CONFIG["warnflags"].sub!('-Wdeprecated-declarations', '-Wno-deprecated-declarations -Wno-deprecated')
 CONFIG["warnflags"].sub!('-Wall', '')

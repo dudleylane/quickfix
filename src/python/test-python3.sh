@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs the Python binding tests against the CMake build, exactly as CI does:
-# _quickfix.so and libquickfix come from lib/, quickfix.py from this directory.
+# _quickfix.so and libdudleylane-quickfix come from lib/, quickfix.py from this directory.
 # Build first with -DHAVE_PYTHON3=ON. Works from any directory.
 cd "$(dirname "$0")" || exit 1
 root=$(cd ../.. && pwd)
