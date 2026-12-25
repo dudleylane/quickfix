@@ -1,8 +1,8 @@
 require 'rbconfig'
-require 'socket'
 require 'test/unit'
 require 'tmpdir'
 require_relative 'ChildLoadPath'
+require_relative 'TestPorts'
 
 # A Ruby program that ends with an initiator or acceptor alive used to crash at
 # exit: Ruby frees every object in no particular order, and one freed after its
@@ -72,7 +72,7 @@ class ExitTestCase < Test::Unit::TestCase
 	# the main thread such a close() raises, and the proc's pass deletes the
 	# transport.
 	def test_close_after_the_hook_left_a_transport_stopping
-		status, output = runChild('ParkedExitChild.rb', freePort.to_s, 'threaded', '1', 'late', wait: 120)
+		status, output = runChild('ParkedExitChild.rb', TestPorts.free_port.to_s, 'threaded', '1', 'late', wait: 120)
 		assert_match(/^parked=true$/, output)
 		assert_match(/^lateClose=ThreadError$/, output)
 		assert(ordered?(output, 'hookDone', 'unwound'), "the callback ended after the hook\n#{output}")
@@ -111,7 +111,7 @@ class ExitTestCase < Test::Unit::TestCase
 
 	def checkTransports(kind, script = 'ExitChild.rb')
 		Dir.mktmpdir do |dir|
-			status, output = runChild(script, dir, freePort.to_s, kind)
+			status, output = runChild(script, dir, TestPorts.free_port.to_s, kind)
 			assert_match(/^loggedOn=true$/, output) if script == 'ExitChild.rb'
 			assert(status.success?, "exit status #{status.inspect}\n#{output}")
 			output
@@ -119,7 +119,7 @@ class ExitTestCase < Test::Unit::TestCase
 	end
 
 	def checkParked(mode, exitTimeout = nil)
-		status, output = runChild('ParkedExitChild.rb', freePort.to_s, mode, *exitTimeout&.to_s, wait: 120)
+		status, output = runChild('ParkedExitChild.rb', TestPorts.free_port.to_s, mode, *exitTimeout&.to_s, wait: 120)
 		assert_match(/^parked=true$/, output)
 		# The hook gave up, and then Ruby ended the parked callback.
 		assert(ordered?(output, 'hookDone', 'unwound'), "the callback ended after the hook\n#{output}")
@@ -128,7 +128,7 @@ class ExitTestCase < Test::Unit::TestCase
 	end
 
 	def checkClosing(mode, family)
-		status, output = runChild('ExitWhileClosingChild.rb', freePort.to_s, mode, family)
+		status, output = runChild('ExitWhileClosingChild.rb', TestPorts.free_port.to_s, mode, family)
 		assert_match(/^loggedOn=true$/, output)
 		case mode
 		when 'fiber'
@@ -159,10 +159,6 @@ class ExitTestCase < Test::Unit::TestCase
 		lines = output.lines.map(&:chomp)
 		at = lines.index(first)
 		!at.nil? && lines.drop(at + 1).include?(second)
-	end
-
-	def freePort
-		TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
 	end
 
 	# Runs script in a Ruby of its own; its exit status and output. Killed after wait seconds.

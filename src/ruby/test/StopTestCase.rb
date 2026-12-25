@@ -1,5 +1,4 @@
 require 'rbconfig'
-require 'socket'
 require 'test/unit'
 require 'tmpdir'
 require_relative 'ChildLoadPath'
@@ -111,11 +110,10 @@ class StopTestCase < Test::Unit::TestCase
 	end
 
 	def runChild(mode)
-		port = TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
 		Dir.mktmpdir do |dir|
 			child = File.join(__dir__, 'StopChild.rb')
 			reader, writer = IO.pipe
-			pid = Process.spawn(ChildLoadPath.environment, RbConfig.ruby, child, dir, port.to_s, mode,
+			pid = Process.spawn(ChildLoadPath.environment, RbConfig.ruby, child, dir, mode,
 				out: writer, err: writer)
 			writer.close
 			status = nil

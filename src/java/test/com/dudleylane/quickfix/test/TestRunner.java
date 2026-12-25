@@ -14,7 +14,7 @@ import java.util.List;
  * has javac and nothing else.
  */
 public final class TestRunner {
-    static final Class<?>[] SUITES = {FieldTests.class, MessageTests.class, SettingsTests.class,
+    static final Class<?>[] SUITES = {FreePortTests.class, FieldTests.class, MessageTests.class, SettingsTests.class,
                                       DataDictionaryTests.class, StoreTests.class, TransportTests.class,
                                       CallbackErrorTests.class, LifetimeTests.class, SessionIDTests.class,
                                       ViewTests.class, EndedViewTests.class, TransportViewTests.class,

@@ -1,4 +1,5 @@
 require 'test/unit'
+require 'test/TestPortsTestCase'
 require 'test/DataDictionaryTestCase'
 require 'test/DictionaryTestCase'
 require 'test/FieldBaseTestCase'

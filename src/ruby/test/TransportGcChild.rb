@@ -15,7 +15,7 @@
 #                    the at_exit hook deletes it, and its session stays registered
 #   appfactorycycle  the same through the Application, which the LogFactory refers to
 require 'quickfix_ruby'
-require 'socket'
+require_relative 'TestPorts'
 $stdout.sync = true
 
 COUNT = 20
@@ -72,7 +72,7 @@ def make(mode, index)
 		Quickfix::ThreadedSocketAcceptorBase.new(App.new, Quickfix::MemoryStoreFactory.new, settings(:acceptor, index),
 			KeepingLogFactory.new)
 	when 'stopped'
-		port = TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
+		port = TestPorts.free_port
 		transport = Quickfix::SocketAcceptor.new(App.new, Quickfix::MemoryStoreFactory.new,
 			settings(:acceptor, index, port), *logs(index))
 		# start runs block() on a thread of its own, and a stop before block() has

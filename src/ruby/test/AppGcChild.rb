@@ -22,6 +22,7 @@
 require 'quickfix_ruby'
 require 'socket'
 require 'weakref'
+require_relative 'TestPorts'
 $stdout.sync = true
 $events = []
 
@@ -99,7 +100,7 @@ def registered?(sender = 'GC0', target = 'TV')
 end
 
 mode = ARGV[0]
-port = TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
+port = TestPorts.free_port
 weak = nil
 kept = nil
 
@@ -160,7 +161,7 @@ if %w[sync_drop null_drop sync_null_drop nested_drop sync_unused pin_twice sync_
     when 'sync_shared'
       wrapper = Quickfix::SynchronizedApplication.new(app)
       refs['engine'] = WeakRef.new(wrapper)
-      port2 = TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
+      port2 = TestPorts.free_port
       sessions << %w[GC1 TV]
       first = Quickfix::SocketAcceptor.new(wrapper, Quickfix::MemoryStoreFactory.new, acceptorSettings(port))
       second = Quickfix::SocketAcceptor.new(wrapper, Quickfix::MemoryStoreFactory.new, acceptorSettings(port2, 'GC1'))

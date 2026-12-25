@@ -3,6 +3,8 @@
 # then constructs), its factories are let go, and its views end. Each mode prints key=value lines.
 require 'quickfix_ruby'
 require 'socket'
+require_relative 'TestPorts'
+include TestPorts
 $stdout.sync = true
 
 dir, mode = ARGV
@@ -53,10 +55,6 @@ class KeepingLogFactory < Quickfix::LogFactory
 	attr_accessor :transport
 	def create(*args); QuietLog.new; end
 	def destroy(log); end
-end
-
-def free_port
-	TCPServer.open('127.0.0.1', 0) { |s| s.addr[1] }
 end
 
 def settings(dir, name, body)

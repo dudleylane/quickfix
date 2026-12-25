@@ -7,7 +7,8 @@
 # crosswrapper make the call on another session than the callback's, whose connection thread holds the locks meanwhile
 # (GHSA-pf7j-4cr3-mqpg).
 require 'quickfix_ruby'
-require 'socket'
+require_relative 'TestPorts'
+include TestPorts
 $stdout.sync = true
 
 dir, mode = ARGV
@@ -86,10 +87,6 @@ class HookLogFactory < Quickfix::LogFactory
 	def initialize; super; @hooks = {}; @logs = []; end
 	def create(*args); log = HookLog.new(@hooks); @logs << log; log; end
 	def destroy(log); @logs.delete(log); end
-end
-
-def free_port
-	TCPServer.open('127.0.0.1', 0) { |s| s.addr[1] }
 end
 
 def settings(dir, name, body)

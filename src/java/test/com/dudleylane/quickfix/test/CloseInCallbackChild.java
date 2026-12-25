@@ -82,7 +82,7 @@ public final class CloseInCallbackChild {
     // A start()ed acceptor -- reactor, or threaded -- closed from a callback on its own thread as a raw peer logs on:
     // fromAdmin, or the Log's onIncoming. Refused, the callback returns and the Logon goes on.
     static void acceptor(boolean threaded, String callback) throws Exception {
-        int port = AppGcChild.freePort();
+        int port = Fixture.freePort();
         SessionSettings settings = AppGcChild.acceptorSettings(port, 0);
         LogFactory logs = callback.equals("onIncoming") ? new CloseLogFactory() : new AppGcChild.QuietLogFactory();
         Acceptor acceptor = threaded ? new ThreadedSocketAcceptor(new App(), new MemoryStoreFactory(), settings, logs)
@@ -109,7 +109,7 @@ public final class CloseInCallbackChild {
     // A start()ed initiator -- reactor, or threaded -- closed from toAdmin, on its own thread, as it sends its Logon
     // to a silent server. Refused, the callback returns and the initiator runs on.
     static void initiator(boolean threaded) throws Exception {
-        int port = AppGcChild.freePort();
+        int port = Fixture.freePort();
         List<Socket> accepted = new CopyOnWriteArrayList<>();
         try (ServerSocket server = new ServerSocket(port, 5, InetAddress.getByName("127.0.0.1"))) {
             Thread accepter = new Thread(() -> {
@@ -149,7 +149,7 @@ public final class CloseInCallbackChild {
     // connection thread, and its close() is refused at once. Accepted, it waited for the other thread's stop(), which
     // was joining that connection thread: a deadlock.
     static void logoutClose() throws Exception {
-        int port = AppGcChild.freePort();
+        int port = Fixture.freePort();
         SessionSettings settings = AppGcChild.acceptorSettings(port, 0);
         ThreadedSocketAcceptor acceptor = new ThreadedSocketAcceptor(new App(), new MemoryStoreFactory(), settings,
                                                                      new AppGcChild.QuietLogFactory());
@@ -217,7 +217,7 @@ public final class CloseInCallbackChild {
     // refused too -- any transport, from inside any callback -- and closed from here once the construction is done.
     static void logFactory() throws Exception {
         AutoCloseable first = new SocketInitiator(new App(), new MemoryStoreFactory(),
-                                                  AppGcChild.initiatorSettings(AppGcChild.freePort(), 1),
+                                                  AppGcChild.initiatorSettings(Fixture.freePort(), 1),
                                                   new AppGcChild.QuietLogFactory());
         String[] factoryClose = {"no-callback"};
         LogFactory closing = new LogFactory() {
@@ -229,7 +229,7 @@ public final class CloseInCallbackChild {
             @Override public void destroy(Log log) {}
         };
         AutoCloseable second = new SocketAcceptor(new App(), new MemoryStoreFactory(),
-                                                  AppGcChild.acceptorSettings(AppGcChild.freePort(), 2), closing);
+                                                  AppGcChild.acceptorSettings(Fixture.freePort(), 2), closing);
         System.out.println("callback_close=" + factoryClose[0]);
         System.out.println("main_close=" + outcome(first));
         System.out.println("second_close=" + outcome(second));

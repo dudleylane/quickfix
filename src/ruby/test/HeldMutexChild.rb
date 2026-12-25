@@ -7,6 +7,8 @@
 # ends the views it made (delete-interrupted). Each mode prints key=value lines, and a hang is killed by the parent.
 require 'quickfix_ruby'
 require 'socket'
+require_relative 'TestPorts'
+include TestPorts
 $stdout.sync = true
 
 dir, mode = ARGV
@@ -69,10 +71,6 @@ end
 TRANSPORTS = %w[SocketAcceptor SocketInitiator SSLSocketAcceptor SSLSocketInitiator ThreadedSocketAcceptor
                 ThreadedSocketInitiator ThreadedSSLSocketAcceptor ThreadedSSLSocketInitiator].freeze
 CERTS = File.expand_path('../../../bin/cfg/certs', __dir__)
-
-def free_port
-	TCPServer.open('127.0.0.1', 0) { |s| s.addr[1] }
-end
 
 def settings(dir, name, body)
 	File.write("#{dir}/#{name}.cfg", "[DEFAULT]\nNonStopSession=Y\nUseDataDictionary=N\n" + body)

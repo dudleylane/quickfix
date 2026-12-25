@@ -111,7 +111,7 @@ public final class RestartCloseChild {
             transport = t;
             peer = logOnInitiator(ini, server);
         } else {
-            int port = AppGcChild.freePort();
+            int port = Fixture.freePort();
             SocketAcceptor acc = new SocketAcceptor(new App(), new MemoryStoreFactory(),
                                                     AppGcChild.acceptorSettings(port, 0),
                                                     new AppGcChild.QuietLogFactory());

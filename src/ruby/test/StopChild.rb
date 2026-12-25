@@ -13,10 +13,11 @@
 #     for it (Quickfix._forceNextSpawnFailure), while another connection's waits for it. There stop raises
 #     ThreadError, rescued or let out of the callback, which ends the process with status 1 (#112).
 require 'quickfix_ruby'
-require 'socket'
+require_relative 'TestPorts'
 $stdout.sync = true
 
-dir, port, mode = ARGV
+dir, mode = ARGV
+port = TestPorts.free_port
 
 class App < Quickfix::Application
 	attr_accessor :onLogonHook, :fromAdminHook, :fromAppHook
@@ -137,7 +138,7 @@ when 'own-acceptor', 'own-sslacceptor', 'own-initiator', 'own-sslinitiator', 'ki
 	puts "stopped=#{transport.isStopped}"
 
 when 'other'
-	port2 = TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
+	port2 = TestPorts.free_port
 	appA = App.new
 	a = Quickfix::ThreadedSocketAcceptor.new(appA, store, acceptorSettings(dir, 'a', port, 'ACCA', ['INI1']), quiet)
 	b = Quickfix::ThreadedSocketAcceptor.new(App.new, store, acceptorSettings(dir, 'b', port2, 'ACCB', ['INI2']), quiet)

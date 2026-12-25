@@ -1,8 +1,8 @@
 require 'rbconfig'
-require 'socket'
 require 'test/unit'
 require 'tmpdir'
 require_relative 'ChildLoadPath'
+require_relative 'TestPorts'
 
 # A callback's Message is a proxy of the engine's own object, reused on the next parse and freed when
 # the thread exits; the views taken from it -- its header, trailer, groups, and views of those --
@@ -81,15 +81,11 @@ class CallbackViewTestCase < Test::Unit::TestCase
     end
   end
 
-  def free_ports(n)
-    n.times.map { TCPServer.open('127.0.0.1', 0) { |s| s.addr[1] } }
-  end
-
   def run_child(mode, nports, *extra)
     Dir.mktmpdir do |dir|
       child = File.join(__dir__, 'CallbackViewChild.rb')
       out, err = IO.pipe, IO.pipe
-      args = [dir, mode, *extra, *free_ports(nports).map(&:to_s)]
+      args = [dir, mode, *extra, *TestPorts.free_ports(nports).map(&:to_s)]
       pid = Process.spawn(ChildLoadPath.environment, RbConfig.ruby, child, *args, out: out[1], err: err[1])
       out[1].close
       err[1].close

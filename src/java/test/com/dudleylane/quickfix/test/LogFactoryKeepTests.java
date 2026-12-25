@@ -2,8 +2,6 @@ package com.dudleylane.quickfix.test;
 
 import com.dudleylane.quickfix.*;
 import java.lang.reflect.Field;
-import java.net.InetAddress;
-import java.net.ServerSocket;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -62,12 +60,6 @@ public class LogFactoryKeepTests {
         @Override public void fromApp(Message message, SessionID id) {}
     }
 
-    static int freePort() throws Exception {
-        try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
-            return socket.getLocalPort();
-        }
-    }
-
     // A never-started acceptor with two sessions, so the factory sees create() (global) and create(sid) twice.
     static SessionSettings twoSessions(int port, String a, String b) {
         SessionSettings settings = new SessionSettings();
@@ -92,7 +84,7 @@ public class LogFactoryKeepTests {
     // returns the kept Log only while it is held), i.e. the keep is not dropped early.
     public void testASharedLogIsHandedBackByIdentityOnEveryDestroy() throws Exception {
         SharedLogFactory logs = new SharedLogFactory();
-        int port = freePort();
+        int port = Fixture.freePort();
         SocketAcceptor acceptor = new SocketAcceptor(new App(), new MemoryStoreFactory(), twoSessions(port, "S210A", "S210B"), logs);
         try {
             Check.equal(3, logs.creates.get(), "the global create() and one create(sid) per session");
@@ -110,7 +102,7 @@ public class LogFactoryKeepTests {
     // and the binding holds one entry per Log, each dropped by its single destroy.
     public void testDistinctLogsAreEachHandedBackAndDropped() throws Exception {
         DistinctLogFactory logs = new DistinctLogFactory();
-        int port = freePort();
+        int port = Fixture.freePort();
         SocketAcceptor acceptor = new SocketAcceptor(new App(), new MemoryStoreFactory(), twoSessions(port, "S210C", "S210D"), logs);
         try {
             Check.equal(3, logs.created.size(), "three distinct Logs created");

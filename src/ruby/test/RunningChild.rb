@@ -30,6 +30,8 @@ at_exit do
 end
 
 require 'quickfix_ruby'
+require_relative 'TestPorts'
+include TestPorts
 
 def wire(type, seq, sender, target, *fields)
 	message = Quickfix::Message.new
@@ -109,10 +111,6 @@ class App < Quickfix::Application
 	def fromApp(message, sessionID); end
 end
 
-def freePort
-	TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
-end
-
 def initiatorSettings(port, tls = '')
 	settings = Quickfix::SessionSettings.new
 	settings.setFromString("[DEFAULT]\nConnectionType=initiator\nSocketConnectHost=127.0.0.1\n" \
@@ -123,7 +121,7 @@ end
 
 def acceptorSettings(name, tls)
 	settings = Quickfix::SessionSettings.new
-	settings.setFromString("[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=#{freePort}\nNonStopSession=Y\n" \
+	settings.setFromString("[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=#{free_port}\nNonStopSession=Y\n" \
 		"UseDataDictionary=N\n#{tls}[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC_#{name}\n" \
 		"TargetCompID=INI_#{name}\n")
 	settings
@@ -145,7 +143,7 @@ if mode == 'kinds'
 		"ServerCertificateKeyFile=#{certs}/127_0_0_1_server.key\n"
 	# Nothing listens on the initiators' port: a threaded initiator's connection thread fails to connect and ends, and
 	# the initiator still runs, as a poll() left it.
-	port = freePort
+	port = free_port
 	initiators = {
 		'socket_initiator' => [Quickfix::SocketInitiator, ''],
 		'threaded_initiator' => [Quickfix::ThreadedSocketInitiator, ''],
@@ -200,7 +198,7 @@ if mode == 'blocked_kinds'
 end
 
 if mode.start_with?('acceptor_')
-	port = freePort
+	port = free_port
 	settings = Quickfix::SessionSettings.new
 	settings.setFromString("[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=#{port}\nNonStopSession=Y\n" \
 		"UseDataDictionary=N\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC\nTargetCompID=INI\n")

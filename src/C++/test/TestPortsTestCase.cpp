@@ -43,7 +43,8 @@ TEST_CASE("TestPortsTests")
 
     SECTION("freePortsAreAllDifferent")
     {
-        const std::vector<int> ports = freePorts(20);
+        // The system chooses among thousands of ports: 1,000 draws that forgot the earlier ones would repeat dozens.
+        const std::vector<int> ports = freePorts(1000);
         CHECK(std::set<int>(ports.begin(), ports.end()).size() == ports.size());
     }
 }

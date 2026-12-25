@@ -97,7 +97,7 @@ public final class PollCloseChild {
     public static void main(String[] a) throws Exception {
         String mode = a[0];
         System.out.println("mode=" + mode);
-        int port = AppGcChild.freePort();
+        int port = Fixture.freePort();
         String[] pollThrew = {"none"};
         Socket peer = null;
         ServerSocket server = null;

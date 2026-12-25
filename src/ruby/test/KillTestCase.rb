@@ -1,8 +1,8 @@
 require 'rbconfig'
-require 'socket'
 require 'test/unit'
 require 'tmpdir'
 require_relative 'ChildLoadPath'
+require_relative 'TestPorts'
 
 # Thread#kill on a transport's thread stops it (#102), even when the kill lands
 # inside a Ruby callback, where it used to end the process with status 1 (#147).
@@ -18,7 +18,7 @@ class KillTestCase < Test::Unit::TestCase
 	end
 
 	def checkKill(kind)
-		port = TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
+		port = TestPorts.free_port
 		Dir.mktmpdir do |dir|
 			child = File.join(__dir__, 'KillChild.rb')
 			reader, writer = IO.pipe

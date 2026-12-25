@@ -14,8 +14,8 @@
 #                     is made; then close.
 #   frozen_collected: the same, the transport dropped, and its delete made by the GC.
 require 'quickfix_ruby'
-require 'socket'
 require 'tmpdir'
+require_relative 'TestPorts'
 $stdout.sync = true
 DIR = Dir.mktmpdir
 
@@ -89,10 +89,6 @@ rescue Exception => e
   e.class.name
 end
 
-def free_port
-  s = TCPServer.new('127.0.0.1', 0); p = s.addr[1]; s.close; p
-end
-
 def cfg(kind, port, sender, target)
   conn = kind == 'acceptor' ? "ConnectionType=acceptor\nSocketAcceptPort=#{port}\n" :
     "ConnectionType=initiator\nSocketConnectHost=127.0.0.1\nSocketConnectPort=#{port}\nReconnectInterval=1\n"
@@ -106,7 +102,7 @@ def quiet; Quickfix::ScreenLogFactory.new(false, false, false); end
 
 mode = ARGV[0]
 puts "module=#{$LOADED_FEATURES.grep(/quickfix\.so$/).first}"
-port = free_port
+port = TestPorts.free_port
 mem = Quickfix::MemoryStoreFactory.new
 
 case mode

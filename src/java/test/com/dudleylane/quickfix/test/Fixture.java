@@ -4,7 +4,9 @@ import com.dudleylane.quickfix.*;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
@@ -26,7 +28,36 @@ final class Fixture {
         return root().resolve("bin/cfg/certs").resolve(name).toString();
     }
 
+    interface Probe {
+        int port() throws IOException;
+    }
+
+    private static final Set<Integer> HANDED_OUT = new HashSet<>();
+
+    /**
+     * A port free on every local address that no earlier call in this process has returned. It is drawn by binding port
+     * 0, reading the port the system chose and closing the probe again, so it is free but not held, and two probes can
+     * return the same port: a repeat is drawn again, so no two draws in a process collide (#309, as TestPorts.h does
+     * for ut).
+     */
     static int freePort() throws IOException {
+        synchronized (HANDED_OUT) {
+            return freePortFrom(Fixture::probePort, HANDED_OUT);
+        }
+    }
+
+    /** The first port probe returns that handedOut does not hold yet, which it then holds too. */
+    static int freePortFrom(Probe probe, Set<Integer> handedOut) throws IOException {
+        for (int attempt = 0; attempt < 1000; ++attempt) {
+            int port = probe.port();
+            if (handedOut.add(port)) {
+                return port;
+            }
+        }
+        throw new IllegalStateException("1000 probes returned only ports already handed out");
+    }
+
+    private static int probePort() throws IOException {
         try (ServerSocket socket = new ServerSocket(0)) {
             return socket.getLocalPort();
         }

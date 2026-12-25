@@ -1,8 +1,8 @@
 require 'rbconfig'
-require 'socket'
 require 'test/unit'
 require 'tmpdir'
 require_relative 'ChildLoadPath'
+require_relative 'TestPorts'
 
 # Initiator#start and Acceptor#start run the transport on a Ruby thread. Before
 # #102 that thread held the GVL for as long as the transport ran, so the rest of
@@ -28,7 +28,7 @@ class TransportTestCase < Test::Unit::TestCase
 	end
 
 	def checkTransports(kind)
-		port = TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
+		port = TestPorts.free_port
 		Dir.mktmpdir do |dir|
 			child = File.join(__dir__, 'TransportChild.rb')
 			reader, writer = IO.pipe

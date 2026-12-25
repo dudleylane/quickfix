@@ -9,7 +9,7 @@
 #   fallback: the spawner cannot make a connection's first thread (_forceNextSpawnFailure). It runs that callback
 #     itself rather than skip it, and the connection's next callback gets a thread of its own.
 require 'quickfix_ruby'
-require 'socket'
+require_relative 'TestPorts'
 $stdout.sync = true
 
 dir, mode = ARGV
@@ -73,7 +73,7 @@ def logged_on(count)
 	(1..count).count { |i| Quickfix::Session.lookupSession(Quickfix::SessionID.new('FIX.4.2', 'ACC', "INI#{i}")).isLoggedOn }
 end
 
-port = TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
+port = TestPorts.free_port
 count = mode == 'connections' ? SESSIONS : 1
 app = App.new
 quiet = Quickfix::ScreenLogFactory.new(false, false, false)

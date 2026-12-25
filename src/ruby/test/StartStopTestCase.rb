@@ -1,8 +1,8 @@
 require 'rbconfig'
-require 'socket'
 require 'test/unit'
 require 'tmpdir'
 require_relative 'ChildLoadPath'
+require_relative 'TestPorts'
 
 # Ruby's Initiator#start and Acceptor#start return only once block() has entered
 # and marked the transport started, or its start thread has ended because block()
@@ -46,7 +46,7 @@ class StartStopTestCase < Test::Unit::TestCase
 	end
 
 	def runChild(mode)
-		port = TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
+		port = TestPorts.free_port
 		Dir.mktmpdir do |dir|
 			child = File.join(__dir__, 'StartStopChild.rb')
 			reader, writer = IO.pipe

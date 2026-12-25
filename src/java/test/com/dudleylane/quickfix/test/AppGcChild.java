@@ -67,12 +67,6 @@ public final class AppGcChild {
         @Override public void destroy(Log log) {}
     }
 
-    static int freePort() throws Exception {
-        try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
-            return s.getLocalPort();
-        }
-    }
-
     static SessionSettings acceptorSettings(int port, int i) {
         SessionSettings s = new SessionSettings();
         s.setFromString("[DEFAULT]\nNonStopSession=Y\nUseDataDictionary=N\nHeartBtInt=30\n"
@@ -148,7 +142,7 @@ public final class AppGcChild {
     // returns (the socket does not root the acceptor); with cycle the application refers back to the acceptor,
     // which an acceptor's final field makes true anyway.
     static Socket acceptorLoggedOn(int i, boolean cycle) throws Exception {
-        int port = freePort();
+        int port = Fixture.freePort();
         App app = new App();
         SocketAcceptor acc = new SocketAcceptor(app, new MemoryStoreFactory(), acceptorSettings(port, i), new QuietLogFactory());
         if (cycle) {
@@ -194,8 +188,8 @@ public final class AppGcChild {
                 // exercises the count's arithmetic, the deferred delete and the double-release guard
                 // deterministically, not the finalize race. The native pointer shows when the director is freed.
                 App app = new App();
-                int p0 = freePort();
-                int p1 = freePort();
+                int p0 = Fixture.freePort();
+                int p1 = Fixture.freePort();
                 SocketAcceptor acc1 = new SocketAcceptor(app, new MemoryStoreFactory(), acceptorSettings(p0, 0), new QuietLogFactory());
                 SocketAcceptor acc2 = new SocketAcceptor(app, new MemoryStoreFactory(), acceptorSettings(p1, 1), new QuietLogFactory());
                 Socket s0 = logonPeer(acc1, p0, 0);
@@ -266,7 +260,7 @@ public final class AppGcChild {
                 // logs out through it. The application it wraps is let go, not deleted, until asked.
                 App app = new App();
                 Sync sync = new Sync(app);
-                int port = freePort();
+                int port = Fixture.freePort();
                 SocketAcceptor acc = acceptor(sync, port, 0);
                 Socket s = logonPeer(acc, port, 0);
                 sync.delete();
@@ -285,7 +279,7 @@ public final class AppGcChild {
                 // delete then runs the application's.
                 App app = new App();
                 Sync sync = new Sync(app);
-                int port = freePort();
+                int port = Fixture.freePort();
                 SocketAcceptor acc = acceptor(sync, port, 0);
                 Socket s = logonPeer(acc, port, 0);
                 app.delete();
@@ -299,7 +293,7 @@ public final class AppGcChild {
             }
             case "null_first" -> {
                 Null nullApp = new Null();
-                int port = freePort();
+                int port = Fixture.freePort();
                 SocketAcceptor acc = acceptor(nullApp, port, 0);
                 Socket s = logonPeerQuiet(acc, port, 0);
                 nullApp.delete();
@@ -314,7 +308,7 @@ public final class AppGcChild {
                 App app = new App();
                 Sync inner = new Sync(app);
                 Sync outer = new Sync(inner);
-                int port = freePort();
+                int port = Fixture.freePort();
                 SocketAcceptor acc = acceptor(outer, port, 0);
                 Socket s = logonPeer(acc, port, 0);
                 outer.delete();
@@ -332,8 +326,8 @@ public final class AppGcChild {
                 // One wrapper for two acceptors, its delete() asked first: it waits for both.
                 App app = new App();
                 Sync sync = new Sync(app);
-                int p0 = freePort();
-                int p1 = freePort();
+                int p0 = Fixture.freePort();
+                int p1 = Fixture.freePort();
                 SocketAcceptor acc1 = acceptor(sync, p0, 0);
                 SocketAcceptor acc2 = acceptor(sync, p1, 1);
                 Socket s0 = logonPeer(acc1, p0, 0);
@@ -356,7 +350,7 @@ public final class AppGcChild {
                 List<Socket> socks = new ArrayList<>();
                 int loggedOn = 0;
                 for (int i = 0; i < DROP; i++) {
-                    int port = freePort();
+                    int port = Fixture.freePort();
                     SocketAcceptor acc = acceptor(sync ? new SynchronizedApplication(new App()) : new NullApplication(), port, i);
                     socks.add(sync ? logonPeer(acc, port, i) : logonPeerQuiet(acc, port, i));
                     loggedOn += acc.isLoggedOn() ? 1 : 0;

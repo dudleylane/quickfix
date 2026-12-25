@@ -1,8 +1,8 @@
 require 'rbconfig'
-require 'socket'
 require 'test/unit'
 require 'tmpdir'
 require_relative 'ChildLoadPath'
+require_relative 'TestPorts'
 
 # A Ruby callback may raise one of the FIX exceptions the engine expects, and the
 # engine receives it as its own C++ exception, even when the same callback is
@@ -17,13 +17,13 @@ class ReentrantCallbackTestCase < Test::Unit::TestCase
   # it was raised on survives it, and the reactor session (which did not raise)
   # is let on normally.
   def test_concurrent_reentry
-    assert_overlap(run_child('concurrent', free_ports(2)))
+    assert_overlap(run_child('concurrent', TestPorts.free_ports(2)))
   end
 
   # The same with two connections of one threaded acceptor, whose callbacks run
   # on Ruby threads of their own, so that the two fromAdmin bodies overlap.
   def test_threaded_reentry
-    assert_overlap(run_child('threaded', free_ports(1)))
+    assert_overlap(run_child('threaded', TestPorts.free_ports(1)))
   end
 
   # One threaded acceptor session; toApp sends from within toApp, so toApp runs
@@ -31,7 +31,7 @@ class ReentrantCallbackTestCase < Test::Unit::TestCase
   # reaches the engine as a C++ throw, which drops the inner message, so the inner
   # send returns normally rather than surfacing in the outer toApp.
   def test_nested_reentry
-    out = run_child('nested', free_ports(1))
+    out = run_child('nested', TestPorts.free_ports(1))
     assert_equal(0, out[:status].exitstatus, out[:report])
     assert_match(/^survived=true$/, out[:stdout], out[:report])
     assert_match(/^nested_result="inner returned normally"$/, out[:stdout], out[:report])
@@ -46,10 +46,6 @@ class ReentrantCallbackTestCase < Test::Unit::TestCase
     assert_match(/^overlapped=true$/, out[:stdout], out[:report])         # the bodies really did overlap
     assert_match(/^callback_thread_ok=true$/, out[:stdout], out[:report]) # and the raise did not end the thread
     assert_match(/^holder_logon=true$/, out[:stdout], out[:report])       # the engine kept working for the other session
-  end
-
-  def free_ports(n)
-    n.times.map { TCPServer.open('127.0.0.1', 0) { |s| s.addr[1] } }
   end
 
   def run_child(mode, ports)

@@ -1,8 +1,8 @@
 require 'rbconfig'
-require 'socket'
 require 'test/unit'
 require 'tmpdir'
 require_relative 'ChildLoadPath'
+require_relative 'TestPorts'
 
 # An exception a Ruby callback lets out, other than the FIX exceptions the engine
 # expects, ends the process with status 1 and the exception printed as Ruby
@@ -27,7 +27,7 @@ class CallbackErrorTestCase < Test::Unit::TestCase
 	end
 
 	def checkExit(kind, where, message)
-		port = TCPServer.open('127.0.0.1', 0) { |server| server.addr[1] }
+		port = TestPorts.free_port
 		Dir.mktmpdir do |dir|
 			child = File.join(__dir__, 'CallbackErrorChild.rb')
 			out, err = IO.pipe, IO.pipe
