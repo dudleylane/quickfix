@@ -98,7 +98,8 @@ public:
 
     MessageStore *store() { return m_pStore; }
     void store(MessageStore *pValue) { m_pStore = pValue; }
-    Log *log() { return m_pLog ? m_pLog : &m_nullLog; }
+    /// The log this was given, or null. Session gives its LogFactory back what this returns (#331).
+    Log *log() { return m_pLog; }
     void log(Log *pValue) { m_pLog = pValue; }
 
     void heartBtInt(const HeartBtInt &value) { m_heartBtInt = value; }
@@ -320,7 +321,7 @@ private:
     Messages m_queue;
     MessageStore *m_pStore;
     Log *m_pLog;
-    NullLog m_nullLog;
+    NullLog m_nullLog; ///< Unused. Removing it changes the layout, so it stays until the next major version.
     mutable Mutex m_mutex;
 };
 } // namespace FIX

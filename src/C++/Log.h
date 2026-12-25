@@ -41,6 +41,10 @@ class Log;
 
 /**
  * This interface must be implemented to create a Log.
+ *
+ * create() may return null for a session, or a transport, that needs no log.
+ * destroy() is called once for each log that create() returned, and for no
+ * other pointer.
  */
 class LogFactory
 {

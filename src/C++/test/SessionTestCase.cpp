@@ -3194,6 +3194,87 @@ TEST_CASE("SessionRegistryTests")
 
 namespace
 {
+// Counts what a session gives back, and deletes none of it.
+struct CountingLogFactory : public LogFactory
+{
+    enum Kind
+    {
+        THROWS,
+        RETURNS_NULL,
+        MAKES_ONE
+    };
+    explicit CountingLogFactory(Kind kind) : kind(kind) {}
+
+    Log *create() override { return nullptr; }
+    Log *create(const SessionID &) override
+    {
+        if (kind == THROWS)
+        {
+            throw ConfigError("no log for this session");
+        }
+        return kind == RETURNS_NULL ? nullptr : &made;
+    }
+    void destroy(Log *log) override { ++(log == &made ? givenBack : wrong); }
+
+    Kind kind;
+    NullLog made;
+    int givenBack = 0;
+    int wrong = 0;
+};
+} // namespace
+
+// A session gives its factory back the log the factory made for it, once, and no other pointer (#331).
+TEST_CASE("SessionLogOwnershipTests")
+{
+    NullApplication application;
+    MemoryStoreFactory stores;
+    DataDictionaryProvider provider;
+    provider.addTransportDataDictionary(BeginString("FIX.4.2"), std::shared_ptr<DataDictionary>(new DataDictionary()));
+    const TimeRange always{UtcTimeOnly(), UtcTimeOnly()};
+    const SessionID id(BeginString("FIX.4.2"), SenderCompID("LOGS"), TargetCompID("TW"));
+    const auto now = [] { return UtcTimeStamp::now(); };
+
+    SECTION("theFactoryThrows")
+    {
+        CountingLogFactory logs(CountingLogFactory::THROWS);
+        CHECK_THROWS_AS(Session(now, application, stores, id, provider, always, 0, &logs), ConfigError);
+        CHECK(logs.wrong == 0);
+        CHECK(logs.givenBack == 0);
+        CHECK(nullptr == Session::lookupSession(id));
+    }
+    SECTION("theFactoryReturnsNull")
+    {
+        CountingLogFactory logs(CountingLogFactory::RETURNS_NULL);
+        {
+            Session session(now, application, stores, id, provider, always, 0, &logs);
+            session.getLog()->onEvent("a session without a log takes events");
+        }
+        CHECK(logs.wrong == 0);
+        CHECK(logs.givenBack == 0);
+    }
+    SECTION("theLogIsGivenBackOnce")
+    {
+        CountingLogFactory logs(CountingLogFactory::MAKES_ONE);
+        {
+            Session session(now, application, stores, id, provider, always, 0, &logs);
+            CHECK(logs.givenBack == 0);
+        }
+        CHECK(logs.wrong == 0);
+        CHECK(logs.givenBack == 1);
+    }
+    SECTION("aLogMadeBeforeTheFailureIsGivenBack")
+    {
+        CountingLogFactory logs(CountingLogFactory::MAKES_ONE);
+        RefusingApplication refusing;
+        const SessionID refused(BeginString("FIX.4.2"), SenderCompID("REFUSED"), TargetCompID("TW"));
+        CHECK_THROWS_AS(Session(now, refusing, stores, refused, provider, always, 0, &logs), std::runtime_error);
+        CHECK(logs.wrong == 0);
+        CHECK(logs.givenBack == 1);
+    }
+}
+
+namespace
+{
 struct RecordingResponder : public Responder
 {
     bool send(const std::string &message)
