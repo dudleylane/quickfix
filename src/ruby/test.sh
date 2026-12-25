@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs the Ruby binding tests, exactly as CI does: quickfix.so is the module
-# CMake builds into lib/ruby/ or make_ruby.sh builds here, and libquickfix comes
+# CMake builds into lib/ruby/ or make_ruby.sh builds here, and libdudleylane-quickfix comes
 # from lib/.
 # Build both first. Works from any directory.
 cd "$(dirname "$0")" || exit 1

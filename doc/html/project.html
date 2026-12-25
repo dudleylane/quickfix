@@ -23,7 +23,7 @@
 cmake_minimum_required(VERSION 3.31)
 project(myapp CXX)
 set(CMAKE_CXX_STANDARD 23)
-find_package(quickfix 22 CONFIG REQUIRED)   # any 22.x: the major version is the soname
+find_package(quickfix 4 CONFIG REQUIRED)   # any 4.x: the major version is the soname
 add_executable(myapp main.cpp)
 target_link_libraries(myapp PRIVATE quickfix::quickfix)
 </pre>
@@ -33,9 +33,9 @@ target_link_libraries(myapp PRIVATE quickfix::quickfix)
 
     <h2>pkg-config</h2>
 <pre class="fragment">
-g++ -std=c++23 main.cpp $(pkg-config --cflags --libs quickfix)
+g++ -std=c++23 main.cpp $(pkg-config --cflags --libs dudleylane-quickfix)
 </pre>
-    <p>An install under <code>/usr/local</code> puts <code>quickfix.pc</code> in
+    <p>An install under <code>/usr/local</code> puts <code>dudleylane-quickfix.pc</code> in
     <code>/usr/local/lib/pkgconfig</code>, which not every distribution searches: set
     <code>PKG_CONFIG_PATH</code>, and make sure the dynamic linker finds
     <code>/usr/local/lib</code> (<code>ldconfig</code> or <code>LD_LIBRARY_PATH</code>).</p>

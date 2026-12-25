@@ -131,7 +131,7 @@ jobs:
         # covering for it.
         #
         # Needs rubygem-test-unit on the runner -- Ruby 3.3 no longer bundles
-        # test/unit. libquickfix comes from lib/, which the Build step fills.
+        # test/unit. libdudleylane-quickfix comes from lib/, which the Build step fills.
         #
         # The suite runs through test.sh, not an inline command, for the same
         # reason: a script nothing runs rots, and this one had pointed at the
@@ -236,7 +236,7 @@ jobs:
 
           # Exiting 0 is not the check: confirm the backends were really linked
           # in, rather than the options having been silently ignored.
-          lib=$(find build-db/out -name 'libquickfix.so.*' -type f | head -1)
+          lib=$(find build-db/out -name 'libdudleylane-quickfix.so.*' -type f | head -1)
           for want in libmariadb libpq libodbc; do
             ldd "$lib" | grep -q "$want" \
               || { echo "::error::$want is not linked into $lib"; exit 1; }
@@ -265,7 +265,7 @@ jobs:
         # Debug-only because lib/_quickfix.so exists only there: HAVE_PYTHON3 is
         # ON in Debug and OFF in Release. test-python3.sh *prepends* lib/ to
         # LD_LIBRARY_PATH rather than assigning it -- the job env already points
-        # it at gcc-toolset-15's lib64, which libquickfix.so needs at load
+        # it at gcc-toolset-15's lib64, which libdudleylane-quickfix.so needs at load
         # time as well. CI runs the script rather than inline commands so that
         # the documented way to run these tests cannot rot unnoticed again (#23).
         if: matrix.configuration == 'Debug'
@@ -322,7 +322,9 @@ jobs:
           consumer="$RUNNER_TEMP/consumer"
           rm -rf "$consumer"
           mkdir -p "$consumer"
-          major=$(sed -n 's/^#define QUICKFIX_VERSION_MAJOR \([0-9]*\)$/\1/p' "$stage/include/quickfix/QuickFIXVersion.h")
+          version=$(sed -n 's/^#define QUICKFIX_VERSION "\(.*\)"$/\1/p' "$stage/include/quickfix/QuickFIXVersion.h")
+          [ -f "$stage/lib/libdudleylane-quickfix.so.$version" ] \
+            || { echo "::error::the install has no libdudleylane-quickfix.so.$version"; exit 1; }
           cat > "$consumer/main.cpp" << 'CPP'
           #include <quickfix/QuickFIXVersion.h>
           #include <quickfix/fix44/NewOrderSingle.h>
@@ -337,18 +339,30 @@ jobs:
               return parsed.getField(FIX::FIELD::Symbol) == "IBM" ? 0 : 1;
           }
           CPP
-          printf 'cmake_minimum_required(VERSION 3.31)\nproject(consumer CXX)\nset(CMAKE_CXX_STANDARD 23)\nfind_package(quickfix %s CONFIG REQUIRED)\nadd_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE quickfix::quickfix)\n' "$major" > "$consumer/CMakeLists.txt"
+          printf 'cmake_minimum_required(VERSION 3.31)\nproject(consumer CXX)\nset(CMAKE_CXX_STANDARD 23)\nfind_package(quickfix %s CONFIG REQUIRED)\nadd_executable(app main.cpp)\ntarget_link_libraries(app PRIVATE quickfix::quickfix)\n' "${version%%.*}" > "$consumer/CMakeLists.txt"
           cmake -S "$consumer" -B "$consumer/build" -G Ninja -DCMAKE_PREFIX_PATH="$stage" > /dev/null
           cmake --build "$consumer/build" > /dev/null
           LD_LIBRARY_PATH="$stage/lib:$LD_LIBRARY_PATH" "$consumer/build/app" \
             || { echo "::error::a find_package consumer of the install failed"; exit 1; }
-          flags=$(PKG_CONFIG_PATH="$stage/lib/pkgconfig" pkg-config --cflags --libs quickfix)
+          flags=$(PKG_CONFIG_PATH="$stage/lib/pkgconfig" pkg-config --cflags --libs "dudleylane-quickfix = $version")
           "$CXX" -std=c++23 "$consumer/main.cpp" $flags -o "$consumer/app-pc"
           LD_LIBRARY_PATH="$stage/lib:$LD_LIBRARY_PATH" "$consumer/app-pc" \
             || { echo "::error::a pkg-config consumer of the install failed"; exit 1; }
+          # The old names (#330). quickfix.pc gives the same flags but meets no
+          # version, because installs from before the releases were numbered
+          # from 1 have one with a higher number, and -lquickfix links the
+          # library by its new name.
+          [ "$(PKG_CONFIG_PATH="$stage/lib/pkgconfig" pkg-config --cflags --libs quickfix)" = "$flags" ] \
+            || { echo "::error::quickfix.pc does not give dudleylane-quickfix's flags"; exit 1; }
+          if PKG_CONFIG_PATH="$stage/lib/pkgconfig" pkg-config --exists 'quickfix >= 0'; then
+            echo "::error::quickfix.pc meets a requirement on its version"; exit 1
+          fi
+          "$CXX" -std=c++23 -I"$stage/include" "$consumer/main.cpp" -L"$stage/lib" -lquickfix -o "$consumer/app-old-name"
+          readelf -d "$consumer/app-old-name" | grep -q "\[libdudleylane-quickfix\.so\.${version%%.*}\]" \
+            || { echo "::error::-lquickfix does not link the library by its new name"; exit 1; }
           (cd "$stage/include" && find quickfix -maxdepth 1 -name '*.h' \
              ! -name 'MySQL*' ! -name 'PostgreSQL*' ! -name 'Odbc*' | sort | sed 's/.*/#include <&>/') > "$consumer/all.cpp"
-          "$CXX" -std=c++23 -fsyntax-only $(PKG_CONFIG_PATH="$stage/lib/pkgconfig" pkg-config --cflags quickfix) "$consumer/all.cpp" \
+          "$CXX" -std=c++23 -fsyntax-only $(PKG_CONFIG_PATH="$stage/lib/pkgconfig" pkg-config --cflags dudleylane-quickfix) "$consumer/all.cpp" \
             || { echo "::error::an installed header does not compile on its own install"; exit 1; }
 
       - name: Run acceptance tests
@@ -390,7 +404,7 @@ jobs:
           AT="ruby -I ../src/ruby ../src/at.rb" ./runat.sh 54321
 
       - name: Run the example applications
-        # Nothing ran the examples, and running them by hand before 22.0.0 found
+        # Nothing ran the examples, and running them by hand before 4.0.0 found
         # #100, #101 and #103 (#114). Each acceptor example -- the executor in
         # C++, over TLS on both transports, through Python and Ruby, and
         # ordermatch -- with tradeclient sending an order per FIX version it
@@ -400,7 +414,7 @@ jobs:
 
       - name: Build and test without SSL
         # Every other step configures with HAVE_SSL=ON, so nothing built the
-        # tree without it, and ut did not compile that way from 20.0.0 until
+        # tree without it, and ut did not compile that way from 2.0.0 until
         # #120. Pull requests and manual runs only, like the database link
         # step, and for the same reasons: a second full build, and its own
         # output dir so the test links stay on the build the other steps use.
@@ -412,7 +426,7 @@ jobs:
           cmake --build build-nossl -j"$(nproc)"
 
           # Exiting 0 is not the check: confirm SSL really was left out.
-          lib=$(find build-nossl/out -name 'libquickfix.so.*' -type f | head -1)
+          lib=$(find build-nossl/out -name 'libdudleylane-quickfix.so.*' -type f | head -1)
           if ldd "$lib" | grep libssl; then
             echo "::error::$lib links libssl in a HAVE_SSL=OFF build"; exit 1
           fi
@@ -439,8 +453,8 @@ jobs:
           # compile and link against.
           grep -q '^#define QUICKFIX_TBB_ALLOCATOR 1' build-tbb/generated/QuickFIXBuildConfig.h \
             || { echo "::error::QuickFIXBuildConfig.h does not record the TBB allocator"; exit 1; }
-          grep -q -- '-ltbbmalloc' build-tbb/quickfix.pc \
-            || { echo "::error::quickfix.pc does not link tbbmalloc"; exit 1; }
+          grep -q -- '-ltbbmalloc' build-tbb/dudleylane-quickfix.pc \
+            || { echo "::error::dudleylane-quickfix.pc does not link tbbmalloc"; exit 1; }
           (cd test && ../build-tbb/out/ut --quickfix-config-file cfg/ut.cfg --quickfix-spec-path ../spec)
 
           git checkout -- src/C++/config.h
