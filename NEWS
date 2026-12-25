@@ -1,6 +1,10 @@
+The sections below were written before the releases were numbered from 1 and the library was named
+libdudleylane-quickfix (#330). Each heading has the number that release was first published with, and
+the text uses those numbers and the library's old name: 18.0.1 and libquickfix.so.18 there are 0.0.1
+and libdudleylane-quickfix.so.0 now. A program built against libquickfix has to be built again to use it.
 
-18.0.1
-------
+dudleylane-quickfix 0.0.1 (was 18.0.1)
+--------------------------------------
 
 No exported class changed layout since 18.0.0, so the soname is still libquickfix.so.18 and a
 program built against 18.0.0 runs against 18.0.1 without a rebuild -- except one built against a
@@ -39,8 +43,8 @@ carries the acknowledgment that license's clause 3 asks end-user documentation t
 Security problems can be reported privately, through the repository's private vulnerability
 reporting; SECURITY.md says how.
 
-18.0.0
-------
+dudleylane-quickfix 0.0.0 (was 18.0.0)
+--------------------------------------
 
 First tagged release of the fork. This section was headed 1.16.1-hardened while it accumulated;
 18.0.0's QuickFIXVersion.h still reports that string (see 18.0.1).

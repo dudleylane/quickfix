@@ -110,15 +110,21 @@ target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_23)
 target_include_directories(${PROJECT_NAME} INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 target_include_directories(${PROJECT_NAME} PRIVATE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/src/C++)
 
-# The version, and its major as the soname, come from project() in the top-level CMakeLists.txt,
-# which defines quickfix_VERSION and quickfix_VERSION_MAJOR. Don't set them here: a second copy
-# shadows project() and keeps the old soname without a warning. The soname is 18 rather than
-# upstream's 17 because the fork changed the layout of exported classes (FieldBase, Message), so
-# a binary built against upstream 17 must not load this library. Since v18.0.0, a layout change
-# to an exported class bumps the major in project().
-set_target_properties(${PROJECT_NAME} PROPERTIES VERSION ${quickfix_VERSION} SOVERSION ${quickfix_VERSION_MAJOR} )
+# The library is libdudleylane-quickfix. Its version, and its major as the soname, come from
+# project() in the top-level CMakeLists.txt, which defines quickfix_VERSION and
+# quickfix_VERSION_MAJOR. Don't set them here: a second copy shadows project() and keeps the old
+# soname without a warning. The name is the fork's own because the fork changed the layout of
+# exported classes (FieldBase, Message), and upstream's library is libquickfix: with one name for
+# both, a program built against either could load the other and corrupt memory (#51). This library
+# was libquickfix too, with a number 18 higher, until #330. A layout change to an exported class
+# bumps the major in project().
+set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME dudleylane-quickfix
+                      VERSION ${quickfix_VERSION} SOVERSION ${quickfix_VERSION_MAJOR})
 
 install(TARGETS ${PROJECT_NAME} EXPORT quickfixTargets DESTINATION lib)
+# -lquickfix, the library's old name (#330). An install over an older release would otherwise leave that
+# release's libquickfix.so beside the new headers, and -lquickfix would link its library.
+install(FILES ${PROJECT_SOURCE_DIR}/cmake/libquickfix.ld DESTINATION lib RENAME libquickfix.so)
 
 get_target_property(debug_postfix ${PROJECT_NAME} DEBUG_POSTFIX)
 if(${debug_postfix} STREQUAL debug_postfix-NOTFOUND)
@@ -140,7 +146,7 @@ install(DIRECTORY ${PROJECT_SOURCE_DIR}/src/C++/ DESTINATION include/quickfix
         PATTERN test EXCLUDE)
 
 # Discovery for installed consumers: a CMake package, find_package(quickfix 18) -> quickfix::quickfix,
-# and a pkg-config file. Any 18.x satisfies a request for 18, since the major version is the soname.
+# and a pkg-config file. Any 0.x satisfies a request for 0, since the major version is the soname.
 # The package config finds the imported targets the exported link interface names (TBB, ODBC).
 include(CMakePackageConfigHelpers)
 install(EXPORT quickfixTargets NAMESPACE quickfix:: DESTINATION lib/cmake/quickfix)
@@ -170,5 +176,8 @@ set(QUICKFIX_PC_LIBS "")
 if(ENABLE_TBB_ALLOCATOR)
   set(QUICKFIX_PC_LIBS " -ltbbmalloc")
 endif()
+# quickfix.pc is the old name of dudleylane-quickfix.pc, without a version (#330); its template says why.
+configure_file(${PROJECT_SOURCE_DIR}/dudleylane-quickfix.pc.in ${PROJECT_BINARY_DIR}/dudleylane-quickfix.pc @ONLY)
 configure_file(${PROJECT_SOURCE_DIR}/quickfix.pc.in ${PROJECT_BINARY_DIR}/quickfix.pc @ONLY)
-install(FILES ${PROJECT_BINARY_DIR}/quickfix.pc DESTINATION lib/pkgconfig)
+install(FILES ${PROJECT_BINARY_DIR}/dudleylane-quickfix.pc ${PROJECT_BINARY_DIR}/quickfix.pc
+        DESTINATION lib/pkgconfig)
