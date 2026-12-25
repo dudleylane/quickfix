@@ -1,5 +1,10 @@
-20.1.0
-------
+The sections below were written before the releases were numbered from 1 and the library was named
+libdudleylane-quickfix (#330). Each heading has the number that release was first published with, and
+the text uses those numbers and the library's old name: 20.1.0 and libquickfix.so.20 there are 2.1.0
+and libdudleylane-quickfix.so.2 now. A program built against libquickfix has to be built again to use it.
+
+dudleylane-quickfix 2.1.0 (was 20.1.0)
+--------------------------------------
 
 The soname stays libquickfix.so.20: no exported class changed layout (checked by sizeof against
 20.0.0's headers), so a program built against 20.0.0 loads this library unchanged. Rebuilding is
@@ -49,8 +54,8 @@ its header copy (#48); configure no longer writes an empty config.h at the sourc
 the build tree writing to lib/ re-points test/{ut,at,pt} (#54).
 
 
-20.0.0
-------
+dudleylane-quickfix 2.0.0 (was 20.0.0)
+--------------------------------------
 
 The soname is libquickfix.so.20. Acceptor, ThreadedSocketAcceptor and ThreadedSSLSocketAcceptor
 gained data members, so a program built against 19.x does not load this library and must be
@@ -66,8 +71,8 @@ getMaxPendingConnections(), and the Python and Ruby bindings expose it and MAX_P
 
 README's "Changes from upstream" now lists the divergences 19.0.0 introduced.
 
-19.0.0
-------
+dudleylane-quickfix 1.0.0 (was 19.0.0)
+--------------------------------------
 
 The soname is libquickfix.so.19. Exported classes changed layout -- Parser, and with it every
 connection class that embeds one; Session, SessionState, HttpServer, HttpConnection, HttpMessage,
@@ -80,7 +85,7 @@ Fixes ten security advisories, published with this release: GHSA-gmqc-6vqm-j7w7,
 GHSA-ppch-w7ph-7qw4, GHSA-fgwx-rgmv-2fgh, GHSA-2ppv-6433-rfh2, GHSA-jg3m-mc7p-8mww,
 GHSA-4459-9vwq-69r6, GHSA-rh2f-46w4-p7j3, GHSA-7hm8-h6g7-8vf3, GHSA-ghf2-fj46-jv6p and
 GHSA-x32r-xvq9-g2g9. Each advisory says what it covers. A build that includes the fixes reports
-QUICKFIX_VERSION_MAJOR >= 19 in QuickFIXVersion.h.
+QUICKFIX_VERSION_MAJOR >= 19 in QuickFIXVersion.h, or DUDLEYLANE_QUICKFIX_VERSION >= 10000.
 
 INCOMPATIBLE: an SSL initiator verifies the server's certificate by default, against
 CertificationAuthoritiesFile/Directory or, when neither is set, the system's default trust store,
@@ -107,8 +112,8 @@ consistent BodyLength and CheckSum. A sequence reset, or setNextTargetMsgSeqNum,
 messages queued for the old numbering.
 
 
-18.0.1
-------
+dudleylane-quickfix 0.0.1 (was 18.0.1)
+--------------------------------------
 
 No exported class changed layout since 18.0.0, so the soname is still libquickfix.so.18 and a
 program built against 18.0.0 runs against 18.0.1 without a rebuild -- except one built against a
@@ -147,8 +152,8 @@ carries the acknowledgment that license's clause 3 asks end-user documentation t
 Security problems can be reported privately, through the repository's private vulnerability
 reporting; SECURITY.md says how.
 
-18.0.0
-------
+dudleylane-quickfix 0.0.0 (was 18.0.0)
+--------------------------------------
 
 First tagged release of the fork. This section was headed 1.16.1-hardened while it accumulated;
 18.0.0's QuickFIXVersion.h still reports that string (see 18.0.1).

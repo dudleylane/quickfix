@@ -62,12 +62,15 @@ if (QUICKFIX_TESTS)
   target_link_libraries(ut ${PROJECT_NAME})
 
   # Expected values for the generated headers, from the same CMake settings that generate them:
-  # VersionTestCase checks quickfix/QuickFIXVersion.h against project(), and UtilityTests checks
-  # QuickFIXBuildConfig.h against ENABLE_TBB_ALLOCATOR.
+  # VersionTestCase checks quickfix/QuickFIXVersion.h, and the library's name and numbers, against
+  # project(), and UtilityTests checks QuickFIXBuildConfig.h against ENABLE_TBB_ALLOCATOR.
   target_compile_definitions(ut PRIVATE
     QUICKFIX_EXPECTED_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
     QUICKFIX_EXPECTED_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     QUICKFIX_EXPECTED_VERSION_PATCH=${PROJECT_VERSION_PATCH}
+    QUICKFIX_LIBRARY_NAME="$<TARGET_PROPERTY:${PROJECT_NAME},OUTPUT_NAME>"
+    QUICKFIX_LIBRARY_VERSION="$<TARGET_PROPERTY:${PROJECT_NAME},VERSION>"
+    QUICKFIX_LIBRARY_SOVERSION="$<TARGET_PROPERTY:${PROJECT_NAME},SOVERSION>"
     QUICKFIX_EXPECTED_TBB_ALLOCATOR=$<BOOL:${ENABLE_TBB_ALLOCATOR}>)
   
   if (NOT WIN32)
