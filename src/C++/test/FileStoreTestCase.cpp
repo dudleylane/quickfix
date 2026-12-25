@@ -150,14 +150,17 @@ TEST_CASE_METHOD(resetBeforeAndAfterFileStoreFixture, "FileStoreTests_5")
         // Init store with 3 messages
         CHECK_MESSAGE_STORE_SET_GET
         object->get(1, 10, messages);
+        CHECK(3U == messages.size());
 
         // Still 3 messages after refresh
         object->refresh();
         object->get(1, 10, messages);
+        CHECK(3U == messages.size());
 
         // Should be 0 messages after reset
         object->reset(UtcTimeStamp::now());
         object->get(1, 10, messages);
+        CHECK(0U == messages.size());
     }
 }
 

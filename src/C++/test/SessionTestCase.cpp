@@ -980,7 +980,7 @@ TEST_CASE_METHOD(sessionFixture, "SessionTestCase")
         CHECK(object->getResetOnLogon());
     }
 
-    SECTION("essionDoesNotResetOnLogon")
+    SECTION("sessionDoesNotResetOnLogon")
     {
         createSession(1);
         object->setResetOnLogon(false);
@@ -1586,7 +1586,7 @@ TEST_CASE_METHOD(initiatorFixture, "InitiatorSessionTestCase")
         CHECK(1 == toReject);
     }
 
-    SECTION("ragNotDefinedForMessageType_Rejected")
+    SECTION("tagNotDefinedForMessageType_Rejected")
     {
         startLoggedOn();
 

@@ -156,6 +156,215 @@ TEST_CASE("FieldConvertorsTests")
         CHECK_THROWS_AS(Int16Convertor::convert("+200"), FieldConvertError);
     }
 
+    SECTION("int64_integerConvertTo")
+    {
+        CHECK("0" == Int64Convertor::convert(0));
+        CHECK("1" == Int64Convertor::convert(1));
+        CHECK("12" == Int64Convertor::convert(12));
+        CHECK("100" == Int64Convertor::convert(100));
+        CHECK("127" == Int64Convertor::convert((std::numeric_limits<int8_t>::max)()));
+        CHECK("128" == Int64Convertor::convert(128));
+        CHECK("1234" == Int64Convertor::convert(1234));
+        CHECK("12345" == Int64Convertor::convert(12345));
+        CHECK("32767" == Int64Convertor::convert((std::numeric_limits<int16_t>::max)()));
+        CHECK("32768" == Int64Convertor::convert(32768));
+        CHECK("123456" == Int64Convertor::convert(123456));
+        CHECK("1234567" == Int64Convertor::convert(1234567));
+        CHECK("12345678" == Int64Convertor::convert(12345678));
+        CHECK("123456789" == Int64Convertor::convert(123456789));
+        CHECK("2147483647" == Int64Convertor::convert(MAX_INT));
+        CHECK("2147483648" == Int64Convertor::convert(2147483648));
+        CHECK("12345678912" == Int64Convertor::convert(12345678912LL));
+        CHECK("123456789123" == Int64Convertor::convert(123456789123LL));
+        CHECK("1234567891234" == Int64Convertor::convert(1234567891234LL));
+        CHECK("12345678912345" == Int64Convertor::convert(12345678912345LL));
+        CHECK("123456789123456" == Int64Convertor::convert(123456789123456LL));
+        CHECK("1234567891234567" == Int64Convertor::convert(1234567891234567LL));
+        CHECK("12345678912345678" == Int64Convertor::convert(12345678912345678LL));
+        CHECK("123456789123456789" == Int64Convertor::convert(123456789123456789LL));
+        CHECK("1234567891234567891" == Int64Convertor::convert(1234567891234567891LL));
+        CHECK("9223372036854775807" == Int64Convertor::convert((std::numeric_limits<int64_t>::max)()));
+        CHECK_THROWS_AS(Int64Convertor::convert("9223372036854775808"), FieldConvertError);
+
+        CHECK("-1" == Int64Convertor::convert(-1));
+        CHECK("-12" == Int64Convertor::convert(-12));
+        CHECK("-100" == Int64Convertor::convert(-100));
+        CHECK("-128" == Int64Convertor::convert((std::numeric_limits<int8_t>::min)()));
+        CHECK("-129" == Int64Convertor::convert(-129));
+        CHECK("-1234" == Int64Convertor::convert(-1234));
+        CHECK("-12345" == Int64Convertor::convert(-12345));
+        CHECK("-32768" == Int64Convertor::convert((std::numeric_limits<int16_t>::min)()));
+        CHECK("-32769" == Int64Convertor::convert(-32769));
+        CHECK("-123456" == Int64Convertor::convert(-123456));
+        CHECK("-1234567" == Int64Convertor::convert(-1234567));
+        CHECK("-12345678" == Int64Convertor::convert(-12345678));
+        CHECK("-123456789" == Int64Convertor::convert(-123456789));
+        CHECK("-2147483647" == Int64Convertor::convert(-2147483647));
+        CHECK("-2147483648" == Int64Convertor::convert(MIN_INT));
+        CHECK("-2147483649" == Int64Convertor::convert(-2147483649LL));
+        CHECK("-12345678912" == Int64Convertor::convert(-12345678912LL));
+        CHECK("-123456789123" == Int64Convertor::convert(-123456789123LL));
+        CHECK("-1234567891234" == Int64Convertor::convert(-1234567891234LL));
+        CHECK("-12345678912345" == Int64Convertor::convert(-12345678912345LL));
+        CHECK("-123456789123456" == Int64Convertor::convert(-123456789123456LL));
+        CHECK("-1234567891234567" == Int64Convertor::convert(-1234567891234567LL));
+        CHECK("-12345678912345678" == Int64Convertor::convert(-12345678912345678LL));
+        CHECK("-123456789123456789" == Int64Convertor::convert(-123456789123456789LL));
+        CHECK("-1234567891234567891" == Int64Convertor::convert(-1234567891234567891LL));
+        CHECK("-9223372036854775807" == Int64Convertor::convert(-9223372036854775807));
+        CHECK("-9223372036854775808" == Int64Convertor::convert((std::numeric_limits<int64_t>::min)()));
+        CHECK_THROWS_AS(Int64Convertor::convert("-9223372036854775809"), FieldConvertError);
+
+        CHECK_THROWS_AS(Int64Convertor::convert("-"), FieldConvertError);
+    }
+
+    SECTION("int64_integerConvertFrom")
+    {
+        CHECK(0 == Int64Convertor::convert("0"));
+        CHECK(1 == Int64Convertor::convert("1"));
+        CHECK(12 == Int64Convertor::convert("12"));
+        CHECK(100 == Int64Convertor::convert("100"));
+        CHECK((std::numeric_limits<int8_t>::max)() == Int64Convertor::convert("127"));
+        CHECK(128 == Int64Convertor::convert("128"));
+        CHECK(130 == Int64Convertor::convert("130"));
+        CHECK(999 == Int64Convertor::convert("999"));
+        CHECK(1234 == Int64Convertor::convert("1234"));
+        CHECK(3277 == Int64Convertor::convert("3277"));
+        CHECK((std::numeric_limits<int16_t>::max)() == Int64Convertor::convert("32767"));
+        CHECK(32768 == Int64Convertor::convert("32768"));
+        CHECK(32770 == Int64Convertor::convert("32770"));
+        CHECK(99999 == Int64Convertor::convert("99999"));
+        CHECK(214748365 == Int64Convertor::convert("214748365"));
+        CHECK(MAX_INT == Int64Convertor::convert("2147483647"));
+        CHECK(2147483648LL == Int64Convertor::convert("2147483648"));
+        CHECK(2147483650LL == Int64Convertor::convert("2147483650"));
+        CHECK(9999999999LL == Int64Convertor::convert("9999999999"));
+        CHECK(922337203685477581LL == Int64Convertor::convert("922337203685477581"));
+        CHECK((std::numeric_limits<int64_t>::max)() == Int64Convertor::convert("9223372036854775807"));
+        CHECK_THROWS_AS(Int64Convertor::convert("9223372036854775808"), FieldConvertError); // overflow
+        CHECK_THROWS_AS(Int64Convertor::convert("9223372036854775810"), FieldConvertError); // overflow
+        CHECK_THROWS_AS(Int64Convertor::convert("9999999999999999999"), FieldConvertError); // overflow
+
+        CHECK(-1 == Int64Convertor::convert("-1"));
+        CHECK(-12 == Int64Convertor::convert("-12"));
+        CHECK(-100 == Int64Convertor::convert("-100"));
+        CHECK(-127 == Int64Convertor::convert("-127"));
+        CHECK((std::numeric_limits<int8_t>::min)() == Int64Convertor::convert("-128"));
+        CHECK(-129 == Int64Convertor::convert("-129"));
+        CHECK(-130 == Int64Convertor::convert("-130"));
+        CHECK(-999 == Int64Convertor::convert("-999"));
+        CHECK(-1234 == Int64Convertor::convert("-1234"));
+        CHECK((std::numeric_limits<int16_t>::min)() == Int64Convertor::convert("-32768"));
+        CHECK(-32769 == Int64Convertor::convert("-32769"));
+        CHECK(-32770 == Int64Convertor::convert("-32770"));
+        CHECK(-99999 == Int64Convertor::convert("-99999"));
+        CHECK(-214748365LL == Int64Convertor::convert("-214748365"));
+        CHECK(-2147483647LL == Int64Convertor::convert("-2147483647"));
+        CHECK(MIN_INT == Int64Convertor::convert("-2147483648"));
+        CHECK(-2147483649LL == Int64Convertor::convert("-2147483649"));
+        CHECK(-2147483650LL == Int64Convertor::convert("-2147483650"));
+        CHECK(-9999999999LL == Int64Convertor::convert("-9999999999"));
+        CHECK(-922337203685477581LL == Int64Convertor::convert("-922337203685477581"));
+        CHECK((std::numeric_limits<int64_t>::min)() == Int64Convertor::convert("-9223372036854775808"));
+        CHECK_THROWS_AS(Int64Convertor::convert("-9223372036854775809"), FieldConvertError); // overflow
+        CHECK_THROWS_AS(Int64Convertor::convert("-9223372036854775810"), FieldConvertError); // overflow
+        CHECK_THROWS_AS(Int64Convertor::convert("-9999999999999999999"), FieldConvertError); // overflow
+
+        CHECK_THROWS_AS(Int64Convertor::convert(""), FieldConvertError);
+        CHECK_THROWS_AS(Int64Convertor::convert("abc"), FieldConvertError);
+        CHECK_THROWS_AS(Int64Convertor::convert("123.4"), FieldConvertError);
+        CHECK_THROWS_AS(Int64Convertor::convert("+200"), FieldConvertError);
+    }
+
+    SECTION("uint8_integerConvertTo")
+    {
+        CHECK("0" == UInt8Convertor::convert(0));
+        CHECK("1" == UInt8Convertor::convert(1));
+        CHECK("12" == UInt8Convertor::convert(12));
+        CHECK("100" == UInt8Convertor::convert(100));
+        CHECK("126" == UInt8Convertor::convert(126));
+        CHECK("127" == UInt8Convertor::convert((std::numeric_limits<int8_t>::max)()));
+        CHECK("128" == UInt8Convertor::convert(128));
+        CHECK("255" == UInt8Convertor::convert(255));
+        CHECK_THROWS_AS(UInt8Convertor::convert("256"), FieldConvertError);
+
+        CHECK_THROWS_AS(UInt8Convertor::convert("-"), FieldConvertError);
+        CHECK_THROWS_AS(UInt8Convertor::convert("-1"), FieldConvertError);
+    }
+
+    SECTION("uint8_integerConvertFrom")
+    {
+        CHECK(0 == UInt8Convertor::convert("0"));
+        CHECK(1 == UInt8Convertor::convert("1"));
+        CHECK(12 == UInt8Convertor::convert("12"));
+        CHECK(13 == UInt8Convertor::convert("13"));
+        CHECK(100 == UInt8Convertor::convert("100"));
+        CHECK((std::numeric_limits<int8_t>::max)() == UInt8Convertor::convert("127"));
+        CHECK(128 == UInt8Convertor::convert("128"));
+        CHECK(130 == UInt8Convertor::convert("130"));
+        CHECK(254 == UInt8Convertor::convert("254"));
+        CHECK((std::numeric_limits<uint8_t>::max)() == UInt8Convertor::convert("255"));
+        CHECK_THROWS_AS(UInt8Convertor::convert("256"), FieldConvertError); // overflow
+        CHECK_THROWS_AS(UInt8Convertor::convert("258"), FieldConvertError); // overflow
+        CHECK_THROWS_AS(UInt8Convertor::convert("999"), FieldConvertError); // overflow
+
+        CHECK_THROWS_AS(UInt8Convertor::convert(""), FieldConvertError);
+        CHECK_THROWS_AS(UInt8Convertor::convert("abc"), FieldConvertError);
+        CHECK_THROWS_AS(UInt8Convertor::convert("123.4"), FieldConvertError);
+        CHECK_THROWS_AS(UInt8Convertor::convert("+200"), FieldConvertError);
+        CHECK_THROWS_AS(UInt8Convertor::convert("-1"), FieldConvertError);
+    }
+
+    SECTION("uint16_integerConvertTo")
+    {
+        CHECK("0" == UInt16Convertor::convert(0));
+        CHECK("1" == UInt16Convertor::convert(1));
+        CHECK("12" == UInt16Convertor::convert(12));
+        CHECK("100" == UInt16Convertor::convert(100));
+        CHECK("127" == UInt16Convertor::convert((std::numeric_limits<int8_t>::max)()));
+        CHECK("128" == UInt16Convertor::convert(128));
+        CHECK("1234" == UInt16Convertor::convert(1234));
+        CHECK("12345" == UInt16Convertor::convert(12345));
+        CHECK("32767" == UInt16Convertor::convert((std::numeric_limits<int16_t>::max)()));
+        CHECK("32768" == UInt16Convertor::convert(32768));
+        CHECK("65535" == UInt16Convertor::convert((std::numeric_limits<uint16_t>::max)()));
+        CHECK_THROWS_AS(UInt16Convertor::convert("65536"), FieldConvertError);
+
+        CHECK_THROWS_AS(UInt16Convertor::convert("-"), FieldConvertError);
+        CHECK_THROWS_AS(UInt16Convertor::convert("-1"), FieldConvertError);
+    }
+
+    SECTION("uint16_integerConvertFrom")
+    {
+        CHECK(0 == UInt16Convertor::convert("0"));
+        CHECK(1 == UInt16Convertor::convert("1"));
+        CHECK(12 == UInt16Convertor::convert("12"));
+        CHECK(100 == UInt16Convertor::convert("100"));
+        CHECK((std::numeric_limits<int8_t>::max)() == UInt16Convertor::convert("127"));
+        CHECK(128 == UInt16Convertor::convert("128"));
+        CHECK(254 == UInt16Convertor::convert("254"));
+        CHECK((std::numeric_limits<uint8_t>::max)() == UInt16Convertor::convert("255"));
+        CHECK(256 == UInt16Convertor::convert("256"));
+        CHECK(258 == UInt16Convertor::convert("258"));
+        CHECK(999 == UInt16Convertor::convert("999"));
+        CHECK(1234 == UInt16Convertor::convert("1234"));
+        CHECK(3277 == UInt16Convertor::convert("3277"));
+        CHECK((std::numeric_limits<int16_t>::max)() == UInt16Convertor::convert("32767"));
+        CHECK(32768 == UInt16Convertor::convert("32768"));
+        CHECK(32770 == UInt16Convertor::convert("32770"));
+        CHECK(6556 == UInt16Convertor::convert("6556"));
+        CHECK((std::numeric_limits<uint16_t>::max)() == UInt16Convertor::convert("65535"));
+        CHECK_THROWS_AS(UInt16Convertor::convert("65536"), FieldConvertError); // overflow
+        CHECK_THROWS_AS(UInt16Convertor::convert("65538"), FieldConvertError); // overflow
+        CHECK_THROWS_AS(UInt16Convertor::convert("99999"), FieldConvertError); // overflow
+
+        CHECK_THROWS_AS(UInt16Convertor::convert(""), FieldConvertError);
+        CHECK_THROWS_AS(UInt16Convertor::convert("abc"), FieldConvertError);
+        CHECK_THROWS_AS(UInt16Convertor::convert("123.4"), FieldConvertError);
+        CHECK_THROWS_AS(UInt16Convertor::convert("+200"), FieldConvertError);
+        CHECK_THROWS_AS(UInt16Convertor::convert("-1"), FieldConvertError);
+    }
+
     SECTION("uint32_integerConvertTo")
     {
         CHECK("0" == UInt32Convertor::convert(0));

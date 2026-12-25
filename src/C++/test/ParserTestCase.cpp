@@ -152,15 +152,26 @@ TEST_CASE("ParserTests")
 
     SECTION("readMessagesByteByByte")
     {
-        std::string fixMsg;
-        std::string fixMsg1 = "8=FIX.4.2\0019=54\00135=i\001117=1\001296=1\001302=A\001"
-                              "311=DELL\001364=10\001365=DELL\001COMP\001\00110=152\001";
-        std::string fixMsg2 = "8=FIX.4.2\0019=17\00135=4\00136=88\001123=Y\00110=34\001";
-        std::string fixMsg3 = "8=FIX.4.2\0019=19\00135=A\001108=30\0019710=8\00110=31\001";
+        const std::string fixMsg1 = "8=FIX.4.2\0019=54\00135=i\001117=1\001296=1\001302=A\001"
+                                    "311=DELL\001364=10\001365=DELL\001COMP\001\00110=152\001";
+        const std::string fixMsg2 = "8=FIX.4.2\0019=17\00135=4\00136=88\001123=Y\00110=34\001";
+        const std::string fixMsg3 = "8=FIX.4.2\0019=19\00135=A\001108=30\0019710=8\00110=31\001";
 
-        for (unsigned int i = 0; i < fixMsg1.length(); ++i)
+        // Each message comes out with its last byte, and not before it.
+        for (const std::string &fixMsg : {fixMsg1, fixMsg2, fixMsg3})
         {
-            object.addToStream(fixMsg1.c_str() + i, 1);
+            std::string readFixMsg;
+            std::string::size_type bytes = 0;
+            bool read = false;
+            while (!read && bytes < fixMsg.length())
+            {
+                object.addToStream(fixMsg.c_str() + bytes, 1);
+                ++bytes;
+                read = object.readFixMessage(readFixMsg);
+            }
+            CHECK(read);
+            CHECK(fixMsg.length() == bytes);
+            CHECK(fixMsg == readFixMsg);
         }
     }
 
@@ -173,7 +184,7 @@ TEST_CASE("ParserTests")
 
         std::string readFixMsg;
         CHECK_THROWS_AS(object.readFixMessage(readFixMsg), MessageParseError);
-        object.readFixMessage(readFixMsg);
+        CHECK(!object.readFixMessage(readFixMsg)); // the bad message is gone
     }
 
     SECTION("addToStreamExceedsMaxMessageSize")

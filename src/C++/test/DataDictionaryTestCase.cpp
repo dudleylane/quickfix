@@ -55,6 +55,27 @@ static void fillHeaderTrailer(FIX44::Message &message)
     message.getHeader().set(SendingTime(UtcTimeStamp::now()));
     message.getTrailer().set(CheckSum(0));
 }
+
+// Defines a FIX.4.0 order whose OrdType can only be 1, and whose OrderRestrictions only hold 1, 2 and 3.
+void defineOrderValues(DataDictionary &object)
+{
+    object.setVersion(BeginString_FIX40);
+    object.addField(FIELD::BeginString);
+    object.addField(FIELD::BodyLength);
+    object.addField(FIELD::MsgType);
+    object.addField(FIELD::CheckSum);
+    object.addField(FIELD::OrdType);
+    object.addField(FIELD::OrderRestrictions);
+    object.addMsgType(MsgType_NewOrderSingle);
+    object.addMsgField(MsgType_NewOrderSingle, FIELD::OrdType);
+    object.addMsgField(MsgType_NewOrderSingle, FIELD::OrderRestrictions);
+    object.addFieldType(FIELD::OrdType, TYPE::Char);
+    object.addFieldValue(FIELD::OrdType, "1");
+    object.addFieldType(FIELD::OrderRestrictions, TYPE::MultipleValueString);
+    object.addFieldValue(FIELD::OrderRestrictions, "1");
+    object.addFieldValue(FIELD::OrderRestrictions, "2");
+    object.addFieldValue(FIELD::OrderRestrictions, "3");
+}
 } // namespace
 
 TEST_CASE("DataDictionaryTests")
@@ -629,39 +650,26 @@ TEST_CASE("DataDictionaryTests")
 
     SECTION("checkValue")
     {
+        defineOrderValues(object);
+
         FIX40::NewOrderSingle message;
         message.setField(OrdType('1'));
-        object.validate(message);
+        CHECK_NOTHROW(object.validate(message));
 
         message.setField(OrdType('2'));
-        object.validate(message);
+        CHECK_THROWS_AS(object.validate(message), IncorrectTagValue);
 
         message.setField(OrdType('1'));
         message.setField(OrderRestrictions("1 2 3"));
-        object.validate(message);
+        CHECK_NOTHROW(object.validate(message));
 
         message.setField(OrderRestrictions("1 4 3"));
-        CHECK_NOTHROW(object.validate(message));
+        CHECK_THROWS_AS(object.validate(message), IncorrectTagValue);
     }
 
     SECTION("checkValue_IncorrectTagValue")
     {
-        object.setVersion(BeginString_FIX40);
-        object.addField(FIELD::BeginString);
-        object.addField(FIELD::BodyLength);
-        object.addField(FIELD::MsgType);
-        object.addField(FIELD::CheckSum);
-        object.addField(FIELD::OrdType);
-        object.addField(FIELD::OrderRestrictions);
-        object.addMsgType(MsgType_NewOrderSingle);
-        object.addMsgField(MsgType_NewOrderSingle, FIELD::OrdType);
-        object.addMsgField(MsgType_NewOrderSingle, FIELD::OrderRestrictions);
-        object.addFieldType(FIELD::OrdType, TYPE::Char);
-        object.addFieldValue(FIELD::OrdType, "1");
-        object.addFieldType(FIELD::OrderRestrictions, TYPE::MultipleValueString);
-        object.addFieldValue(FIELD::OrderRestrictions, "1");
-        object.addFieldValue(FIELD::OrderRestrictions, "2");
-        object.addFieldValue(FIELD::OrderRestrictions, "3");
+        defineOrderValues(object);
 
         FIX40::NewOrderSingle message;
         message.setField(FIELD::OrderRestrictions, "Incorrect");

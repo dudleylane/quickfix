@@ -193,12 +193,39 @@ class MessageTestCase < Test::Unit::TestCase
 		group.setField(Quickfix::MsgDirection.new('1'))
 		message.addGroup(group)
 		message.getTrailer().setField(Quickfix::CheckSum.new(132))
+
+		expected = <<XML.chomp
+<message>
+  <header>
+    <field name="BeginString" number="8"><![CDATA[FIX.4.2]]></field>
+    <field name="MsgType" number="35" enum="Logon"><![CDATA[A]]></field>
+    <field name="SenderCompID" number="49"><![CDATA[SENDER]]></field>
+    <field name="TargetCompID" number="56"><![CDATA[TARGET]]></field>
+  </header>
+  <body>
+    <field name="Account" number="1"><![CDATA[ACCOUNT]]></field>
+    <field name="ClOrdID" number="11"><![CDATA[CLORDID]]></field>
+    <field name="IDSource" number="22" enum="CUSIP"><![CDATA[1]]></field>
+    <field name="NoMsgTypes" number="384"><![CDATA[2]]></field>
+    <group>
+      <field name="RefMsgType" number="372"><![CDATA[A]]></field>
+      <field name="MsgDirection" number="385"><![CDATA[0]]></field>
+    </group>
+    <group>
+      <field name="RefMsgType" number="372"><![CDATA[0]]></field>
+      <field name="MsgDirection" number="385"><![CDATA[1]]></field>
+    </group>
+  </body>
+  <trailer>
+    <field name="CheckSum" number="10"><![CDATA[132]]></field>
+  </trailer>
+</message>
+XML
+		assert_equal( expected, message.toXML() )
 	end
 
-	# skip test for now
 	def test_reverseRoute
-		return
-		header = Quickfix::FieldMap.new
+		header = Quickfix::Header.new
 		beginString = Quickfix::BeginString.new( "FIX.4.2" )
 		senderCompID = Quickfix::SenderCompID.new( "SenderCompID" )
 		targetCompID = Quickfix::TargetCompID.new( "TargetCompID" )
@@ -315,7 +342,7 @@ class MessageTestCase < Test::Unit::TestCase
 		assert( !@object.hasGroup(2, group) )
 		assert( !@object.hasGroup(3, group) )
 		assert_equal( 0, @object.groupCount(Quickfix::NoOrders.field) )
-		!@object.isSetField( noOrders )
+		assert( !@object.isSetField( noOrders ) )
 	end
 
 	def test_replaceGroup
