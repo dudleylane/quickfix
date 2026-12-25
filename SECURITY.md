@@ -26,5 +26,7 @@ worked out there, and the advisory is published together with the fix.
 ## Supported versions
 
 Fixes go to `master` and the next release; there are no maintenance branches. Untagged builds of
-`master` should be replaced by a release. Published advisories are listed under
+`master` should be replaced by a release. README's [Versions](README.md#versions) says how to see
+which release a build is, and what the numbers in older advisories mean. Published advisories are
+listed under
 [Security advisories](https://github.com/dudleylane/quickfix/security/advisories).
