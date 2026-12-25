@@ -106,8 +106,8 @@ run_part() {
         # optimization changes -- #226's GIL guard, whose destructor runs while CPython's thread exit unwinds through
         # it -- so a Debug-only run cannot see a module that fails only optimized. test-python3.sh *prepends* lib/ to
         # LD_LIBRARY_PATH rather than assigning it -- the job env already points it at gcc-toolset-15's lib64, which
-        # libquickfix.so needs at load time as well -- so each leg tests its own build. CI runs the script rather
-        # than inline commands so that the documented way to run these tests cannot rot unnoticed again (#23).
+        # libdudleylane-quickfix.so needs at load time as well -- so each leg tests its own build. CI runs the script
+        # rather than inline commands so that the documented way to run these tests cannot rot unnoticed again (#23).
         cd src/python
         ../../test/isolate.sh ./test-python3.sh
         ;;
@@ -175,7 +175,7 @@ run_part() {
         AT="ruby -I ../src/ruby ../src/at.rb" ./isolate.sh ./runat.sh 54321
         ;;
     examples)
-        # Nothing ran the examples, and running them by hand before 22.0.0 found #100, #101 and #103 (#114). Each
+        # Nothing ran the examples, and running them by hand before 4.0.0 found #100, #101 and #103 (#114). Each
         # acceptor example -- the executor in C++, over TLS on both transports, through Python and Ruby, and
         # ordermatch -- with tradeclient sending an order per FIX version it serves. Each case runs in a fresh copy of
         # bin/cfg. Debug's lanes, where both bindings are built.

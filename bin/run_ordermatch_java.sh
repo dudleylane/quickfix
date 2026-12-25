@@ -1,6 +1,6 @@
 #!/bin/sh
 # ordermatch in Java. Needs a build with -DHAVE_JAVA=ON: quickfix.jar and libquickfixjava from lib/java,
-# libquickfix from lib/, as in src/java/test-java.sh. The example is compiled first, into lib/java/examples.
+# libdudleylane-quickfix from lib/, as in src/java/test-java.sh. The example is compiled first, into lib/java/examples.
 cd "$(dirname "$0")" || exit 1
 root=$(cd .. && pwd)
 lib="$root/lib/java"

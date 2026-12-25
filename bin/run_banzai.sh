@@ -1,6 +1,6 @@
 #!/bin/sh
 # Banzai, the Java trading client with a window. Needs a display and a build with -DHAVE_JAVA=ON:
-# quickfix.jar and libquickfixjava from lib/java, libquickfix from lib/, as in src/java/test-java.sh.
+# quickfix.jar and libquickfixjava from lib/java, libdudleylane-quickfix from lib/, as in src/java/test-java.sh.
 # The example is compiled first, into lib/java/examples. Trade with run_ordermatch.sh or
 # run_ordermatch_java.sh, or an executor.
 cd "$(dirname "$0")" || exit 1
