@@ -1,5 +1,5 @@
 #!/bin/sh
-# Needs a build with -DHAVE_PYTHON3=ON: _quickfix.so and libquickfix come from
+# Needs a build with -DHAVE_PYTHON3=ON: _quickfix.so and libdudleylane-quickfix come from
 # lib/, quickfix.py from src/python, as in src/python/test-python3.sh.
 cd "$(dirname "$0")" || exit 1
 root=$(cd .. && pwd)
