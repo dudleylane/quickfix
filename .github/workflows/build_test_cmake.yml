@@ -103,7 +103,7 @@ jobs:
         # covering for it.
         #
         # Needs rubygem-test-unit on the runner -- Ruby 3.3 no longer bundles
-        # test/unit. libquickfix comes from lib/, which the Build step fills.
+        # test/unit. libdudleylane-quickfix comes from lib/, which the Build step fills.
         #
         # The suite runs through test.sh, not an inline command, for the same
         # reason: a script nothing runs rots, and this one had pointed at the
@@ -202,7 +202,7 @@ jobs:
 
           # Exiting 0 is not the check: confirm the backends were really linked
           # in, rather than the options having been silently ignored.
-          lib=$(find build-db/out -name 'libquickfix.so.*' -type f | head -1)
+          lib=$(find build-db/out -name 'libdudleylane-quickfix.so.*' -type f | head -1)
           for want in libmariadb libpq libodbc; do
             ldd "$lib" | grep -q "$want" \
               || { echo "::error::$want is not linked into $lib"; exit 1; }
@@ -231,7 +231,7 @@ jobs:
         # Debug-only because lib/_quickfix.so exists only there: HAVE_PYTHON3 is
         # ON in Debug and OFF in Release. test-python3.sh *prepends* lib/ to
         # LD_LIBRARY_PATH rather than assigning it -- the job env already points
-        # it at gcc-toolset-15's lib64, which libquickfix.so needs at load
+        # it at gcc-toolset-15's lib64, which libdudleylane-quickfix.so needs at load
         # time as well. CI runs the script rather than inline commands so that
         # the documented way to run these tests cannot rot unnoticed again (#23).
         if: matrix.configuration == 'Debug'

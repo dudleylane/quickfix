@@ -86,22 +86,22 @@ target_link_libraries(myapp quickfix)
     <h2>Linking</h2>
     <p>Link against QuickFIX and required system libraries:</p>
     <pre class='fragment'>
-g++ -std=c++17 myapp.cpp -o myapp -lquickfix -lpthread
+g++ -std=c++17 myapp.cpp -o myapp -ldudleylane-quickfix -lpthread
 </pre>
 
     <h3>With SSL Support</h3>
     <pre class='fragment'>
-g++ -std=c++17 myapp.cpp -o myapp -lquickfix -lpthread -lssl -lcrypto
+g++ -std=c++17 myapp.cpp -o myapp -ldudleylane-quickfix -lpthread -lssl -lcrypto
 </pre>
 
     <h3>With MySQL Support</h3>
     <pre class='fragment'>
-g++ -std=c++17 myapp.cpp -o myapp -lquickfix -lpthread $(mysql_config --libs)
+g++ -std=c++17 myapp.cpp -o myapp -ldudleylane-quickfix -lpthread $(mysql_config --libs)
 </pre>
 
     <h3>With PostgreSQL Support</h3>
     <pre class='fragment'>
-g++ -std=c++17 myapp.cpp -o myapp -lquickfix -lpthread -lpq
+g++ -std=c++17 myapp.cpp -o myapp -ldudleylane-quickfix -lpthread -lpq
 </pre>
 
     <h2>Platform-Specific Notes</h2>
@@ -109,7 +109,7 @@ g++ -std=c++17 myapp.cpp -o myapp -lquickfix -lpthread -lpq
     <h3>macOS</h3>
     <p>On macOS, use the system Clang compiler:</p>
     <pre class='fragment'>
-clang++ -std=c++17 myapp.cpp -o myapp -lquickfix -lpthread
+clang++ -std=c++17 myapp.cpp -o myapp -ldudleylane-quickfix -lpthread
 </pre>
 
     <h2>Linker Order</h2>
