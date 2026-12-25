@@ -4,6 +4,14 @@
 
 A correctness-hardened fork of [QuickFIX](https://github.com/quickfix/quickfix), the open-source [FIX protocol](http://www.fixprotocol.org/) engine. Supports FIX 4.0 through 5.0 SP2, including FIXT 1.1.
 
+## Versions
+
+Releases are named `dudleylane-quickfix` and numbered from 1: the tag of 5.0.0 is `v5.0.0`, and its library is `libdudleylane-quickfix.so.5.0.0`. Until December 2026 the numbers were 18 higher and the library was `libquickfix` (#330). v5.0.0 was v23.0.0, v4.3.0 was v22.3.0 and v1.0.0 was v19.0.0; v18.0.0 and v18.0.1, from before 1.0.0, are v0.0.0 and v0.0.1. The twelve releases of that time are published again under the new names: each tag is the commit released then plus one that changes only names and numbers.
+
+A program built against `libquickfix` goes on loading it, without any later fix, until it is built again. To see what a build is, look for `DUDLEYLANE_QUICKFIX_VERSION` in its `quickfix/QuickFIXVersion.h`. It is the version as one number, 50100 for 5.1.0. A header without it is from before the change, and `#if DUDLEYLANE_QUICKFIX_VERSION >= 50100` is false there, as it should be. Don't compare `QUICKFIX_VERSION_MAJOR`: it is up to 23 in those headers and not a number in the new ones.
+
+A clone from before the change still has the old tags, and a tool that picks the highest one finds v23.0.0. `git fetch --prune --prune-tags origin` removes them, along with any other tag that is not on GitHub.
+
 ## Changes from upstream
 
 This fork applies the following fixes and improvements over [quickfix/quickfix](https://github.com/quickfix/quickfix). It no longer merges from upstream (see [Upstream](#upstream)), so check a hand-ported upstream fix against this list: a port into a file changed here can quietly undo one of these changes.
@@ -151,12 +159,12 @@ remains in git history.
 - **CMake 3.31**: Minimum version raised from 3.5
 - **Conditional compilation**: MySQL, PostgreSQL, ODBC sources now conditionally compiled (matching SSL pattern) — no longer requires database headers when features are disabled
 - **TBB allocator**: New `ENABLE_TBB_ALLOCATOR` CMake option with automatic `tbbmalloc` link dependency; the choice is recorded in the installed `QuickFIXBuildConfig.h`, so a consumer compiles against the library's allocator (`3a112309`)
-- **Package files**: `cmake --install` ships a CMake package config (`quickfix::quickfix`) and `quickfix.pc` (`a19da887`)
+- **Package files**: `cmake --install` ships a CMake package config (`quickfix::quickfix`) and a pkg-config file, `dudleylane-quickfix.pc` (`a19da887`)
 - **HAVE_ODBC**: Moved from `add_definitions()` to `cmake_config.h.in` for consistency with MySQL/PostgreSQL
 - **Removed**: Dead AIX/Solaris platform code, duplicate `configure_file` call
 - **Generated code**: `spec/generate.sh` reproduces the checked-in tree (`d0214a62`), and the generated `FixFields.h` and `FixFieldNumbers.h` restore a caller's `ReplaceText` macro instead of losing it (`52d7a4f7`)
 - **Bindings**: the Python and Ruby bindings build again from the current headers, and CI builds and tests both (`4cb3d655`, `68bb468f`, `d0ff75c7`, `96abec8a`)
-- **Soname `libquickfix.so.22`**: the fork has changed the layout of exported classes (`FieldBase`, `Message`), so a binary built against upstream must not load this library. 19.0.0 changed the layout of `Parser`, `Session` and the connection classes again, 20.0.0 that of `Acceptor` and the threaded acceptors, and 21.0.0 changed no layout but the callback contract (`toApp` and `toAdmin` no longer see `MsgSeqNum`, #73), and 22.0.0 no layout but what `message_order` stores, which its inline comparison reads (#86), so a binary built against an earlier major must be rebuilt. Upstream's CMake build uses 17 and its autotools build `libquickfix.so.18`, which collided with this fork's 18.x where both were installed (#51); 19 and later no longer do. 18 also covered the untagged series before the first release, v18.0.0; from v18.0.0 on, any layout change to an exported class, or a change to the callback contract, bumps the major version in `project()` (top-level `CMakeLists.txt`), the one place the version is set — the soname, `QuickFIXVersion.h` and the Python module all take it from there
+- **Library `libdudleylane-quickfix.so.4`**: the fork has changed the layout of exported classes (`FieldBase`, `Message`), so a binary built against upstream must not load this library. Upstream's is `libquickfix.so`, and so was this one until #330, with sonames from 18 on. Upstream's autotools build uses `libquickfix.so.18` too, and where both were installed, a program could load the wrong one (#51). 1.0.0 changed the layout of `Parser`, `Session` and the connection classes again, 2.0.0 that of `Acceptor` and the threaded acceptors, and 3.0.0 changed no layout but the callback contract (`toApp` and `toAdmin` no longer see `MsgSeqNum`, #73), and 4.0.0 no layout but what `message_order` stores, which its inline comparison reads (#86), so a binary built against an earlier major must be rebuilt. Any layout change to an exported class, or a change to the callback contract, bumps the major version in `project()` (top-level `CMakeLists.txt`), the one place the version is set — the soname, `QuickFIXVersion.h` and the Python module all take it from there
 
 ## Supported Platforms
 
@@ -220,12 +228,12 @@ Programs built against the installed headers get the matching allocator from the
 `cmake --install` ships a CMake package and a pkg-config file. The headers need C++23.
 
 ```cmake
-find_package(quickfix 21 CONFIG REQUIRED)   # any 21.x: the major version is the soname
+find_package(quickfix 4 CONFIG REQUIRED)   # any 4.x: the major version is the soname
 target_link_libraries(app PRIVATE quickfix::quickfix)
 ```
 
 ```bash
-g++ -std=c++23 app.cpp $(pkg-config --cflags --libs quickfix)
+g++ -std=c++23 app.cpp $(pkg-config --cflags --libs dudleylane-quickfix)
 ```
 
 A project that adds this tree with `add_subdirectory` or `FetchContent` links `quickfix::quickfix`
