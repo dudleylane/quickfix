@@ -110,6 +110,7 @@ QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromApp)
 // (#256), is released (QuickfixRunning, below).
 %exception FIX::Initiator::block
 {
+  spawnerForRun();
   QuickfixCaught caught;
   if(tryRubyException([&]() mutable
   {
@@ -140,6 +141,7 @@ QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromApp)
 
 %exception FIX::Acceptor::block
 {
+  spawnerForRun();
   QuickfixCaught caught;
   if(tryRubyException([&]() mutable
   {
@@ -248,6 +250,7 @@ QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromApp)
 // and leaves the pin as it was.
 %exception FIX::Initiator::poll
 {
+  spawnerForRun();
   QuickfixCaught caught;
   if(tryRubyException([&]() mutable
   {
@@ -274,6 +277,7 @@ QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromApp)
 
 %exception FIX::Acceptor::poll
 {
+  spawnerForRun();
   QuickfixCaught caught;
   if(tryRubyException([&]() mutable
   {
@@ -352,10 +356,12 @@ QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromApp)
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <set>
 #include <thread>
 #include <vector>
 #include <cstdio>
+#include <pthread.h>
 #include <unistd.h>
 
 // Exported by libruby, but declared only in its internal headers.
@@ -1087,22 +1093,62 @@ VALUE spawnerEnded(VALUE)
 VALUE spawnerMain(void *) { return rb_ensure(spawnerLoop, Qnil, spawnerEnded, Qnil); }
 
 VALUE g_spawnerThread = Qnil;
+// Whether an adapter has asked for the spawner, in this process or in one it was forked from.
+bool g_spawnerWanted = false;
 
 // Called with the GVL, which serialises it.
 void startSpawner()
 {
+  g_spawnerWanted = true;
   if (g_spawnerThread != Qnil)
   {
     return;
   }
+  static bool registered = false;
+  if (!registered)
+  {
+    rb_gc_register_address(&g_spawnerThread);
+    registered = true;
+  }
   g_spawnerThread = rb_thread_create(spawnerMain, 0);
-  rb_gc_register_address(&g_spawnerThread);
   {
     std::lock_guard<std::mutex> lock(g_dispatchMutex);
     g_spawnerRunning = true;
   }
   rb_funcall(g_spawnerThread, rb_intern("name="), 1, rb_str_new_cstr("quickfix spawner"));
 }
+
+// With the GVL, first in the wrapper of each call that runs a transport, where a raise leaves nothing to unwind. The
+// transport's adapters may have been made before this process was forked, which began it without a spawner (below).
+void spawnerForRun()
+{
+  if (g_spawnerWanted)
+  {
+    startSpawner();
+  }
+}
+
+// A process made with fork has a copy of all this, but of the threads it tells of only the one that forked. So there it
+// begins afresh: no spawner, until the next adapter is made or the next transport is run, no worker waiting for one,
+// and no engine thread waiting for the callback the forking thread may be running, whose engine calls it now makes
+// itself. As a mere copy it counted the spawner as running: a threaded transport run there waited for it for ever at
+// its first callback (#338), and so did the process at its exit, since destroying g_spawnQueued waits until each
+// thread that waits on it has left (#336). The mutex can have been copied while an engine thread held it, and the queue
+// while one changed it. So none of the three copies is used again, or destroyed: new ones take their places. This runs
+// inside fork(), before Ruby has seen that it is in a new process, so it calls nothing of Ruby's.
+void afterForkInChild()
+{
+  new (&g_dispatchMutex) std::mutex;
+  new (&g_spawnQueued) std::condition_variable;
+  new (&g_spawnQueue) std::deque<Worker *>;
+  g_spawning = nullptr;
+  g_spawnerRunning = false;
+  g_spawnerWoken = false;
+  g_spawnerThread = Qnil;
+  t_spawnerThread = false;
+  t_runningDispatch = nullptr;
+}
+[[maybe_unused]] const int forkHandler = pthread_atfork(nullptr, nullptr, afterForkInChild);
 
 // On the waiting thread, without the GVL: runs a call the worker handed back (#266). A callback the call makes goes
 // back to the worker through this dispatch, which the worker waits on, never reading its engine thread's next callback
