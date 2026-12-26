@@ -3,13 +3,16 @@ package com.dudleylane.quickfix.test;
 import com.dudleylane.quickfix.*;
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.stream.Stream;
 
 /** What the suites share: settings, the transports by name, and an Application that records. */
 final class Fixture {
@@ -26,6 +29,13 @@ final class Fixture {
 
     static String cert(String name) {
         return root().resolve("bin/cfg/certs").resolve(name).toString();
+    }
+
+    /** Deletes a test's directory with everything in it. */
+    static void delete(Path directory) throws IOException {
+        try (Stream<Path> paths = Files.walk(directory)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+        }
     }
 
     interface Probe {

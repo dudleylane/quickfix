@@ -1,5 +1,6 @@
 require 'rbconfig'
 require 'test/unit'
+require 'tmpdir'
 require_relative 'ChildLoadPath'
 
 # The engine holds each Log a LogFactory creates until destroy; the binding keeps the script's Log alive meanwhile
@@ -62,9 +63,13 @@ class ScriptLogFactoryTestCase < Test::Unit::TestCase
 	private
 
 	def child(mode)
+		Dir.mktmpdir { |dir| run_in(dir, mode) }
+	end
+
+	def run_in(dir, mode)
 		reader, writer = IO.pipe
 		pid = Process.spawn(ChildLoadPath.environment, RbConfig.ruby,
-			File.join(__dir__, 'ScriptLogFactoryChild.rb'), mode, out: writer, err: writer)
+			File.join(__dir__, 'ScriptLogFactoryChild.rb'), dir, mode, out: writer, err: writer)
 		writer.close
 		status = nil
 		600.times do

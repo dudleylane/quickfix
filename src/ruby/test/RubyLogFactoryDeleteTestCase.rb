@@ -1,5 +1,6 @@
 require 'rbconfig'
 require 'test/unit'
+require 'tmpdir'
 require_relative 'ChildLoadPath'
 
 # Since #205 a script LogFactory's Log is kept and handed back to destroy by identity, but the C++ director behind it
@@ -42,9 +43,13 @@ class RubyLogFactoryDeleteTestCase < Test::Unit::TestCase
 	private
 
 	def child(mode)
+		Dir.mktmpdir { |dir| run_in(dir, mode) }
+	end
+
+	def run_in(dir, mode)
 		reader, writer = IO.pipe
 		pid = Process.spawn(ChildLoadPath.environment, RbConfig.ruby,
-			File.join(__dir__, 'RubyLogFactoryDeleteChild.rb'), mode, out: writer, err: writer)
+			File.join(__dir__, 'RubyLogFactoryDeleteChild.rb'), dir, mode, out: writer, err: writer)
 		writer.close
 		status = nil
 		1800.times do

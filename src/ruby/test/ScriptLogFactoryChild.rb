@@ -14,10 +14,9 @@
 #                     is made; then close.
 #   frozen_collected: the same, the transport dropped, and its delete made by the GC.
 require 'quickfix_ruby'
-require 'tmpdir'
 require_relative 'TestPorts'
 $stdout.sync = true
-DIR = Dir.mktmpdir
+DIR, MODE = ARGV
 
 class App < Quickfix::Application
   def onCreate(s); end
@@ -100,12 +99,11 @@ end
 
 def quiet; Quickfix::ScreenLogFactory.new(false, false, false); end
 
-mode = ARGV[0]
 puts "module=#{$LOADED_FEATURES.grep(/quickfix\.so$/).first}"
 port = TestPorts.free_port
 mem = Quickfix::MemoryStoreFactory.new
 
-case mode
+case MODE
 when 'drop'
   acc = Quickfix::SocketAcceptor.new(App.new, mem, cfg('acceptor', port, 'ACC', 'CLI'), DroppingLogFactory.new)
   ini = Quickfix::SocketInitiator.new(App.new, mem, cfg('initiator', port, 'CLI', 'ACC'), quiet)

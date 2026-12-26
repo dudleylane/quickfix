@@ -17,7 +17,6 @@
 #                     per-cycle baseline with no director to delete, and (under ASan) no double free.
 require 'quickfix_ruby'
 require 'fiddle'
-require 'tmpdir'
 $stdout.sync = true
 
 LIBC = Fiddle.dlopen(nil)
@@ -65,8 +64,10 @@ class DelegatingLogFactory < Quickfix::LogFactory
   def destroy(log); @inner.destroy(log); end
 end
 
-DIR = Dir.mktmpdir
-PATH = File.join(DIR, 'acc.cfg')
+dir, mode, cycles = ARGV
+cycles = (cycles || '2000').to_i
+
+PATH = File.join(dir, 'acc.cfg')
 File.write(PATH, "[DEFAULT]\nNonStopSession=Y\nUseDataDictionary=N\nConnectionType=acceptor\nSocketAcceptPort=65432\n" +
   "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC1\nTargetCompID=CLI1\n" +
   "[SESSION]\nBeginString=FIX.4.2\nSenderCompID=ACC2\nTargetCompID=CLI2\n")
@@ -74,8 +75,6 @@ MEM = Quickfix::MemoryStoreFactory.new
 APP = App.new
 SETTINGS = Quickfix::SessionSettings.new(PATH)
 
-mode = ARGV[0]
-cycles = (ARGV[1] || '2000').to_i
 puts "module=#{$LOADED_FEATURES.grep(/quickfix\.so$/).first}"
 
 factory = case mode

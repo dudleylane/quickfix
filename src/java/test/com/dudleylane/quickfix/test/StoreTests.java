@@ -25,10 +25,14 @@ public class StoreTests {
 
     public void testFileStore() throws Exception {
         Path directory = Files.createTempDirectory("quickfix-java-store");
-        FileStoreFactory factory = new FileStoreFactory(directory.toString());
-        exercise(factory.create(UtcTimeStamp.now(), new SessionID("FIX.4.2", "A", "B")));
-        try (var files = Files.list(directory)) {
-            Check.isTrue(files.count() > 0, "it wrote its files");
+        try {
+            FileStoreFactory factory = new FileStoreFactory(directory.toString());
+            exercise(factory.create(UtcTimeStamp.now(), new SessionID("FIX.4.2", "A", "B")));
+            try (var files = Files.list(directory)) {
+                Check.isTrue(files.count() > 0, "it wrote its files");
+            }
+        } finally {
+            Fixture.delete(directory);
         }
     }
 }
