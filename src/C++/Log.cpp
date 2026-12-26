@@ -21,9 +21,18 @@
 
 #include "Log.h"
 
+#include <new>
+#include <pthread.h>
+
 namespace FIX
 {
-Mutex ScreenLog::s_mutex;
+// A process made with fork gets a new lock, since a thread it does not have may hold the one it has a copy of (#342).
+// The fork does not wait for that thread, which may be writing to a pipe that nobody reads.
+Mutex ScreenLog::s_mutex = []
+{
+    pthread_atfork(nullptr, nullptr, [] { new (&s_mutex) Mutex; });
+    return Mutex();
+}();
 
 Log *ScreenLogFactory::create()
 {

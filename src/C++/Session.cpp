@@ -25,13 +25,30 @@
 #include <algorithm>
 #include <iostream>
 #include <mutex>
+#include <new>
+#include <pthread.h>
 
 namespace FIX
 {
 Session::Sessions Session::s_sessions;
 Session::SessionIDs Session::s_sessionIDs;
 Session::Sessions Session::s_registered;
-std::shared_mutex Session::s_mutex;
+
+// A process made with fork has a copy of this lock, but not the threads that held it, so there it would stay locked for
+// good (#342). A fork therefore holds it, shared, so that no change to the maps is copied half done, and the new
+// process puts a new one in place of the copy, which also counts the reads of the other threads. It gives the copy back
+// first, or ThreadSanitizer would take the new lock for one still held. This is registered here because a member's
+// initialiser may name it.
+std::shared_mutex Session::s_mutex = []
+{
+    pthread_atfork([] { s_mutex.lock_shared(); }, [] { s_mutex.unlock_shared(); },
+                   []
+                   {
+                       s_mutex.unlock_shared();
+                       new (&s_mutex) std::shared_mutex;
+                   });
+    return std::shared_mutex();
+}();
 
 #define LOGEX(method)                                                                                                  \
     try                                                                                                                \

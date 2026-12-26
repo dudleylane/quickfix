@@ -113,6 +113,8 @@
 
 #if (HAVE_SSL > 0)
 
+#include <new>
+#include <pthread.h>
 #include <vector>
 
 #include "Mutex.h"
@@ -320,8 +322,17 @@ DH *ssl_callback_TmpDH(SSL *ssl, int exportvar, int keylen)
 }
 #endif
 
-/* Mutex to protect ssl init and terminate */
+/* Mutex to protect ssl init and terminate. A fork holds it, so that neither the count below nor OpenSSL's start is
+ * copied half done. The new process gets a new one: glibc refuses to unlock the copy, which another process's thread
+ * locked, but the call tells ThreadSanitizer that it is no longer held (#342). */
 static Mutex ssl_mutex;
+[[maybe_unused]] static const int ssl_fork_handlers =
+    pthread_atfork([] { ssl_mutex.lock(); }, [] { ssl_mutex.unlock(); },
+                   []
+                   {
+                       ssl_mutex.unlock();
+                       new (&ssl_mutex) Mutex;
+                   });
 /* Reference count of ssl users. Should always call ssl_init/ssl_term */
 static int ssl_users = 0;
 static int ssl_initialized = 0;

@@ -16,6 +16,7 @@ if (QUICKFIX_TESTS)
   ${PROJECT_SOURCE_DIR}/src/C++/test/FileStoreFactoryTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/FileStoreTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/FileUtilitiesTestCase.cpp
+  ${PROJECT_SOURCE_DIR}/src/C++/test/ForkTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/GroupTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/HostDetailsProviderTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/HttpMessageTestCase.cpp
@@ -52,6 +53,7 @@ if (QUICKFIX_TESTS)
   ${PROJECT_SOURCE_DIR}/src/C++/test/StopDuringStartTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/StringUtilitiesTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/TestHelper.cpp
+  ${PROJECT_SOURCE_DIR}/src/C++/test/TestLocks.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/TestPortsTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/ThreadedTransportTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/TimeRangeTestCase.cpp

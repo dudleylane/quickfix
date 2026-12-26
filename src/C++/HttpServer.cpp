@@ -24,9 +24,25 @@
 #include "Settings.h"
 #include "Utility.h"
 
+#include <new>
+#include <pthread.h>
+
 namespace FIX
 {
-Mutex HttpServer::s_mutex;
+// A process made with fork gets a new lock, since a thread it does not have may hold the one it has a copy of, and no
+// server, since it does not have the thread that runs that one either (#342). The fork does not wait for the lock: its
+// holder may be waiting for the server's thread, which can be in a callback of the application's.
+Mutex HttpServer::s_mutex = []
+{
+    pthread_atfork(nullptr, nullptr,
+                   []
+                   {
+                       new (&s_mutex) Mutex;
+                       s_count = 0;
+                       s_pServer = nullptr;
+                   });
+    return Mutex();
+}();
 int HttpServer::s_count = 0;
 HttpServer *HttpServer::s_pServer = 0;
 
