@@ -25,7 +25,7 @@
 #include <fix42/NewOrderSingle.h>
 
 #include <functional>
-#include <limits.h>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -40,6 +40,37 @@ inline void checkNumbers(const MessageStore &store, SEQNUM sender, SEQNUM target
     CHECK(store.getNextSenderMsgSeqNum() == sender);
     CHECK(store.getNextTargetMsgSeqNum() == target);
     CHECK(UtcTimeStampConvertor::convert(store.getCreationTime()) == UtcTimeStampConvertor::convert(created));
+}
+
+// What one store of a session writes, its other stores read: one that opens later, and one that was open all along, as
+// a standby's is, when it refreshes. The open one's session was just reset.
+inline void checkAnotherStoreReadsTheNumbers(MessageStoreFactory &factory, const SessionID &sessionID,
+                                             MessageStore &open)
+{
+    const SEQNUM max = std::numeric_limits<SEQNUM>::max();
+    const UtcTimeStamp before = open.getCreationTime();
+    UtcTimeStamp later = before;
+    later += 3600;
+
+    MessageStore *writer = factory.create(UtcTimeStamp::now(), sessionID);
+    writer->reset(later);
+    writer->setNextSenderMsgSeqNum(max - 1);
+    writer->setNextTargetMsgSeqNum(max);
+    factory.destroy(writer);
+
+    SECTION("reload")
+    {
+        MessageStore *reopened = factory.create(UtcTimeStamp::now(), sessionID);
+        checkNumbers(*reopened, max - 1, max, later);
+        factory.destroy(reopened);
+    }
+
+    SECTION("refresh")
+    {
+        checkNumbers(open, 1, 1, before);
+        open.refresh();
+        checkNumbers(open, max - 1, max, later);
+    }
 }
 
 // Every byte, and quotes and backslashes next to each other and last, come back as they were stored. A statement holds
@@ -253,18 +284,3 @@ inline void checkAFailedResetKeepsTheNumbers(MessageStore &store, const std::fun
     CHECK(first + uint64_t(1) == object->getNextSenderMsgSeqNum());                                                    \
     object->incrNextTargetMsgSeqNum();                                                                                 \
     CHECK(second + uint64_t(1) == object->getNextTargetMsgSeqNum());
-
-#define SET_SEQUENCE_NUMBERS                                                                                           \
-    object->setNextSenderMsgSeqNum(std::numeric_limits<uint64_t>::max() - uint64_t(1));                                \
-    object->setNextTargetMsgSeqNum(std::numeric_limits<uint64_t>::max());
-
-// use same session from previous test
-#define CHECK_MESSAGE_STORE_RELOAD                                                                                     \
-    CHECK(std::numeric_limits<uint64_t>::max() - uint64_t(1) == object->getNextSenderMsgSeqNum());                     \
-    CHECK(std::numeric_limits<uint64_t>::max() == object->getNextTargetMsgSeqNum());
-
-// use same session from previous test
-#define CHECK_MESSAGE_STORE_REFRESH                                                                                    \
-    object->refresh();                                                                                                 \
-    CHECK(std::numeric_limits<uint64_t>::max() - uint64_t(1) == object->getNextSenderMsgSeqNum());                     \
-    CHECK(std::numeric_limits<uint64_t>::max() == object->getNextTargetMsgSeqNum());

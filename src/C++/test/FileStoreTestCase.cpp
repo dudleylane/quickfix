@@ -47,103 +47,62 @@ using namespace FIX;
 
 struct fileStoreFixture
 {
-    fileStoreFixture(bool resetBefore, bool reset) : factory("store")
+    fileStoreFixture()
+        : factory("store"), sessionID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST"))
     {
-        if (resetBefore)
-        {
-            deleteSession("SETGET", "TEST");
-        }
-
-        SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST"));
-
+        deleteSession("SETGET", "TEST");
         object = factory.create(UtcTimeStamp::now(), sessionID);
-
-        this->resetAfter = reset;
     }
 
     ~fileStoreFixture()
     {
         factory.destroy(object);
-
-        if (resetAfter)
-        {
-            deleteSession("SETGET", "TEST");
-        }
+        deleteSession("SETGET", "TEST");
     }
 
     FileStoreFactory factory;
+    const SessionID sessionID;
     MessageStore *object;
-    bool resetAfter;
 };
 
-struct resetBeforeFileStoreFixture : fileStoreFixture
+struct qualifiedFileStoreFixture : fileStoreFixture
 {
-    resetBeforeFileStoreFixture() : fileStoreFixture(true, false) {}
-};
-
-struct resetAfterFileStoreFixture : fileStoreFixture
-{
-    resetAfterFileStoreFixture() : fileStoreFixture(false, true) {}
-};
-
-struct resetBeforeAndAfterFileStoreFixture : fileStoreFixture
-{
-    resetBeforeAndAfterFileStoreFixture() : fileStoreFixture(true, true) {}
-};
-
-struct noResetFileStoreFixture : fileStoreFixture
-{
-    noResetFileStoreFixture() : fileStoreFixture(false, false) {}
-};
-
-struct resetBeforeAndAfterWithTestFileManager : resetBeforeAndAfterFileStoreFixture
-{
-    resetBeforeAndAfterWithTestFileManager() : resetBeforeAndAfterFileStoreFixture()
+    qualifiedFileStoreFixture()
     {
         factory.destroy(object);
+        deleteSession("SETGET", "TEST-Test");
 
-        SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST"), "Test");
-
-        object = new FileStore(UtcTimeStamp::now(), "store", sessionID);
+        const SessionID qualifiedID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST"), "Test");
+        object = new FileStore(UtcTimeStamp::now(), "store", qualifiedID);
     }
+
+    ~qualifiedFileStoreFixture() { deleteSession("SETGET", "TEST-Test"); }
 };
 
-TEST_CASE_METHOD(resetBeforeFileStoreFixture,
-                 "resetFileStoreTests"){SECTION("setGet"){CHECK_MESSAGE_STORE_SET_GET}
-
-                                        SECTION("getRangeWhereverItBegins"){CHECK_MESSAGE_STORE_GET_RANGE}
-
-                                        SECTION("setGetUint64"){CHECK_MESSAGE_STORE_SET_GET_UINT64}
-
-                                        SECTION("setGetWithQuote"){CHECK_MESSAGE_STORE_SET_GET_WITH_QUOTE}
-
-                                        SECTION("other"){CHECK_MESSAGE_STORE_OTHER}
-
-                                        SECTION("otherUint64"){CHECK_MESSAGE_STORE_OTHER_UINT64}
-
-                                        SET_SEQUENCE_NUMBERS}
-
-TEST_CASE_METHOD(noResetFileStoreFixture, "noResetFileStoreTests")
+TEST_CASE_METHOD(fileStoreFixture, "resetFileStoreTests")
 {
-    SECTION("reload"){CHECK_MESSAGE_STORE_RELOAD}
+    SECTION("setGet"){CHECK_MESSAGE_STORE_SET_GET}
 
-    SECTION("refresh")
+    SECTION("getRangeWhereverItBegins"){CHECK_MESSAGE_STORE_GET_RANGE}
+
+    SECTION("setGetUint64"){CHECK_MESSAGE_STORE_SET_GET_UINT64}
+
+    SECTION("setGetWithQuote"){CHECK_MESSAGE_STORE_SET_GET_WITH_QUOTE}
+
+    SECTION("other"){CHECK_MESSAGE_STORE_OTHER}
+
+    SECTION("otherUint64")
     {
-        CHECK_MESSAGE_STORE_RELOAD
+        CHECK_MESSAGE_STORE_OTHER_UINT64
     }
 }
 
-TEST_CASE_METHOD(noResetFileStoreFixture, "FileStoreTests_3")
+TEST_CASE_METHOD(fileStoreFixture, "FileStoreNumbersTests")
 {
-    SECTION("refresh") { CHECK_MESSAGE_STORE_REFRESH }
+    checkAnotherStoreReadsTheNumbers(factory, sessionID, *object);
 }
 
-TEST_CASE_METHOD(resetAfterFileStoreFixture, "FileStoreTests_4")
-{
-    SECTION("reload") { CHECK_MESSAGE_STORE_RELOAD }
-}
-
-TEST_CASE_METHOD(resetBeforeAndAfterFileStoreFixture, "FileStoreTests_5")
+TEST_CASE_METHOD(fileStoreFixture, "FileStoreTests_5")
 {
     SECTION("FileStore_refresh_reset")
     {
@@ -164,7 +123,7 @@ TEST_CASE_METHOD(resetBeforeAndAfterFileStoreFixture, "FileStoreTests_5")
     }
 }
 
-TEST_CASE_METHOD(resetBeforeAndAfterWithTestFileManager, "FileStoreTests_6")
+TEST_CASE_METHOD(qualifiedFileStoreFixture, "FileStoreTests_6")
 {
     SECTION("Refresh_DeleteFileStartup_NoException")
     {
@@ -201,7 +160,6 @@ TEST_CASE_METHOD(resetBeforeAndAfterWithTestFileManager, "FileStoreTests_6")
 
     SECTION("FileStoreFactory_FileStoreFromDictionary")
     {
-        SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST"));
         Dictionary dictionary;
         dictionary.setString("ConnectionType", "acceptor");
         dictionary.setString("FileStorePath", "store");

@@ -31,10 +31,10 @@ using namespace FIX;
 
 struct odbcStoreFixture
 {
-    odbcStoreFixture(bool reset) : factory(TestSettings::sessionSettings.get())
+    odbcStoreFixture()
+        : factory(TestSettings::sessionSettings.get()),
+          sessionID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST"))
     {
-        SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST"));
-
         try
         {
             object = factory.create(UtcTimeStamp::now(), sessionID);
@@ -45,49 +45,37 @@ struct odbcStoreFixture
             throw;
         }
 
-        if (reset)
-        {
-            object->reset(UtcTimeStamp::now());
-        }
-
-        this->resetAfter = reset;
+        object->reset(UtcTimeStamp::now());
     }
 
     ~odbcStoreFixture() { factory.destroy(object); }
 
     OdbcStoreFactory factory;
+    const SessionID sessionID;
     MessageStore *object;
-    bool resetAfter;
 };
 
-struct noResetOdbcStoreFixture : odbcStoreFixture
+TEST_CASE_METHOD(odbcStoreFixture, "resetOdbcStoreTests")
 {
-    noResetOdbcStoreFixture() : odbcStoreFixture(false) {}
-};
+    SECTION("setGet"){CHECK_MESSAGE_STORE_SET_GET}
 
-struct resetOdbcStoreFixture : odbcStoreFixture
-{
-    resetOdbcStoreFixture() : odbcStoreFixture(true) {}
-};
+    SECTION("getRangeWhereverItBegins"){CHECK_MESSAGE_STORE_GET_RANGE}
 
-TEST_CASE_METHOD(resetOdbcStoreFixture,
-                 "resetOdbcStoreTests"){SECTION("setGet"){CHECK_MESSAGE_STORE_SET_GET}
+    SECTION("setGetWithQuote"){CHECK_MESSAGE_STORE_SET_GET_WITH_QUOTE}
 
-                                        SECTION("getRangeWhereverItBegins"){CHECK_MESSAGE_STORE_GET_RANGE}
+    SECTION("setTwiceWithQuote"){CHECK_MESSAGE_STORE_SET_TWICE_WITH_QUOTE}
 
-                                        SECTION("setGetWithQuote"){CHECK_MESSAGE_STORE_SET_GET_WITH_QUOTE}
+    SECTION("setGetUint64"){CHECK_MESSAGE_STORE_SET_GET_UINT64}
 
-                                        SECTION("setTwiceWithQuote"){CHECK_MESSAGE_STORE_SET_TWICE_WITH_QUOTE}
+    SECTION("other"){CHECK_MESSAGE_STORE_OTHER}
 
-                                        SECTION("setGetUint64"){CHECK_MESSAGE_STORE_SET_GET_UINT64}
+    SECTION("otherUint64")
+    {
+        CHECK_MESSAGE_STORE_OTHER_UINT64
+    }
+}
 
-                                        SECTION("other"){CHECK_MESSAGE_STORE_OTHER}
-
-                                        SECTION("otherUint64"){CHECK_MESSAGE_STORE_OTHER_UINT64}
-
-                                        SET_SEQUENCE_NUMBERS}
-
-TEST_CASE_METHOD(resetOdbcStoreFixture, "OdbcStoreMessageTests")
+TEST_CASE_METHOD(odbcStoreFixture, "OdbcStoreMessageTests")
 {
     std::vector<std::string> messages;
 
@@ -98,7 +86,6 @@ TEST_CASE_METHOD(resetOdbcStoreFixture, "OdbcStoreMessageTests")
                          textColumn.getString(ODBC_STORE_CONNECTION_STRING) +
                              "ConnSettings={CREATE TEMP TABLE messages (LIKE public.messages INCLUDING ALL);"
                              "ALTER TABLE pg_temp.messages ALTER COLUMN message TYPE TEXT};");
-    const SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST"));
 
     SECTION("aMessageOfAnyLengthComesBackWhole")
     {
@@ -318,18 +305,11 @@ TEST_CASE_METHOD(resetOdbcStoreFixture, "OdbcStoreMessageTests")
 
         factory.destroy(qualified);
     }
-
-    SET_SEQUENCE_NUMBERS
 }
 
-TEST_CASE_METHOD(noResetOdbcStoreFixture, "noResetOdbcStoreTests")
+TEST_CASE_METHOD(odbcStoreFixture, "OdbcStoreNumbersTests")
 {
-    SECTION("reload"){CHECK_MESSAGE_STORE_RELOAD}
-
-    SECTION("refresh")
-    {
-        CHECK_MESSAGE_STORE_REFRESH
-    }
+    checkAnotherStoreReadsTheNumbers(factory, sessionID, *object);
 }
 
 #endif

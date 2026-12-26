@@ -31,8 +31,6 @@
 using namespace FIX;
 using namespace FIX42;
 
-static NullStore shared(UtcTimeStamp::now());
-
 TEST_CASE("NullStoreTests")
 {
     SECTION("setGet")
@@ -89,31 +87,38 @@ TEST_CASE("NullStoreTests")
 
     SECTION("other")
     {
-        shared.setNextSenderMsgSeqNum(10);
-        CHECK(10 == shared.getNextSenderMsgSeqNum());
-        shared.setNextTargetMsgSeqNum(20);
-        CHECK(20 == shared.getNextTargetMsgSeqNum());
-        shared.incrNextSenderMsgSeqNum();
-        CHECK(11 == shared.getNextSenderMsgSeqNum());
-        shared.incrNextTargetMsgSeqNum();
-        CHECK(21 == shared.getNextTargetMsgSeqNum());
+        NullStore object(UtcTimeStamp::now());
 
-        shared.setNextSenderMsgSeqNum(5);
-        shared.setNextTargetMsgSeqNum(6);
+        object.setNextSenderMsgSeqNum(10);
+        CHECK(10 == object.getNextSenderMsgSeqNum());
+        object.setNextTargetMsgSeqNum(20);
+        CHECK(20 == object.getNextTargetMsgSeqNum());
+        object.incrNextSenderMsgSeqNum();
+        CHECK(11 == object.getNextSenderMsgSeqNum());
+        object.incrNextTargetMsgSeqNum();
+        CHECK(21 == object.getNextTargetMsgSeqNum());
     }
 
+    // Its numbers are nowhere but in it: the next store starts from 1, and a refresh has nothing to read.
     SECTION("reload")
     {
-        // use same session from previous test
-        CHECK(5 == shared.getNextSenderMsgSeqNum());
-        CHECK(6 == shared.getNextTargetMsgSeqNum());
+        NullStore before(UtcTimeStamp::now());
+        before.setNextSenderMsgSeqNum(5);
+        before.setNextTargetMsgSeqNum(6);
+
+        NullStore object(UtcTimeStamp::now());
+        CHECK(1 == object.getNextSenderMsgSeqNum());
+        CHECK(1 == object.getNextTargetMsgSeqNum());
     }
 
     SECTION("refresh")
     {
-        // use same session from previous test
-        shared.refresh();
-        CHECK(5 == shared.getNextSenderMsgSeqNum());
-        CHECK(6 == shared.getNextTargetMsgSeqNum());
+        NullStore object(UtcTimeStamp::now());
+        object.setNextSenderMsgSeqNum(5);
+        object.setNextTargetMsgSeqNum(6);
+
+        object.refresh();
+        CHECK(5 == object.getNextSenderMsgSeqNum());
+        CHECK(6 == object.getNextTargetMsgSeqNum());
     }
 }

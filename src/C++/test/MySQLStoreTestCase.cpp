@@ -31,10 +31,10 @@ using namespace FIX;
 
 struct mySQLStoreFixture
 {
-    mySQLStoreFixture(bool reset) : factory(TestSettings::sessionSettings.get())
+    mySQLStoreFixture()
+        : factory(TestSettings::sessionSettings.get()),
+          sessionID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST"))
     {
-        SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("SETGET"), TargetCompID("TEST"));
-
         try
         {
             object = factory.create(UtcTimeStamp::now(), sessionID);
@@ -45,59 +45,42 @@ struct mySQLStoreFixture
             throw;
         }
 
-        if (reset)
-        {
-            object->reset(UtcTimeStamp::now());
-        }
-
-        this->resetAfter = reset;
+        object->reset(UtcTimeStamp::now());
     }
 
     ~mySQLStoreFixture() { factory.destroy(object); }
 
     MySQLStoreFactory factory;
+    const SessionID sessionID;
     MessageStore *object;
-    bool resetAfter;
 };
 
-struct noResetMySQLStoreFixture : mySQLStoreFixture
+TEST_CASE_METHOD(mySQLStoreFixture, "resetMySQLStoreTests")
 {
-    noResetMySQLStoreFixture() : mySQLStoreFixture(false) {}
-};
+    SECTION("setGet"){CHECK_MESSAGE_STORE_SET_GET}
 
-struct resetMySQLStoreFixture : mySQLStoreFixture
-{
-    resetMySQLStoreFixture() : mySQLStoreFixture(true) {}
-};
+    SECTION("getRangeWhereverItBegins"){CHECK_MESSAGE_STORE_GET_RANGE}
 
-TEST_CASE_METHOD(resetMySQLStoreFixture,
-                 "resetMySQLStoreTests"){SECTION("setGet"){CHECK_MESSAGE_STORE_SET_GET}
+    SECTION("setGetWithQuote"){CHECK_MESSAGE_STORE_SET_GET_WITH_QUOTE}
 
-                                         SECTION("getRangeWhereverItBegins"){CHECK_MESSAGE_STORE_GET_RANGE}
+    SECTION("setTwiceWithQuote"){CHECK_MESSAGE_STORE_SET_TWICE_WITH_QUOTE}
 
-                                         SECTION("setGetWithQuote"){CHECK_MESSAGE_STORE_SET_GET_WITH_QUOTE}
+    SECTION("setGetUint64"){CHECK_MESSAGE_STORE_SET_GET_UINT64}
 
-                                         SECTION("setTwiceWithQuote"){CHECK_MESSAGE_STORE_SET_TWICE_WITH_QUOTE}
+    SECTION("other"){CHECK_MESSAGE_STORE_OTHER}
 
-                                         SECTION("setGetUint64"){CHECK_MESSAGE_STORE_SET_GET_UINT64}
-
-                                         SECTION("other"){CHECK_MESSAGE_STORE_OTHER}
-
-                                         SECTION("otherUint64"){CHECK_MESSAGE_STORE_OTHER_UINT64}
-
-                                         SET_SEQUENCE_NUMBERS}
-
-TEST_CASE_METHOD(noResetMySQLStoreFixture, "noResetMySQLStoreTests")
-{
-    SECTION("reload"){CHECK_MESSAGE_STORE_RELOAD}
-
-    SECTION("refresh")
+    SECTION("otherUint64")
     {
-        CHECK_MESSAGE_STORE_REFRESH
+        CHECK_MESSAGE_STORE_OTHER_UINT64
     }
 }
 
-TEST_CASE_METHOD(resetMySQLStoreFixture, "MySQLStoreMessageTests")
+TEST_CASE_METHOD(mySQLStoreFixture, "MySQLStoreNumbersTests")
+{
+    checkAnotherStoreReadsTheNumbers(factory, sessionID, *object);
+}
+
+TEST_CASE_METHOD(mySQLStoreFixture, "MySQLStoreMessageTests")
 {
     std::vector<std::string> messages;
 
@@ -278,8 +261,6 @@ TEST_CASE_METHOD(resetMySQLStoreFixture, "MySQLStoreMessageTests")
 
         factory.destroy(qualified);
     }
-
-    SET_SEQUENCE_NUMBERS
 }
 
 #endif
