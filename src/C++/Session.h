@@ -52,6 +52,11 @@ public:
     Session(std::move_only_function<UtcTimeStamp()> timestamper, Application &, MessageStoreFactory &,
             const SessionID &, const DataDictionaryProvider &, const TimeRange &, int heartBtInt,
             LogFactory *pLogFactory);
+    /// The same, for a session that may be non-stop. One that is told so only later, with setIsNonStopSession(), has
+    /// already reset a store from an earlier day here, as a daily session does (#292).
+    Session(std::move_only_function<UtcTimeStamp()> timestamper, Application &, MessageStoreFactory &,
+            const SessionID &, const DataDictionaryProvider &, const TimeRange &, int heartBtInt,
+            LogFactory *pLogFactory, bool isNonStopSession);
     virtual ~Session();
 
     void logon()

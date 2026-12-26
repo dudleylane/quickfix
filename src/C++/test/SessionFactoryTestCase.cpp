@@ -31,8 +31,28 @@
 #include <cstdlib>
 #include <ctime>
 #include <string>
+#include <vector>
 
 using namespace FIX;
+
+namespace
+{
+// Gives each session a store three days old with sequence numbers and a message in it, as a restarted process finds.
+struct EarlierDayStoreFactory : public MessageStoreFactory
+{
+    MessageStore *create(const UtcTimeStamp &now, const SessionID &) override
+    {
+        UtcTimeStamp created = now;
+        created += -3 * 24 * 60 * 60;
+        MessageStore *store = new MemoryStore(created);
+        store->setNextSenderMsgSeqNum(7);
+        store->setNextTargetMsgSeqNum(5);
+        store->set(6, "the last message sent");
+        return store;
+    }
+    void destroy(MessageStore *store) override { delete store; }
+};
+} // namespace
 
 TEST_CASE("SessionFactoryTests")
 {
@@ -87,6 +107,36 @@ TEST_CASE("SessionFactoryTests")
         CHECK_NOTHROW(session = object.create(sessionID, settings));
         CHECK(session->getIsNonStopSession());
         object.destroy(session);
+    }
+
+    // Made before it was told that it is non-stop, a session reset the store of an earlier day, so every restart after
+    // that day began again at MsgSeqNum 1 (#292). A daily session still has to.
+    SECTION("storeFromAnEarlierDay")
+    {
+        for (const bool nonStop : {true, false})
+        {
+            INFO((nonStop ? "non-stop" : "daily"));
+            NullApplication application;
+            EarlierDayStoreFactory messageStoreFactory;
+            SessionFactory object(application, messageStoreFactory, 0);
+
+            Dictionary settings;
+            settings.setString(CONNECTION_TYPE, "initiator");
+            settings.setString(USE_DATA_DICTIONARY, "N");
+            settings.setString(HEARTBTINT, "30");
+            settings.setString(START_TIME, "00:00:00");
+            settings.setString(END_TIME, "00:00:00");
+            settings.setString(NON_STOP_SESSION, nonStop ? "Y" : "N");
+
+            Session *session = object.create(SessionID("FIX.4.2", "SENDER", "TARGET"), settings);
+            CHECK(session->getIsNonStopSession() == nonStop);
+            CHECK(session->getExpectedSenderNum() == (nonStop ? 7U : 1U));
+            CHECK(session->getExpectedTargetNum() == (nonStop ? 5U : 1U));
+            std::vector<std::string> messages;
+            session->getStore()->get(6, 6, messages);
+            CHECK(messages.size() == (nonStop ? 1U : 0U));
+            object.destroy(session);
+        }
     }
 
     SECTION("wrongNonStopAndTime")

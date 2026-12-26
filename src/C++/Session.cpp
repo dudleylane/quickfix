@@ -47,12 +47,21 @@ Session::Session(std::move_only_function<UtcTimeStamp()> timestamper, Applicatio
                  MessageStoreFactory &messageStoreFactory, const SessionID &sessionID,
                  const DataDictionaryProvider &dataDictionaryProvider, const TimeRange &sessionTime, int heartBtInt,
                  LogFactory *pLogFactory)
+    : Session(std::move(timestamper), application, messageStoreFactory, sessionID, dataDictionaryProvider, sessionTime,
+              heartBtInt, pLogFactory, false)
+{
+}
+
+Session::Session(std::move_only_function<UtcTimeStamp()> timestamper, Application &application,
+                 MessageStoreFactory &messageStoreFactory, const SessionID &sessionID,
+                 const DataDictionaryProvider &dataDictionaryProvider, const TimeRange &sessionTime, int heartBtInt,
+                 LogFactory *pLogFactory, bool isNonStopSession)
     : m_timestamper(std::move(timestamper)), m_application(application), m_sessionID(sessionID),
       m_sessionTime(sessionTime), m_logonTime(sessionTime), m_senderDefaultApplVerID(ApplVerID_FIX50),
       m_targetDefaultApplVerID(ApplVerID_FIX50), m_sendRedundantResendRequests(false), m_checkCompId(true),
       m_checkLatency(true), m_maxLatency(120), m_resetOnLogon(false), m_resetOnLogout(false),
       m_resetOnDisconnect(false), m_refreshOnLogon(false), m_timestampPrecision(3), m_persistMessages(true),
-      m_validateLengthAndChecksum(true), m_sendNextExpectedMsgSeqNum(false), m_isNonStopSession(false),
+      m_validateLengthAndChecksum(true), m_sendNextExpectedMsgSeqNum(false), m_isNonStopSession(isNonStopSession),
       m_state(m_timestamper()), m_dataDictionaryProvider(dataDictionaryProvider),
       m_messageStoreFactory(messageStoreFactory), m_pLogFactory(pLogFactory), m_pResponder(0)
 {

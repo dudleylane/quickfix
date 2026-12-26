@@ -152,8 +152,9 @@ Session *SessionFactory::create(const SessionID &sessionID, const Dictionary &se
     }
 
     std::unique_ptr<Session> pSession;
+    // Non-stop from the start: the constructor would otherwise reset a store from an earlier day (#292).
     pSession.reset(new Session([]() { return UtcTimeStamp::now(); }, m_application, m_messageStoreFactory, sessionID,
-                               dataDictionaryProvider, sessionTimeRange, heartBtInt, m_pLogFactory));
+                               dataDictionaryProvider, sessionTimeRange, heartBtInt, m_pLogFactory, isNonStopSession));
 
     pSession->setSenderDefaultApplVerID(defaultApplVerID);
 
@@ -273,10 +274,6 @@ Session *SessionFactory::create(const SessionID &sessionID, const Dictionary &se
     if (settings.has(SEND_NEXT_EXPECTED_MSG_SEQ_NUM))
     {
         pSession->setSendNextExpectedMsgSeqNum(settings.getBool(SEND_NEXT_EXPECTED_MSG_SEQ_NUM));
-    }
-    if (isNonStopSession)
-    {
-        pSession->setIsNonStopSession(isNonStopSession);
     }
     if (settings.has(ALLOWED_REMOTE_ADDRESSES))
     {

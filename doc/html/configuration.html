@@ -404,10 +404,11 @@ If set, overrrides MillisecondsInTimeStamp.</td>
         <tr align="left" valign="middle">
           <td><b>NonStopSession</b></td>
 
-          <td>When set to Y, the session will never stop based on
-          time (StartTime/EndTime are ignored). The session will
-          remain active 24/7. Useful for sessions that need to
-          run continuously.</td>
+          <td>When set to Y, the session never stops, and never
+          resets its sequence numbers, because of the time. It
+          also keeps them, with its stored messages, when the
+          program is started again on a later day. It takes no
+          StartTime, EndTime, StartDay or EndDay.</td>
 
           <td>Y<br>
           N</td>
