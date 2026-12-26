@@ -2569,6 +2569,12 @@ template <typename T> T SwigValueInit() {
 // Exported by libruby, but declared only in its internal headers.
 extern "C" int ruby_thread_has_gvl_p(void);
 
+// The process that runs a transport owns it (#337; ../quickfix.i).
+namespace QuickfixPins
+{
+template <class Transport> void own(const Transport *transport, bool polled);
+}
+
 namespace
 {
 struct WithoutGvl
@@ -2886,8 +2892,9 @@ bool isBlocking(const void *transport)
 struct BlockingRegistration
 {
   const void *transport;
-  BlockingRegistration(const void *t) : transport(t)
+  template <typename Transport> explicit BlockingRegistration(const Transport *t, bool polled = false) : transport(t)
   {
+    QuickfixPins::own(t, polled);
     std::lock_guard<std::mutex> lock(g_blockingMutex);
     ++g_blocking[transport];
   }
@@ -7712,6 +7719,7 @@ inline Addresses liveSessions()
 #include <map>
 #include <memory>
 #include <mutex>
+#include <pthread.h>
 
 namespace QuickfixPins
 {
@@ -7721,10 +7729,12 @@ typedef PyObject *Object;
 typedef VALUE Object;
 #endif
 
-// What a transport was made with: its store factory and its log factory, or None/nil.
+// What a transport was made with: its store factory and its log factory, or None/nil. And whether it is the copy of a
+// transport of the process this one was forked from (afterForkInChild, below).
 struct Held
 {
   Object objects[2];
+  bool inherited = false;
 };
 
 #ifdef SWIGPYTHON
@@ -7776,6 +7786,55 @@ std::map<const void *, std::unique_ptr<Held>> &registry()
   return *pins;
 }
 
+// A process made with fork has a copy of every transport, which shares the connections and the listener of the one it
+// was copied from: to stop or delete the copy shut those down for the program, and the exit hooks did both (#337). So
+// there each transport is marked as inherited. The exit hooks, stop() and close() pass one over, and a delete does
+// nothing to it: its sessions stay registered in that process, so what they refer to stays held as well. The mutex is
+// taken without the GIL or the GVL, by a delete, so another thread can hold it during a fork; it is held across the
+// fork, or the copy would stay locked. No thread that holds it waits for either.
+bool forked = false; // whether this process was: only then is there anything to look up
+void beforeFork() { mutex().lock(); }
+void afterForkInParent() { mutex().unlock(); }
+void afterForkInChild()
+{
+  forked = true;
+  for (auto &entry : registry())
+  {
+    entry.second->inherited = true;
+  }
+  mutex().unlock();
+}
+// Registered once, as the module is loaded: registered twice, they would lock the mutex twice.
+[[maybe_unused]] const int forkHandlers = pthread_atfork(beforeFork, afterForkInParent, afterForkInChild);
+
+bool inherited(const void *transport)
+{
+  if (!forked)
+  {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex());
+  auto entry = registry().find(transport);
+  return entry != registry().end() && entry->second->inherited;
+}
+
+// Before start(), block() or poll() runs the transport, which makes it this process's own: so a program can make its
+// transports, fork to become a daemon, and run them there. But start() and block() refuse one that ran when it was
+// copied, which stays the program's. poll() goes on with it, and has it: such a transport runs only in its polls.
+template <class Transport> void own(const Transport *transport, bool polled)
+{
+  if (!forked || (!polled && !transport->isStopped()))
+  {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mutex());
+  auto entry = registry().find(static_cast<const void *>(transport));
+  if (entry != registry().end())
+  {
+    entry->second->inherited = false;
+  }
+}
+
 // Keyed by the transport's FIX::Acceptor or FIX::Initiator subobject, as destroy() finds it. A second pin of one
 // transport -- Python pins at each level of a subclass's construction -- replaces the first.
 void pin(const void *transport, Object store, Object logs)
@@ -7800,10 +7859,11 @@ void pin(const void *transport, Object store, Object logs)
 }
 
 // Deletes the transport, then lets its factories go. The entry is taken out before the delete, so that a
-// transport made at the same address in the meantime -- on another thread -- keeps its own.
+// transport made at the same address in the meantime -- on another thread -- keeps its own. Leaves one that is
+// inherited to the process, with all it uses (above).
 template <class Transport> void destroy(Transport *transport)
 {
-  if (!transport)
+  if (!transport || inherited(transport))
   {
     return;
   }
@@ -8059,7 +8119,7 @@ void letGo(Taken &taken)
 // without it (#267).
 template <class Transport> void destroyThenRelease(Transport *transport)
 {
-  if (!transport)
+  if (!transport || inherited(transport))
   {
     return;
   }
@@ -9000,10 +9060,11 @@ VALUE quickfixDyingElsewhere(VALUE, VALUE address)
 // Quickfix._deletesMade: how many deletes destroyTransport has made on this thread.
 VALUE quickfixDeletesMade(VALUE) { return ULL2NUM(QuickfixOwned::t_deletes); }
 
-// Quickfix._released(transport): whether transport, an Initiator or an Acceptor, has given its C++ object up to a
-// delete (destroyTransport). SWIG's release clears both its pointer and its free function, and only a skipped
-// delete's restore puts them back; a transport whose constructor is running, or raised, has no pointer yet but still
-// its free function. A TypeError for anything else.
+// Quickfix._released(transport): whether close() and the exit hook have nothing left to do for transport, an Initiator
+// or an Acceptor. It has given its C++ object up to a delete (destroyTransport): SWIG's release clears both its pointer
+// and its free function, and only a skipped delete's restore puts them back; a transport whose constructor is running,
+// or raised, has no pointer yet but still its free function. Or it is the program's, and this process was forked from
+// it (#337). A TypeError for anything else.
 VALUE quickfixReleased(VALUE, VALUE transport)
 {
   bool isTransport = false;
@@ -9014,7 +9075,15 @@ VALUE quickfixReleased(VALUE, VALUE transport)
   }
   if (!isTransport || TYPE(transport) != T_DATA || RTYPEDDATA_P(transport))
     rb_raise(rb_eTypeError, "Quickfix._released takes an Initiator or an Acceptor");
-  return !DATA_PTR(transport) && !RDATA(transport)->dfree ? Qtrue : Qfalse;
+  if (!DATA_PTR(transport))
+    return RDATA(transport)->dfree ? Qfalse : Qtrue;
+  for (swig_type_info *type : {SWIGTYPE_p_FIX__Initiator, SWIGTYPE_p_FIX__Acceptor})
+  {
+    void *pointer = nullptr;
+    if (SWIG_IsOK(SWIG_ConvertPtr(transport, &pointer, type, 0)) && QuickfixPins::inherited(pointer))
+      return Qtrue;
+  }
+  return Qfalse;
 }
 
 // Quickfix._constructionStarted(cell): a transport's constructor is about to run on this thread (KeepsArguments). Fills
@@ -118960,7 +119029,7 @@ _wrap_Initiator_poll(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      BlockingRegistration registration(arg1);
+      BlockingRegistration registration(arg1, true);
           return withoutGvl([&]() mutable -> VALUE
             {
         result = (bool)(arg1)->poll();
@@ -119009,6 +119078,10 @@ _wrap_Initiator_stop__SWIG_0(int argc, VALUE *argv, VALUE self) {
   } 
   arg2 = static_cast< bool >(val2);
   {
+    if (QuickfixPins::inherited(arg1))
+    {
+      return Qnil;
+    }
     bool ownStop = false;
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -119052,6 +119125,10 @@ _wrap_Initiator_stop__SWIG_1(int argc, VALUE *argv, VALUE self) {
   }
   arg1 = reinterpret_cast< FIX::Initiator * >(argp1);
   {
+    if (QuickfixPins::inherited(arg1))
+    {
+      return Qnil;
+    }
     bool ownStop = false;
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -120100,7 +120177,7 @@ _wrap_Acceptor_poll(int argc, VALUE *argv, VALUE self) {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
-      BlockingRegistration registration(arg1);
+      BlockingRegistration registration(arg1, true);
           return withoutGvl([&]() mutable -> VALUE
             {
         result = (bool)(arg1)->poll();
@@ -120148,6 +120225,10 @@ _wrap_Acceptor_stop__SWIG_0(int argc, VALUE *argv, VALUE self) {
   } 
   arg2 = static_cast< bool >(val2);
   {
+    if (QuickfixPins::inherited(arg1))
+    {
+      return Qnil;
+    }
     bool ownStop = false;
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -120191,6 +120272,10 @@ _wrap_Acceptor_stop__SWIG_1(int argc, VALUE *argv, VALUE self) {
   }
   arg1 = reinterpret_cast< FIX::Acceptor * >(argp1);
   {
+    if (QuickfixPins::inherited(arg1))
+    {
+      return Qnil;
+    }
     bool ownStop = false;
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable

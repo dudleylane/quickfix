@@ -183,8 +183,13 @@ QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromApp)
 // of a transport it left stopped, unless it ran on one of the transport's own threads, which it could not join (#269).
 // Whether it did is known only where the stop() runs: a stop() made from a worker's callback runs on the engine thread
 // waiting for that callback (#266). So ownStop is set there, before the engine call (QuickfixRunning::afterStop).
+// In a forked process it passes over a transport of the program's, whose connections it would shut down (#337).
 %exception FIX::Initiator::stop
 {
+  if (QuickfixPins::inherited(arg1))
+  {
+    return Qnil;
+  }
   bool ownStop = false;
   QuickfixCaught caught;
   if(tryRubyException([&]() mutable
@@ -211,6 +216,10 @@ QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromApp)
 
 %exception FIX::Acceptor::stop
 {
+  if (QuickfixPins::inherited(arg1))
+  {
+    return Qnil;
+  }
   bool ownStop = false;
   QuickfixCaught caught;
   if(tryRubyException([&]() mutable
@@ -254,7 +263,7 @@ QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromApp)
   QuickfixCaught caught;
   if(tryRubyException([&]() mutable
   {
-    BlockingRegistration registration(arg1);
+    BlockingRegistration registration(arg1, true);
     return withoutGvl([&]() mutable -> VALUE
     {
       $action
@@ -281,7 +290,7 @@ QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromApp)
   QuickfixCaught caught;
   if(tryRubyException([&]() mutable
   {
-    BlockingRegistration registration(arg1);
+    BlockingRegistration registration(arg1, true);
     return withoutGvl([&]() mutable -> VALUE
     {
       $action
@@ -366,6 +375,12 @@ QUICKFIX_RUBY_EXCEPTION_WITHOUT_GVL_FOR(FIX::SynchronizedApplication::fromApp)
 
 // Exported by libruby, but declared only in its internal headers.
 extern "C" int ruby_thread_has_gvl_p(void);
+
+// The process that runs a transport owns it (#337; ../quickfix.i).
+namespace QuickfixPins
+{
+template <class Transport> void own(const Transport *transport, bool polled);
+}
 
 namespace
 {
@@ -684,8 +699,9 @@ bool isBlocking(const void *transport)
 struct BlockingRegistration
 {
   const void *transport;
-  BlockingRegistration(const void *t) : transport(t)
+  template <typename Transport> explicit BlockingRegistration(const Transport *t, bool polled = false) : transport(t)
   {
+    QuickfixPins::own(t, polled);
     std::lock_guard<std::mutex> lock(g_blockingMutex);
     ++g_blocking[transport];
   }
@@ -2709,10 +2725,11 @@ VALUE quickfixDyingElsewhere(VALUE, VALUE address)
 // Quickfix._deletesMade: how many deletes destroyTransport has made on this thread.
 VALUE quickfixDeletesMade(VALUE) { return ULL2NUM(QuickfixOwned::t_deletes); }
 
-// Quickfix._released(transport): whether transport, an Initiator or an Acceptor, has given its C++ object up to a
-// delete (destroyTransport). SWIG's release clears both its pointer and its free function, and only a skipped
-// delete's restore puts them back; a transport whose constructor is running, or raised, has no pointer yet but still
-// its free function. A TypeError for anything else.
+// Quickfix._released(transport): whether close() and the exit hook have nothing left to do for transport, an Initiator
+// or an Acceptor. It has given its C++ object up to a delete (destroyTransport): SWIG's release clears both its pointer
+// and its free function, and only a skipped delete's restore puts them back; a transport whose constructor is running,
+// or raised, has no pointer yet but still its free function. Or it is the program's, and this process was forked from
+// it (#337). A TypeError for anything else.
 VALUE quickfixReleased(VALUE, VALUE transport)
 {
   bool isTransport = false;
@@ -2723,7 +2740,15 @@ VALUE quickfixReleased(VALUE, VALUE transport)
   }
   if (!isTransport || TYPE(transport) != T_DATA || RTYPEDDATA_P(transport))
     rb_raise(rb_eTypeError, "Quickfix._released takes an Initiator or an Acceptor");
-  return !DATA_PTR(transport) && !RDATA(transport)->dfree ? Qtrue : Qfalse;
+  if (!DATA_PTR(transport))
+    return RDATA(transport)->dfree ? Qfalse : Qtrue;
+  for (swig_type_info *type : {SWIGTYPE_p_FIX__Initiator, SWIGTYPE_p_FIX__Acceptor})
+  {
+    void *pointer = nullptr;
+    if (SWIG_IsOK(SWIG_ConvertPtr(transport, &pointer, type, 0)) && QuickfixPins::inherited(pointer))
+      return Qtrue;
+  }
+  return Qfalse;
 }
 
 // Quickfix._constructionStarted(cell): a transport's constructor is about to run on this thread (KeepsArguments). Fills

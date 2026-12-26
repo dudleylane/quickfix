@@ -6,8 +6,10 @@ require_relative 'TestPorts'
 # A process made with fork has a copy of the binding's state, but of the threads that state tells of only the one that
 # forked. The copy counted the binding's spawner as running, so in a process forked from a program that had made a
 # transport, a threaded transport waited for it for ever at its first callback (#338), and so did the process at its
-# exit (#336). It begins afresh there instead. Each case runs ForkChild.rb, which describes the modes, in a process of
-# its own.
+# exit (#336). It begins afresh there instead. And its copies of the program's transports share their connections and
+# their listener: the exit hook stopped and deleted them, which shut those down for the program too (#337). They are
+# left alone, unless the new process is the one that runs them. Each case runs ForkChild.rb, which describes the modes,
+# in a process of its own.
 class ForkTestCase < Test::Unit::TestCase
 
 	def test_a_forked_process_ends_once_a_transport_was_made
@@ -22,6 +24,11 @@ class ForkTestCase < Test::Unit::TestCase
 		checkRun('takeover')
 	end
 
+	# A polled transport has no thread, so it runs on in whichever process polls it.
+	def test_a_forked_process_goes_on_polling_a_transport
+		checkRun('handover')
+	end
+
 	# The callback runs on a Ruby thread while an engine thread waits for it, and that one is not in the new process.
 	def test_a_process_forked_in_a_callback_calls_the_engine
 		output = runChild('incallback')
@@ -29,11 +36,42 @@ class ForkTestCase < Test::Unit::TestCase
 		assert_match(/^loggedOut=true$/, output)
 	end
 
+	def test_a_forked_process_ends_while_the_program_runs_reactors
+		assert_match(/^refused=2$/, checkUntouched('reactor'))
+	end
+
+	def test_a_forked_process_ends_while_the_program_runs_threaded_transports
+		checkUntouched('threaded')
+	end
+
+	def test_a_forked_process_ends_while_the_program_polls
+		checkUntouched('poll')
+	end
+
+	def test_a_forked_process_collects_its_copies
+		assert_match(/^copiesLeft=0$/, checkUntouched('collect')) # or the collection has shown nothing
+	end
+
+	def test_a_forked_process_stops_and_closes_its_copies
+		checkUntouched('close')
+	end
+
 	def checkRun(mode)
 		output = runChild(mode)
 		assert_match(/^loggedOn=true$/, output)
 		assert_match(/^onLogon=true$/, output) # the callbacks ran, too, and were not skipped
 		assert_match(/^loggedOut=true$/, output)
+	end
+
+	# The program's sessions are still logged on and carry a message, and its port still takes a connection.
+	def checkUntouched(mode)
+		output = runChild(mode)
+		assert_match(/^loggedOn=true$/, output)
+		assert_no_match(/^forkedLogout/, output)
+		assert_match(/^delivered=true$/, output)
+		assert_match(/^logouts=0$/, output)
+		assert_match(/^listening=true$/, output)
+		output
 	end
 
 	# Runs ForkChild.rb in a Ruby of its own, killed after 90 seconds. It and the process it forks have to end with 0,

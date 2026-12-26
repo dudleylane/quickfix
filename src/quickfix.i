@@ -982,6 +982,7 @@ inline Addresses liveSessions()
 #include <map>
 #include <memory>
 #include <mutex>
+#include <pthread.h>
 
 namespace QuickfixPins
 {
@@ -991,10 +992,12 @@ typedef PyObject *Object;
 typedef VALUE Object;
 #endif
 
-// What a transport was made with: its store factory and its log factory, or None/nil.
+// What a transport was made with: its store factory and its log factory, or None/nil. And whether it is the copy of a
+// transport of the process this one was forked from (afterForkInChild, below).
 struct Held
 {
   Object objects[2];
+  bool inherited = false;
 };
 
 #ifdef SWIGPYTHON
@@ -1046,6 +1049,55 @@ std::map<const void *, std::unique_ptr<Held>> &registry()
   return *pins;
 }
 
+// A process made with fork has a copy of every transport, which shares the connections and the listener of the one it
+// was copied from: to stop or delete the copy shut those down for the program, and the exit hooks did both (#337). So
+// there each transport is marked as inherited. The exit hooks, stop() and close() pass one over, and a delete does
+// nothing to it: its sessions stay registered in that process, so what they refer to stays held as well. The mutex is
+// taken without the GIL or the GVL, by a delete, so another thread can hold it during a fork; it is held across the
+// fork, or the copy would stay locked. No thread that holds it waits for either.
+bool forked = false; // whether this process was: only then is there anything to look up
+void beforeFork() { mutex().lock(); }
+void afterForkInParent() { mutex().unlock(); }
+void afterForkInChild()
+{
+  forked = true;
+  for (auto &entry : registry())
+  {
+    entry.second->inherited = true;
+  }
+  mutex().unlock();
+}
+// Registered once, as the module is loaded: registered twice, they would lock the mutex twice.
+[[maybe_unused]] const int forkHandlers = pthread_atfork(beforeFork, afterForkInParent, afterForkInChild);
+
+bool inherited(const void *transport)
+{
+  if (!forked)
+  {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex());
+  auto entry = registry().find(transport);
+  return entry != registry().end() && entry->second->inherited;
+}
+
+// Before start(), block() or poll() runs the transport, which makes it this process's own: so a program can make its
+// transports, fork to become a daemon, and run them there. But start() and block() refuse one that ran when it was
+// copied, which stays the program's. poll() goes on with it, and has it: such a transport runs only in its polls.
+template <class Transport> void own(const Transport *transport, bool polled)
+{
+  if (!forked || (!polled && !transport->isStopped()))
+  {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mutex());
+  auto entry = registry().find(static_cast<const void *>(transport));
+  if (entry != registry().end())
+  {
+    entry->second->inherited = false;
+  }
+}
+
 // Keyed by the transport's FIX::Acceptor or FIX::Initiator subobject, as destroy() finds it. A second pin of one
 // transport -- Python pins at each level of a subclass's construction -- replaces the first.
 void pin(const void *transport, Object store, Object logs)
@@ -1070,10 +1122,11 @@ void pin(const void *transport, Object store, Object logs)
 }
 
 // Deletes the transport, then lets its factories go. The entry is taken out before the delete, so that a
-// transport made at the same address in the meantime -- on another thread -- keeps its own.
+// transport made at the same address in the meantime -- on another thread -- keeps its own. Leaves one that is
+// inherited to the process, with all it uses (above).
 template <class Transport> void destroy(Transport *transport)
 {
-  if (!transport)
+  if (!transport || inherited(transport))
   {
     return;
   }
@@ -1337,7 +1390,7 @@ void letGo(Taken &taken)
 // without it (#267).
 template <class Transport> void destroyThenRelease(Transport *transport)
 {
-  if (!transport)
+  if (!transport || inherited(transport))
   {
     return;
   }

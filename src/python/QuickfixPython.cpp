@@ -4411,6 +4411,11 @@ private:
 
 #include <map>
 #include <set>
+// The process that runs a transport owns it (#337; ../quickfix.i).
+namespace QuickfixPins
+{
+template <class Transport> void own(const Transport *transport, bool polled);
+}
 namespace QuickfixBlocking
 {
 // A count, not a set: block() and poll() both register a transport here while they run (below), and a poll()
@@ -4434,10 +4439,12 @@ inline bool isCalling(const void *transport) { return transport && calling() == 
 class Guard
 {
 public:
-  explicit Guard(const void *transport) : m_transport(transport), m_previous(calling())
+  template <class Transport>
+  explicit Guard(const Transport *transport, bool polled = false) : m_transport(transport), m_previous(calling())
   {
     if (m_transport)
     {
+      QuickfixPins::own(transport, polled);
       ++registry()[m_transport];
       calling() = m_transport;
     }
@@ -7094,6 +7101,7 @@ inline Addresses liveSessions()
 #include <map>
 #include <memory>
 #include <mutex>
+#include <pthread.h>
 
 namespace QuickfixPins
 {
@@ -7103,10 +7111,12 @@ typedef PyObject *Object;
 typedef VALUE Object;
 #endif
 
-// What a transport was made with: its store factory and its log factory, or None/nil.
+// What a transport was made with: its store factory and its log factory, or None/nil. And whether it is the copy of a
+// transport of the process this one was forked from (afterForkInChild, below).
 struct Held
 {
   Object objects[2];
+  bool inherited = false;
 };
 
 #ifdef SWIGPYTHON
@@ -7158,6 +7168,55 @@ std::map<const void *, std::unique_ptr<Held>> &registry()
   return *pins;
 }
 
+// A process made with fork has a copy of every transport, which shares the connections and the listener of the one it
+// was copied from: to stop or delete the copy shut those down for the program, and the exit hooks did both (#337). So
+// there each transport is marked as inherited. The exit hooks, stop() and close() pass one over, and a delete does
+// nothing to it: its sessions stay registered in that process, so what they refer to stays held as well. The mutex is
+// taken without the GIL or the GVL, by a delete, so another thread can hold it during a fork; it is held across the
+// fork, or the copy would stay locked. No thread that holds it waits for either.
+bool forked = false; // whether this process was: only then is there anything to look up
+void beforeFork() { mutex().lock(); }
+void afterForkInParent() { mutex().unlock(); }
+void afterForkInChild()
+{
+  forked = true;
+  for (auto &entry : registry())
+  {
+    entry.second->inherited = true;
+  }
+  mutex().unlock();
+}
+// Registered once, as the module is loaded: registered twice, they would lock the mutex twice.
+[[maybe_unused]] const int forkHandlers = pthread_atfork(beforeFork, afterForkInParent, afterForkInChild);
+
+bool inherited(const void *transport)
+{
+  if (!forked)
+  {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex());
+  auto entry = registry().find(transport);
+  return entry != registry().end() && entry->second->inherited;
+}
+
+// Before start(), block() or poll() runs the transport, which makes it this process's own: so a program can make its
+// transports, fork to become a daemon, and run them there. But start() and block() refuse one that ran when it was
+// copied, which stays the program's. poll() goes on with it, and has it: such a transport runs only in its polls.
+template <class Transport> void own(const Transport *transport, bool polled)
+{
+  if (!forked || (!polled && !transport->isStopped()))
+  {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mutex());
+  auto entry = registry().find(static_cast<const void *>(transport));
+  if (entry != registry().end())
+  {
+    entry->second->inherited = false;
+  }
+}
+
 // Keyed by the transport's FIX::Acceptor or FIX::Initiator subobject, as destroy() finds it. A second pin of one
 // transport -- Python pins at each level of a subclass's construction -- replaces the first.
 void pin(const void *transport, Object store, Object logs)
@@ -7182,10 +7241,11 @@ void pin(const void *transport, Object store, Object logs)
 }
 
 // Deletes the transport, then lets its factories go. The entry is taken out before the delete, so that a
-// transport made at the same address in the meantime -- on another thread -- keeps its own.
+// transport made at the same address in the meantime -- on another thread -- keeps its own. Leaves one that is
+// inherited to the process, with all it uses (above).
 template <class Transport> void destroy(Transport *transport)
 {
-  if (!transport)
+  if (!transport || inherited(transport))
   {
     return;
   }
@@ -7944,6 +8004,8 @@ void _quickfixUnpin(PyObject *self)
 }
 // Whether the transport is pinned now, for tests.
 bool _quickfixRunning(PyObject *self) { return QuickfixRunning::isPinned(QuickfixRunning::Transport(self).key()); }
+// Whether the transport is the program's, and this process was forked from it, for close() (#337).
+bool _quickfixInherited(PyObject *self) { return QuickfixPins::inherited(QuickfixRunning::Transport(self).key()); }
 // Stops every transport still pinned when the program ends, from the atexit hook below: before finalization, while
 // the engine's threads can still take the GIL for the callbacks a stop() delivers. Each stop() runs on a thread of
 // its own and this waits for them, with the GIL released, timeout seconds at most: a callback that never returns
@@ -7953,7 +8015,8 @@ bool _quickfixRunning(PyObject *self) { return QuickfixRunning::isPinned(Quickfi
 // process to take with it, as Java's shutdown hook leaves them: a destroy would run destructors that call into the
 // application during finalization. While its stop() runs, a transport is registered as blocking, so a close() on
 // another thread waits for that stop() rather than free the transport under it; one still stopping when the time
-// is up stays registered, with its proxy referenced, for good. Returns how many had not stopped.
+// is up stays registered, with its proxy referenced, for good. A forked process leaves the program's transports alone
+// (#337). Returns how many had not stopped.
 int _quickfixStopRunning(double timeout)
 {
   struct Stopping
@@ -7963,8 +8026,10 @@ int _quickfixStopRunning(double timeout)
     std::vector<bool> stopped;
     size_t left = 0;
   };
-  std::vector<std::pair<const void *, PyObject *>> pinned(QuickfixRunning::registry().begin(),
-                                                          QuickfixRunning::registry().end());
+  std::vector<std::pair<const void *, PyObject *>> pinned;
+  for (const auto &running : QuickfixRunning::registry())
+    if (!QuickfixPins::inherited(running.first))
+      pinned.push_back(running);
   if (pinned.empty())
     return 0;
   std::shared_ptr<Stopping> stopping = std::make_shared<Stopping>();
@@ -150029,7 +150094,7 @@ SWIGINTERN PyObject *_wrap_Initiator_poll(PyObject *self, PyObject *args) {
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1));
+      QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1), true);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (bool)(arg1)->poll();
@@ -150076,9 +150141,10 @@ SWIGINTERN PyObject *_wrap_Initiator_stop__SWIG_0(PyObject *self, Py_ssize_t nob
   } 
   arg2 = static_cast< bool >(val2);
   {
-    if(!tryPythonException([&]() mutable 
+    if(!tryPythonException([&]() mutable
         {
-      {
+      if (QuickfixPins::inherited(arg1)) return true;
+          {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             (arg1)->stop(arg2);
             SWIG_PYTHON_THREAD_END_ALLOW;
@@ -150086,7 +150152,7 @@ SWIGINTERN PyObject *_wrap_Initiator_stop__SWIG_0(PyObject *self, Py_ssize_t nob
           return true;
         fail:
           return false;
-        })) 
+        }))
     {
       SWIG_fail;
     }
@@ -150116,9 +150182,10 @@ SWIGINTERN PyObject *_wrap_Initiator_stop__SWIG_1(PyObject *self, Py_ssize_t nob
   }
   arg1 = reinterpret_cast< FIX::Initiator * >(argp1);
   {
-    if(!tryPythonException([&]() mutable 
+    if(!tryPythonException([&]() mutable
         {
-      {
+      if (QuickfixPins::inherited(arg1)) return true;
+          {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             (arg1)->stop();
             SWIG_PYTHON_THREAD_END_ALLOW;
@@ -150126,7 +150193,7 @@ SWIGINTERN PyObject *_wrap_Initiator_stop__SWIG_1(PyObject *self, Py_ssize_t nob
           return true;
         fail:
           return false;
-        })) 
+        }))
     {
       SWIG_fail;
     }
@@ -151208,7 +151275,7 @@ SWIGINTERN PyObject *_wrap_Acceptor_poll(PyObject *self, PyObject *args) {
   {
     if(!tryPythonException([&]() mutable
         {
-      QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));
+      QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1), true);
           {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             result = (bool)(arg1)->poll();
@@ -151255,9 +151322,10 @@ SWIGINTERN PyObject *_wrap_Acceptor_stop__SWIG_0(PyObject *self, Py_ssize_t nobj
   } 
   arg2 = static_cast< bool >(val2);
   {
-    if(!tryPythonException([&]() mutable 
+    if(!tryPythonException([&]() mutable
         {
-      {
+      if (QuickfixPins::inherited(arg1)) return true;
+          {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             (arg1)->stop(arg2);
             SWIG_PYTHON_THREAD_END_ALLOW;
@@ -151265,7 +151333,7 @@ SWIGINTERN PyObject *_wrap_Acceptor_stop__SWIG_0(PyObject *self, Py_ssize_t nobj
           return true;
         fail:
           return false;
-        })) 
+        }))
     {
       SWIG_fail;
     }
@@ -151295,9 +151363,10 @@ SWIGINTERN PyObject *_wrap_Acceptor_stop__SWIG_1(PyObject *self, Py_ssize_t nobj
   }
   arg1 = reinterpret_cast< FIX::Acceptor * >(argp1);
   {
-    if(!tryPythonException([&]() mutable 
+    if(!tryPythonException([&]() mutable
         {
-      {
+      if (QuickfixPins::inherited(arg1)) return true;
+          {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             (arg1)->stop();
             SWIG_PYTHON_THREAD_END_ALLOW;
@@ -151305,7 +151374,7 @@ SWIGINTERN PyObject *_wrap_Acceptor_stop__SWIG_1(PyObject *self, Py_ssize_t nobj
           return true;
         fail:
           return false;
-        })) 
+        }))
     {
       SWIG_fail;
     }
@@ -168490,6 +168559,35 @@ fail:
 }
 
 
+SWIGINTERN PyObject *_wrap__quickfixInherited(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  PyObject *arg1 = (PyObject *) 0 ;
+  PyObject *swig_obj[1] ;
+  bool result;
+  
+  (void)self;
+  if (!args) SWIG_fail;
+  swig_obj[0] = args;
+  arg1 = swig_obj[0];
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      result = (bool)_quickfixInherited(arg1);
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_bool(static_cast< bool >(result));
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
 SWIGINTERN PyObject *_wrap__quickfixStopRunning(PyObject *self, PyObject *args) {
   PyObject *resultobj = 0;
   double arg1 ;
@@ -169742,6 +169840,7 @@ static PyMethodDef SwigMethods[] = {
 	 { "_quickfixPinOwn", _wrap__quickfixPinOwn, METH_O, NULL},
 	 { "_quickfixUnpin", _wrap__quickfixUnpin, METH_O, NULL},
 	 { "_quickfixRunning", _wrap__quickfixRunning, METH_O, NULL},
+	 { "_quickfixInherited", _wrap__quickfixInherited, METH_O, NULL},
 	 { "_quickfixStopRunning", _wrap__quickfixStopRunning, METH_O, NULL},
 	 { "_quickfixDestroyAcceptor", _wrap__quickfixDestroyAcceptor, METH_O, NULL},
 	 { "_quickfixDestroyInitiator", _wrap__quickfixDestroyInitiator, METH_O, NULL},

@@ -9322,6 +9322,9 @@ def _quickfixUnpin(_self):
 def _quickfixRunning(_self):
     return _quickfix._quickfixRunning(_self)
 
+def _quickfixInherited(_self):
+    return _quickfix._quickfixInherited(_self)
+
 def _quickfixStopRunning(timeout):
     return _quickfix._quickfixStopRunning(timeout)
 
@@ -9511,13 +9514,16 @@ del _cls
 # second close() is a no-op. A transport another thread is still inside block(), poll() or start() on is not
 # deleted: close() stops it and waits, up to timeout seconds, for that call to return, and raises RuntimeError if it
 # does not (#214, #222). Nor is one still running -- started again by another thread since close()'s stop() (#241):
-# close() stops it again and waits the same way.
+# close() stops it again and waits the same way. In a process forked from the program that runs the transport it does
+# nothing, and neither does stop(): the two share the transport's connections (#337).
 import threading as _threading
 import time as _time
 
 def _quickfixClose(self, timeout=15.0):
   if _inCallback():
     raise RuntimeError('cannot close a transport from inside a callback')
+  if _quickfixInherited(self):
+    return
   with self._quickfixCloseLock:
     if self._quickfixClosed:
       return

@@ -528,7 +528,8 @@ module Quickfix
 	# is delivering (#214). As when a transport is destroyed in C++, it must still not race the transport's other
 	# calls on another thread; the graceful path for a poll loop is to stop it and poll to false before closing
 	# from another thread, or to close from the poll thread itself. Idempotent; afterward the proxy raises ObjectPreviouslyDeleted, as a deleted view
-	# does (#197).
+	# does (#197). In a process forked from the program that runs the transport it does nothing, and neither does
+	# stop: the two share the transport's connections (#337; Quickfix._released).
 	module Closeable
 		def close(timeout = 15)
 			# Refuse from inside any callback, and before taking the lock. Quickfix._inCallback counts the
@@ -568,7 +569,8 @@ module Quickfix
 	# (#123), which #close reports and a script can override, and which must not stop
 	# the exit hook from closing the rest. One deleted has given its pointer up
 	# (Quickfix._released), so a later pass leaves it alone, as a second #close
-	# returns.
+	# returns, and so does a forked process each transport of the program it was
+	# forked from (#337).
 	#
 	# The hook cannot close a transport whose callback is still running -- one that
 	# will not return, under block() or poll(), or on a threaded transport's

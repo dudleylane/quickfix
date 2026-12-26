@@ -568,6 +568,11 @@ QUICKFIX_TRANSPORT_VIEWS(FIX::ThreadedSSLSocketAcceptor, ThreadedSSLSocketAccept
 %{
 #include <map>
 #include <set>
+// The process that runs a transport owns it (#337; ../quickfix.i).
+namespace QuickfixPins
+{
+template <class Transport> void own(const Transport *transport, bool polled);
+}
 namespace QuickfixBlocking
 {
 // A count, not a set: block() and poll() both register a transport here while they run (below), and a poll()
@@ -591,10 +596,12 @@ inline bool isCalling(const void *transport) { return transport && calling() == 
 class Guard
 {
 public:
-  explicit Guard(const void *transport) : m_transport(transport), m_previous(calling())
+  template <class Transport>
+  explicit Guard(const Transport *transport, bool polled = false) : m_transport(transport), m_previous(calling())
   {
     if (m_transport)
     {
+      QuickfixPins::own(transport, polled);
       ++registry()[m_transport];
       calling() = m_transport;
     }
@@ -621,13 +628,16 @@ QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::block, QuickfixBlocking::Guard _qfBlock
 // poll() drives one reactor pass with the GIL released, like block(), so it is registered the same way (#214):
 // the Guard runs before $action takes the GIL away, so close() and the GC finalizer, which the destroy helper
 // gates on isBlocking, do not free the transport while a poll() -- or a callback it is delivering -- runs.
-QUICKFIX_VIEWS_EXCEPTION(FIX::Acceptor::poll, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));)
-QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::poll, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1));)
+QUICKFIX_VIEWS_EXCEPTION(FIX::Acceptor::poll, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1), true);)
+QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::poll, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1), true);)
 // A start() after a poll()-path stop finishes that stop on the caller's thread before it starts (#222 for an
 // acceptor, #221 for an initiator): up to 5 s of reactor passes, delivering callbacks. Registered the same way, so
 // close() on another thread waits for it rather than free the transport under them.
 QUICKFIX_VIEWS_EXCEPTION(FIX::Acceptor::start, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Acceptor *>(arg1));)
 QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::start, QuickfixBlocking::Guard _qfBlockGuard(static_cast<FIX::Initiator *>(arg1));)
+// In a forked process stop() passes over a transport of the program's, whose connections it would shut down (#337).
+QUICKFIX_VIEWS_EXCEPTION(FIX::Acceptor::stop, if (QuickfixPins::inherited(arg1)) return true;)
+QUICKFIX_VIEWS_EXCEPTION(FIX::Initiator::stop, if (QuickfixPins::inherited(arg1)) return true;)
 // A transport left running between calls is pinned (#241; QuickfixRunning, below): by the start() that started it, the
 // block() that returned with it running -- a threaded acceptor's, which returns once its listeners are started (#263)
 // -- or the poll() that initialized a threaded initiator, and released by the stop() that stopped it. pythonappend
@@ -1281,6 +1291,7 @@ struct Transport
 %nothread _quickfixPinOwn;
 %nothread _quickfixUnpin;
 %nothread _quickfixRunning;
+%nothread _quickfixInherited;
 %nothread _quickfixStopRunning;
 %inline %{
 // After start(), and after poll() (polled), which pins only a threaded initiator: pins the transport if it is running.
@@ -1325,6 +1336,8 @@ void _quickfixUnpin(PyObject *self)
 }
 // Whether the transport is pinned now, for tests.
 bool _quickfixRunning(PyObject *self) { return QuickfixRunning::isPinned(QuickfixRunning::Transport(self).key()); }
+// Whether the transport is the program's, and this process was forked from it, for close() (#337).
+bool _quickfixInherited(PyObject *self) { return QuickfixPins::inherited(QuickfixRunning::Transport(self).key()); }
 // Stops every transport still pinned when the program ends, from the atexit hook below: before finalization, while
 // the engine's threads can still take the GIL for the callbacks a stop() delivers. Each stop() runs on a thread of
 // its own and this waits for them, with the GIL released, timeout seconds at most: a callback that never returns
@@ -1334,7 +1347,8 @@ bool _quickfixRunning(PyObject *self) { return QuickfixRunning::isPinned(Quickfi
 // process to take with it, as Java's shutdown hook leaves them: a destroy would run destructors that call into the
 // application during finalization. While its stop() runs, a transport is registered as blocking, so a close() on
 // another thread waits for that stop() rather than free the transport under it; one still stopping when the time
-// is up stays registered, with its proxy referenced, for good. Returns how many had not stopped.
+// is up stays registered, with its proxy referenced, for good. A forked process leaves the program's transports alone
+// (#337). Returns how many had not stopped.
 int _quickfixStopRunning(double timeout)
 {
   struct Stopping
@@ -1344,8 +1358,10 @@ int _quickfixStopRunning(double timeout)
     std::vector<bool> stopped;
     size_t left = 0;
   };
-  std::vector<std::pair<const void *, PyObject *>> pinned(QuickfixRunning::registry().begin(),
-                                                          QuickfixRunning::registry().end());
+  std::vector<std::pair<const void *, PyObject *>> pinned;
+  for (const auto &running : QuickfixRunning::registry())
+    if (!QuickfixPins::inherited(running.first))
+      pinned.push_back(running);
   if (pinned.empty())
     return 0;
   std::shared_ptr<Stopping> stopping = std::make_shared<Stopping>();
@@ -1803,13 +1819,16 @@ del _cls
 # second close() is a no-op. A transport another thread is still inside block(), poll() or start() on is not
 # deleted: close() stops it and waits, up to timeout seconds, for that call to return, and raises RuntimeError if it
 # does not (#214, #222). Nor is one still running -- started again by another thread since close()'s stop() (#241):
-# close() stops it again and waits the same way.
+# close() stops it again and waits the same way. In a process forked from the program that runs the transport it does
+# nothing, and neither does stop(): the two share the transport's connections (#337).
 import threading as _threading
 import time as _time
 
 def _quickfixClose(self, timeout=15.0):
   if _inCallback():
     raise RuntimeError('cannot close a transport from inside a callback')
+  if _quickfixInherited(self):
+    return
   with self._quickfixCloseLock:
     if self._quickfixClosed:
       return
