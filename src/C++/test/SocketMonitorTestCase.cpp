@@ -24,11 +24,19 @@
 
 #include "catch_amalgamated.hpp"
 
+#include <algorithm>
 #include <fcntl.h>
+#include <filesystem>
+#include <iterator>
+#include <memory>
 #include <netinet/in.h>
+#include <poll.h>
+#include <set>
+#include <string>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 
 using namespace FIX;
 
@@ -71,6 +79,17 @@ std::pair<int, int> connectedTcpPair()
     REQUIRE(accepted >= 0);
     ::close(listener);
     return {accepted, client};
+}
+
+std::set<int> openDescriptors()
+{
+    std::set<int> found;
+    for (const auto &entry : std::filesystem::directory_iterator("/proc/self/fd"))
+    {
+        found.insert(std::stoi(entry.path().filename().string()));
+    }
+    std::erase_if(found, [](int s) { return ::fcntl(s, F_GETFD) == -1; }); // the one that read the directory
+    return found;
 }
 } // namespace
 
@@ -140,6 +159,30 @@ TEST_CASE("SocketMonitorTeardownTests")
             ::close(pair[0]);
         }
         ::close(pair[1]);
+    }
+
+    SECTION("destructorDoesNotShutDownThePairThatWakesIt")
+    {
+        // A process forked from this one shares the pair, as the copies here do. A shutdown acts on the sockets, not on
+        // one process's descriptors, so it ended the pair for both, and the other's monitor never slept in poll() again
+        // (#339). A test that forked would hang under ThreadSanitizer once a TLS test had run: OpenSSL's pkcs11
+        // provider takes a lock before a fork and makes it anew in the forked process, where it then passes for held.
+        const std::set<int> before = openDescriptors();
+        auto monitor = std::make_unique<SocketMonitor>();
+        std::vector<int> pair;
+        std::ranges::set_difference(openDescriptors(), before, std::back_inserter(pair));
+        REQUIRE(pair.size() == 2);
+        pollfd copies[] = {{::dup(pair[0]), POLLIN, 0}, {::dup(pair[1]), POLLIN, 0}};
+
+        monitor.reset();
+        CHECK(::fcntl(pair[0], F_GETFD) == -1);
+        CHECK(::fcntl(pair[1], F_GETFD) == -1);
+
+        CHECK(::poll(copies, 2, 0) == 0); // there is nothing to read, so a monitor sleeps,
+        CHECK(::send(copies[0].fd, "", 1, MSG_NOSIGNAL) == 1);
+        CHECK(::poll(copies, 2, 0) == 1); // until the other end wakes it
+        ::close(copies[0].fd);
+        ::close(copies[1].fd);
     }
 }
 

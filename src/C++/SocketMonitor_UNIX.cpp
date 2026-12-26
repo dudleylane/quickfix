@@ -57,6 +57,13 @@ SocketMonitor::SocketMonitor(int timeout) : m_timeout(timeout)
 
 SocketMonitor::~SocketMonitor()
 {
+    // The pair that wakes this monitor is closed without the shutdown that socket_close() makes. A process forked from
+    // this one has a copy of the pair, which a shutdown would end as well: its monitor would never sleep in poll()
+    // again (#339).
+    m_readSockets.erase(m_interrupt);
+    ::close(m_interrupt);
+    ::close(m_signal);
+
     Sockets::iterator i;
     for (i = m_readSockets.begin(); i != m_readSockets.end(); ++i)
     {
@@ -81,7 +88,6 @@ SocketMonitor::~SocketMonitor()
         m_dropped.pop();
     }
 
-    socket_close(m_signal);
     socket_term();
 }
 
