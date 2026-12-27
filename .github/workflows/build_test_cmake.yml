@@ -49,15 +49,16 @@ jobs:
     needs: idle
     runs-on: [self-hosted, Linux, X64, quickfix-dev]
     # A hang in a step without a cap of its own would hold the runner until
-    # GitHub's 6-hour limit, as pt's did in run 42714203006 (#186). About twice
-    # the longest full run of each leg in the 47 push runs from 2026-11-22 to
-    # 2026-12-05 (#259), counting runs beside QuantLib's CI, which the idle job
-    # does not wait for: Debug's 103.7 minutes and Release's 76.3, both in run
-    # 47465072498 beside QuantLib's push run. With no QuantLib CI beside them
-    # the two took at most 68.2 and 39.7. The clock starts when a runner picks
-    # the job up, not while it waits. A job cancelled at its cap is a hang to
-    # find or a cap to re-measure, never a run to repeat.
-    timeout-minutes: ${{ matrix.configuration == 'Debug' && 210 || 150 }}
+    # GitHub's 6-hour limit, as pt's did in run 42714203006 (#186). In the 38
+    # green runs from 2026-12-21, when the suites began to run side by side
+    # (#297), to 2026-12-27, Debug took at most 46.9 minutes, 31.6 of them for its
+    # builds, and Release 38.5 and 24.6 (#302). None of them was beside QuantLib's
+    # CI, which the idle job does not wait for and which has made builds take
+    # 2.6 times as long (#259). The cap leaves room for that: for such builds,
+    # and then a lane that runs out of its 40 minutes. The clock starts when a
+    # runner picks the job up, not while it waits. A job cancelled at its cap is
+    # a hang to find or a cap to re-measure, never a run to repeat.
+    timeout-minutes: ${{ matrix.configuration == 'Debug' && 130 || 110 }}
     # gcc-toolset-15 is required: Stream 10's default is GCC 14, which lacks
     # <flat_map>.  No `source enable` script exists at the standard path on
     # Stream 10 — the SCL way is `scl enable …`, but env vars achieve the
@@ -117,8 +118,11 @@ jobs:
         # Comparator.rb decides pass or fail for every acceptance definition, and
         # the parser, reflector and socket server around it drive them. Their own
         # tests were written for runit, which Ruby removed in 1.9, and could not
-        # load until #135. A few seconds, so every event; Debug only.
+        # load until #135. A few seconds, so every event; Debug only. A change to
+        # the examples' driver once made its test hang, up to the job's cap three
+        # and a half hours later (run 52146271043).
         if: matrix.configuration == 'Debug'
+        timeout-minutes: 5
         working-directory: ./test
         run: ./isolate.sh ruby -I. test.rb
 
@@ -447,7 +451,7 @@ jobs:
         # process table: the jobs and their lanes run side by side, the tests
         # bind fixed ports -- ut 5000 and up, acceptance 54321 -- and runat.sh
         # begins with killall. Each ut runs from a directory of its own and
-        # fails on a skipped test. A lane has 75 minutes: one that runs out is a
+        # fails on a skipped test. A lane has 40 minutes: one that runs out is a
         # hang to find, like a job cancelled at its limit.
         #
         # Debug: ut; the three bindings' suites; ut against the databases; the
@@ -459,7 +463,7 @@ jobs:
         # of the builds since: a lane that needs a failed one fails by name, and
         # the others still run.
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 90
+        timeout-minutes: 50
         shell: bash
         run: |
           if [ "${{ matrix.configuration }}" = Debug ]; then
@@ -512,11 +516,10 @@ jobs:
     name: ${{ matrix.sanitizer }}
     needs: idle
     runs-on: [self-hosted, Linux, X64, quickfix-dev]
-    # As in the build job, about twice the longest full run (#259). In run
-    # 47465072498, beside QuantLib's push run, ASan + UBSan reached the old
-    # 80-minute cap about 3 minutes short of its end, and TSan took 59.3. With
-    # no QuantLib CI beside them they took at most 51.8 and 38.8.
-    timeout-minutes: ${{ matrix.sanitizer == 'TSan' && 120 || 170 }}
+    # As in the build job, room for builds beside QuantLib's CI and a lane that
+    # runs out of time. In the same 38 runs ASan + UBSan took at most 39.1
+    # minutes, 21.7 of them for its builds, and TSan 31.0 and 14.2 (#302).
+    timeout-minutes: ${{ matrix.sanitizer == 'TSan' && 80 || 100 }}
     env:
       PATH: /opt/rh/gcc-toolset-15/root/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       LD_LIBRARY_PATH: /opt/rh/gcc-toolset-15/root/usr/lib64
@@ -567,7 +570,7 @@ jobs:
         # builds no bindings: in an uninstrumented interpreter it would report
         # the interpreter's own synchronization.
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 90
+        timeout-minutes: 50
         shell: bash
         run: |
           if [ "${{ matrix.bindings }}" = ON ]; then

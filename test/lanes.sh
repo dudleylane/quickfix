@@ -33,10 +33,10 @@
 set -u
 self=$(realpath "$0")
 root=$(cd "$(dirname "$self")/.." && pwd)
-# About four and a half times the longest lane so far (16.7 minutes), and short enough that every job's builds, run
+# A little over twice the longest lane so far (18.2 minutes, #302), and short enough that every job's builds, run
 # beside QuantLib's CI, plus this stay under the job's limit: a lane that hangs is named here, not cancelled with
 # the job.
-limit_minutes=75
+limit_minutes=40
 parts="ut ut-nossl ut-tbb database ruby python java bindings-asan acceptance acceptance-threaded clients
 bindings-acceptance examples"
 
@@ -294,6 +294,17 @@ stop_lanes() {
     fi
     exit "$status"
 }
+# Ends what is left of a lane that ran out of time. timeout has sent its whole process group TERM, but waits only for
+# the lane's own shell, which ends at once, so its -k never reaches a program that goes on, such as one whose shutdown
+# hangs, or isolate.sh's unshare, which ignores TERM (#341). The group has until 30 seconds after the limit, as -k has
+# it: the lanes began together, so those out of time wait together too.
+end_group() { # pid of the lane's timeout, which leads the group
+    while [ $((SECONDS - began[$1])) -lt $((limit_minutes * 60 + 30)) ]; do
+        kill -0 -- "-$1" 2> /dev/null || return 0
+        sleep 0.5
+    done
+    kill -KILL -- "-$1" 2> /dev/null
+}
 trap stop_lanes EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -311,13 +322,19 @@ while [ ${#lane_of[@]} -gt 0 ]; do
     wait -n -p pid "${!lane_of[@]}"
     status=$?
     lane=${lane_of[$pid]}
-    took=$(elapsed $((SECONDS - began[$pid])))
+    seconds=$((SECONDS - began[$pid]))
+    took=$(elapsed "$seconds")
+    # Out of time by the clock, not by the status: a part exits 124 or 137 much sooner when a limit of its own ended it
+    # or something killed it (#341).
+    if [ "$status" -eq 0 ]; then
+        verdict=passed
+    elif [ "$seconds" -ge $((limit_minutes * 60)) ]; then
+        verdict="ran out of its $limit_minutes minutes"
+        end_group "$pid"
+    else
+        verdict="failed, exit $status"
+    fi
     unset "lane_of[$pid]"
-    case $status in
-    0) verdict=passed ;;
-    124 | 137) verdict="ran out of its $limit_minutes minutes" ;;
-    *) verdict="failed, exit $status" ;;
-    esac
     echo "::group::$lane: $verdict, $took"
     cat "$RUNNER_TEMP/lanes/$lane.log"
     echo "::endgroup::"

@@ -273,9 +273,10 @@ its own user, network and PID namespaces, so the fixed ports and `runat.sh`'s `k
 one lane each. That needs unprivileged user namespaces, which the stock kernel allows. The database
 lane needs the host's servers, so it takes a lock in `~/.cache/quickfix-ci/` instead. The `pt`
 gate is a job of its own that runs after the others and waits for an idle machine again,
-waiving nothing, QuantLib's CI included: a timing is what load spoils. Every job
-has a time limit of about twice its longest run so far, runs beside QuantLib's CI included, so a
-hang frees its runner within four hours rather than after GitHub's six; a job cancelled at its
+waiving nothing, QuantLib's CI included: a timing is what load spoils. The jobs
+that run the suites have time limits with room for a run beside QuantLib's CI, where builds have
+taken 2.6 times as long (#259, #302), so a hang frees its runner within about two hours rather than
+after GitHub's six; a job cancelled at its
 limit is a hang to find, or a limit to re-measure, never a run to repeat until it passes. A pull
 request pushed again cancels its earlier runs; a run for a push to `master` or a manual run is
 never cancelled, and never waits behind another. `ut` exits 0 when a test skips, so every run of
