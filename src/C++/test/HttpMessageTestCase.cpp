@@ -375,6 +375,37 @@ TEST_CASE("AdminPageTests")
         }
     }
 
+    SECTION("aSequenceNumberIsShownAndSetWhole")
+    {
+        addSession("S", "T", "");
+        Session &session = *sessions.back();
+        const std::string url = "/session?BeginString=FIX.4.2&SenderCompID=S&TargetCompID=T";
+        // Raises the next incoming number by one and lowers the next outgoing one by ten.
+        const auto press = [&](SEQNUM number)
+        {
+            session.setNextTargetMsgSeqNum(number);
+            session.setNextSenderMsgSeqNum(number);
+            const std::string page = open("GET", url);
+            const std::string cell = "<TD>" + std::to_string(number) + "</TD>";
+            const std::string::size_type incoming = page.find(cell);
+            CHECK(incoming != std::string::npos);
+            CHECK(page.find(cell, incoming + 1) != std::string::npos);
+            open("POST", linksOf(page, "Next Incoming")[">"]);
+            open("POST", linksOf(page, "Next Outgoing")["<<"]);
+            CHECK(session.getExpectedTargetNum() == number + 1);
+        };
+        for (const SEQNUM number : {2147483648ULL, 4294967301ULL}) // an int would change both (#344)
+        {
+            INFO(number);
+            press(number);
+            CHECK(session.getExpectedSenderNum() == number - 10);
+        }
+        press(10);
+        CHECK(session.getExpectedSenderNum() == 1); // nothing below the first number is set, zero included
+        press(3);
+        CHECK(session.getExpectedSenderNum() == 1);
+    }
+
     SECTION("whatARequestHoldsIsShownAsText")
     {
         addSession("S", "<b>'\"&", "");

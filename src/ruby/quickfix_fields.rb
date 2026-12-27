@@ -1,5 +1,5 @@
 module Quickfix
-	class BeginSeqNo < Quickfix::IntField
+	class BeginSeqNo < Quickfix::UInt64Field
 		def BeginSeqNo.field
 			return 7
 		end
@@ -51,7 +51,7 @@ module Quickfix
 		end
 	end
 
-	class EndSeqNo < Quickfix::IntField
+	class EndSeqNo < Quickfix::UInt64Field
 		def EndSeqNo.field
 			return 16
 		end
@@ -64,7 +64,7 @@ module Quickfix
 		end
 	end
 
-	class MsgSeqNum < Quickfix::IntField
+	class MsgSeqNum < Quickfix::UInt64Field
 		def MsgSeqNum.field
 			return 34
 		end
@@ -90,7 +90,7 @@ module Quickfix
 		end
 	end
 
-	class NewSeqNo < Quickfix::IntField
+	class NewSeqNo < Quickfix::UInt64Field
 		def NewSeqNo.field
 			return 36
 		end
@@ -116,7 +116,7 @@ module Quickfix
 		end
 	end
 
-	class RefSeqNum < Quickfix::IntField
+	class RefSeqNum < Quickfix::UInt64Field
 		def RefSeqNum.field
 			return 45
 		end
@@ -545,7 +545,7 @@ module Quickfix
 		end
 	end
 
-	class LastMsgSeqNumProcessed < Quickfix::IntField
+	class LastMsgSeqNumProcessed < Quickfix::UInt64Field
 		def LastMsgSeqNumProcessed.field
 			return 369
 		end
@@ -688,7 +688,7 @@ module Quickfix
 		end
 	end
 
-	class HopRefID < Quickfix::IntField
+	class HopRefID < Quickfix::UInt64Field
 		def HopRefID.field
 			return 630
 		end
@@ -701,7 +701,7 @@ module Quickfix
 		end
 	end
 
-	class NextExpectedMsgSeqNum < Quickfix::IntField
+	class NextExpectedMsgSeqNum < Quickfix::UInt64Field
 		def NextExpectedMsgSeqNum.field
 			return 789
 		end
@@ -15729,7 +15729,7 @@ module Quickfix
 		end
 	end
 
-	class ApplSeqNum < Quickfix::IntField
+	class ApplSeqNum < Quickfix::UInt64Field
 		def ApplSeqNum.field
 			return 1181
 		end
@@ -15742,7 +15742,7 @@ module Quickfix
 		end
 	end
 
-	class ApplBegSeqNum < Quickfix::IntField
+	class ApplBegSeqNum < Quickfix::UInt64Field
 		def ApplBegSeqNum.field
 			return 1182
 		end
@@ -15755,7 +15755,7 @@ module Quickfix
 		end
 	end
 
-	class ApplEndSeqNum < Quickfix::IntField
+	class ApplEndSeqNum < Quickfix::UInt64Field
 		def ApplEndSeqNum.field
 			return 1183
 		end
@@ -18498,7 +18498,7 @@ module Quickfix
 		end
 	end
 
-	class ApplLastSeqNum < Quickfix::IntField
+	class ApplLastSeqNum < Quickfix::UInt64Field
 		def ApplLastSeqNum.field
 			return 1350
 		end
@@ -18589,7 +18589,7 @@ module Quickfix
 		end
 	end
 
-	class RefApplLastSeqNum < Quickfix::IntField
+	class RefApplLastSeqNum < Quickfix::UInt64Field
 		def RefApplLastSeqNum.field
 			return 1357
 		end
@@ -18602,7 +18602,7 @@ module Quickfix
 		end
 	end
 
-	class ApplNewSeqNum < Quickfix::IntField
+	class ApplNewSeqNum < Quickfix::UInt64Field
 		def ApplNewSeqNum.field
 			return 1399
 		end

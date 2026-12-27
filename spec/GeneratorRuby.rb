@@ -143,7 +143,7 @@ class GeneratorRuby
     return "UtcTimeOnly" if type == "UTCTIMEONLY"
     return "Int" if type == "NUMINGROUP"
     return "Double" if type == "PERCENTAGE"
-    return "Int" if type == "SEQNUM"
+    return "UInt64" if type == "SEQNUM"
     return "Int" if type == "LENGTH"
     return "String"
   end

@@ -1,11 +1,11 @@
 import quickfix
 
-class BeginSeqNo(quickfix.IntField):
+class BeginSeqNo(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 7)
+			quickfix.UInt64Field.__init__(self, 7)
 		else:
-			quickfix.IntField.__init__(self, 7, data)
+			quickfix.UInt64Field.__init__(self, 7, data)
 
 class BeginString(quickfix.StringField):
 	def __init__(self, data = None):
@@ -28,19 +28,19 @@ class CheckSum(quickfix.CheckSumField):
 		else:
 			quickfix.CheckSumField.__init__(self, 10, data)
 
-class EndSeqNo(quickfix.IntField):
+class EndSeqNo(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 16)
+			quickfix.UInt64Field.__init__(self, 16)
 		else:
-			quickfix.IntField.__init__(self, 16, data)
+			quickfix.UInt64Field.__init__(self, 16, data)
 
-class MsgSeqNum(quickfix.IntField):
+class MsgSeqNum(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 34)
+			quickfix.UInt64Field.__init__(self, 34)
 		else:
-			quickfix.IntField.__init__(self, 34, data)
+			quickfix.UInt64Field.__init__(self, 34, data)
 
 class MsgType(quickfix.StringField):
 	def __init__(self, data = None):
@@ -49,12 +49,12 @@ class MsgType(quickfix.StringField):
 		else:
 			quickfix.StringField.__init__(self, 35, data)
 
-class NewSeqNo(quickfix.IntField):
+class NewSeqNo(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 36)
+			quickfix.UInt64Field.__init__(self, 36)
 		else:
-			quickfix.IntField.__init__(self, 36, data)
+			quickfix.UInt64Field.__init__(self, 36, data)
 
 class PossDupFlag(quickfix.BoolField):
 	def __init__(self, data = None):
@@ -63,12 +63,12 @@ class PossDupFlag(quickfix.BoolField):
 		else:
 			quickfix.BoolField.__init__(self, 43, data)
 
-class RefSeqNum(quickfix.IntField):
+class RefSeqNum(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 45)
+			quickfix.UInt64Field.__init__(self, 45)
 		else:
-			quickfix.IntField.__init__(self, 45, data)
+			quickfix.UInt64Field.__init__(self, 45, data)
 
 class SenderCompID(quickfix.StringField):
 	def __init__(self, data = None):
@@ -294,12 +294,12 @@ class EncodedText(quickfix.StringField):
 		else:
 			quickfix.StringField.__init__(self, 355, data)
 
-class LastMsgSeqNumProcessed(quickfix.IntField):
+class LastMsgSeqNumProcessed(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 369)
+			quickfix.UInt64Field.__init__(self, 369)
 		else:
-			quickfix.IntField.__init__(self, 369, data)
+			quickfix.UInt64Field.__init__(self, 369, data)
 
 class RefTagID(quickfix.IntField):
 	def __init__(self, data = None):
@@ -371,19 +371,19 @@ class HopSendingTime(quickfix.UtcTimeStampField):
 		else:
 			quickfix.UtcTimeStampField.__init__(self, 629, data)
 
-class HopRefID(quickfix.IntField):
+class HopRefID(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 630)
+			quickfix.UInt64Field.__init__(self, 630)
 		else:
-			quickfix.IntField.__init__(self, 630, data)
+			quickfix.UInt64Field.__init__(self, 630, data)
 
-class NextExpectedMsgSeqNum(quickfix.IntField):
+class NextExpectedMsgSeqNum(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 789)
+			quickfix.UInt64Field.__init__(self, 789)
 		else:
-			quickfix.IntField.__init__(self, 789, data)
+			quickfix.UInt64Field.__init__(self, 789, data)
 
 class NewPassword(quickfix.StringField):
 	def __init__(self, data = None):
@@ -8470,26 +8470,26 @@ class ApplID(quickfix.StringField):
 		else:
 			quickfix.StringField.__init__(self, 1180, data)
 
-class ApplSeqNum(quickfix.IntField):
+class ApplSeqNum(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 1181)
+			quickfix.UInt64Field.__init__(self, 1181)
 		else:
-			quickfix.IntField.__init__(self, 1181, data)
+			quickfix.UInt64Field.__init__(self, 1181, data)
 
-class ApplBegSeqNum(quickfix.IntField):
+class ApplBegSeqNum(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 1182)
+			quickfix.UInt64Field.__init__(self, 1182)
 		else:
-			quickfix.IntField.__init__(self, 1182, data)
+			quickfix.UInt64Field.__init__(self, 1182, data)
 
-class ApplEndSeqNum(quickfix.IntField):
+class ApplEndSeqNum(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 1183)
+			quickfix.UInt64Field.__init__(self, 1183)
 		else:
-			quickfix.IntField.__init__(self, 1183, data)
+			quickfix.UInt64Field.__init__(self, 1183, data)
 
 class SecurityXMLLen(quickfix.IntField):
 	def __init__(self, data = None):
@@ -9961,12 +9961,12 @@ class ApplTotalMessageCount(quickfix.IntField):
 		else:
 			quickfix.IntField.__init__(self, 1349, data)
 
-class ApplLastSeqNum(quickfix.IntField):
+class ApplLastSeqNum(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 1350)
+			quickfix.UInt64Field.__init__(self, 1350)
 		else:
-			quickfix.IntField.__init__(self, 1350, data)
+			quickfix.UInt64Field.__init__(self, 1350, data)
 
 class NoApplIDs(quickfix.IntField):
 	def __init__(self, data = None):
@@ -10010,19 +10010,19 @@ class ApplReportID(quickfix.StringField):
 		else:
 			quickfix.StringField.__init__(self, 1356, data)
 
-class RefApplLastSeqNum(quickfix.IntField):
+class RefApplLastSeqNum(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 1357)
+			quickfix.UInt64Field.__init__(self, 1357)
 		else:
-			quickfix.IntField.__init__(self, 1357, data)
+			quickfix.UInt64Field.__init__(self, 1357, data)
 
-class ApplNewSeqNum(quickfix.IntField):
+class ApplNewSeqNum(quickfix.UInt64Field):
 	def __init__(self, data = None):
 		if data == None:
-			quickfix.IntField.__init__(self, 1399)
+			quickfix.UInt64Field.__init__(self, 1399)
 		else:
-			quickfix.IntField.__init__(self, 1399, data)
+			quickfix.UInt64Field.__init__(self, 1399, data)
 
 class ApplReportType(quickfix.IntField):
 	def __init__(self, data = None):

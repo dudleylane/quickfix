@@ -71,11 +71,42 @@ void postButton(std::ostream &s, const std::string &action, const std::string &t
 }
 
 /// A button on the session page at url that sets one of its values.
-void setButton(std::ostream &s, const std::string &url, const std::string &name, int value, const std::string &text)
+void setButton(std::ostream &s, const std::string &url, const std::string &name, int64_t value, const std::string &text)
 {
     HttpMessage change;
-    change.addParameter(name, IntConvertor::convert(value));
+    change.addParameter(name, Int64Convertor::convert(value));
     postButton(s, url + "&" + change.getParameterString().substr(1), text);
+}
+
+/// A row of the session page at url with a number, and buttons that lower and raise it. An int64_t holds both what
+/// may be an int below zero and a sequence number (#344).
+void showNumber(std::ostream &s, const std::string &name, int64_t value, const std::string &url)
+{
+    {
+        TR tr(s);
+        tr.text();
+        {
+            TD td(s);
+            td.text(name);
+        }
+        {
+            TD td(s);
+            td.text(value);
+        }
+        {
+            TD td(s);
+            td.text();
+            CENTER center(s);
+            center.text();
+            setButton(s, url, name, value - 10, "<<");
+            s << NBSP;
+            setButton(s, url, name, value - 1, "<");
+            s << NBSP << "|" << NBSP;
+            setButton(s, url, name, value + 1, ">");
+            s << NBSP;
+            setButton(s, url, name, value + 10, ">>");
+        }
+    }
 }
 
 bool hasStateParameter(const HttpMessage &request, bool sessionPage)
@@ -766,13 +797,13 @@ void HttpConnection::processSession(const HttpMessage &request, std::stringstrea
         }
         if (copy.hasParameter("Next Incoming"))
         {
-            int value = IntConvertor::convert(copy.getParameter("Next Incoming"));
+            const int64_t value = Int64Convertor::convert(copy.getParameter("Next Incoming"));
             pSession->setNextTargetMsgSeqNum(value <= 0 ? 1 : value);
             copy.removeParameter("Next Incoming");
         }
         if (copy.hasParameter("Next Outgoing"))
         {
-            int value = IntConvertor::convert(copy.getParameter("Next Outgoing"));
+            const int64_t value = Int64Convertor::convert(copy.getParameter("Next Outgoing"));
             pSession->setNextSenderMsgSeqNum(value <= 0 ? 1 : value);
             copy.removeParameter("Next Outgoing");
         }
@@ -879,8 +910,8 @@ void HttpConnection::processSession(const HttpMessage &request, std::stringstrea
         showRow(b, "ConnectionType", std::string(pSession->isInitiator() ? "initiator" : "acceptor"));
         showRow(b, "SessionTime", pSession->isSessionTime(UtcTimeStamp::now()));
         showRow(b, "Logged On", pSession->isLoggedOn());
-        showRow(b, "Next Incoming", (int)pSession->getExpectedTargetNum(), url);
-        showRow(b, "Next Outgoing", (int)pSession->getExpectedSenderNum(), url);
+        showNumber(b, "Next Incoming", pSession->getExpectedTargetNum(), url);
+        showNumber(b, "Next Outgoing", pSession->getExpectedSenderNum(), url);
         showRow(b, SEND_REDUNDANT_RESENDREQUESTS, pSession->getSendRedundantResendRequests(), url);
         showRow(b, CHECK_COMPID, pSession->getCheckCompId(), url);
         showRow(b, CHECK_LATENCY, pSession->getCheckLatency(), url);
@@ -1112,31 +1143,7 @@ void HttpConnection::showRow(std::stringstream &s, const std::string &name, cons
 
 void HttpConnection::showRow(std::stringstream &s, const std::string &name, int value, const std::string &url)
 {
-    {
-        TR tr(s);
-        tr.text();
-        {
-            TD td(s);
-            td.text(name);
-        }
-        {
-            TD td(s);
-            td.text(value);
-        }
-        {
-            TD td(s);
-            td.text();
-            CENTER center(s);
-            center.text();
-            setButton(s, url, name, value - 10, "<<");
-            s << NBSP;
-            setButton(s, url, name, value - 1, "<");
-            s << NBSP << "|" << NBSP;
-            setButton(s, url, name, value + 1, ">");
-            s << NBSP;
-            setButton(s, url, name, value + 10, ">>");
-        }
-    }
+    showNumber(s, name, value, url);
 }
 
 } // namespace FIX

@@ -838,6 +838,24 @@ TEST_CASE("DataDictionaryTests")
         CHECK(55 == delim);
     }
 
+    SECTION("aSequenceNumberIsNoIntInAnyVersion")
+    {
+        // An INT is held to 32 bits, a SEQNUM to 64 (#344).
+        for (const std::string version :
+             {"FIX40", "FIX41", "FIX42", "FIX43", "FIX44", "FIX50", "FIX50SP1", "FIX50SP2", "FIXT11"})
+        {
+            const DataDictionary dictionary(FIX::TestSettings::pathForSpec(version));
+            for (const int field : {FIELD::BeginSeqNo, FIELD::EndSeqNo, FIELD::MsgSeqNum, FIELD::NewSeqNo,
+                                    FIELD::RefSeqNum, FIELD::LastMsgSeqNumProcessed})
+            {
+                INFO(version << ", field " << field);
+                TYPE::Type type = TYPE::SeqNum; // stays if the version has no such field
+                dictionary.getFieldType(field, type);
+                CHECK(type == TYPE::SeqNum);
+            }
+        }
+    }
+
     SECTION("readFromStream")
     {
         std::fstream stream(FIX::TestSettings::pathForSpec("FIX43"));

@@ -1097,7 +1097,7 @@ void Session::generateResendRequest(const std::string &beginString, SEQNUM msgSe
 {
     Message resendRequest = newMessage(MsgType(MsgType_ResendRequest));
 
-    BeginSeqNo beginSeqNo((int)getExpectedTargetNum());
+    BeginSeqNo beginSeqNo(getExpectedTargetNum());
     EndSeqNo endSeqNo(msgSeqNum - 1);
     if (beginString >= FIX::BeginString_FIX42)
     {

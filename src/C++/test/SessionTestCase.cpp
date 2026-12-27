@@ -2087,6 +2087,29 @@ TEST_CASE_METHOD(acceptorFixture, "AcceptorSessionTestCase")
         CHECK(1 == toResendRequest);
     }
 
+    SECTION("resendRequestBeyond32Bits")
+    {
+        object->next(createLogon("ISLD", "TW", 1), now);
+        // The last number an int holds, the next one, and others that an int would change (#344).
+        for (const FIX::SEQNUM first :
+             {2147483647ULL, 2147483648ULL, 3000000000ULL, 4294967301ULL, 18446744073709551000ULL})
+        {
+            INFO("the gap begins at " << first);
+            toResendRequest = 0;
+            object->setNextTargetMsgSeqNum(first);
+            for (const int ahead : {5, 6}) // one request for the gap, whatever else arrives beyond it
+            {
+                FIX42::Heartbeat heartbeat = createHeartbeat("ISLD", "TW", 1);
+                heartbeat.getHeader().setField(MsgSeqNum(first + ahead));
+                object->next(heartbeat, now);
+            }
+            CHECK(1 == toResendRequest);
+            BeginSeqNo beginSeqNo;
+            sentResendRequest.getField(beginSeqNo);
+            CHECK(first == beginSeqNo.getValue());
+        }
+    }
+
     SECTION("incrMsgSeqNum")
     {
         CHECK(1 == object->getExpectedSenderNum());
