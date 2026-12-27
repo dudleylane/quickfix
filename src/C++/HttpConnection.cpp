@@ -19,6 +19,8 @@
 
 #include "config.h"
 #include <arpa/inet.h>
+#include <cerrno>
+#include <chrono>
 #include <poll.h>
 
 #include "HtmlBuilder.h"
@@ -191,7 +193,32 @@ HttpConnection::HttpConnection(socket_handle s) : m_socket(s)
 #endif
 }
 
-bool HttpConnection::send(const std::string &msg) { return socket_send(m_socket, msg.c_str(), msg.length()) >= 0; }
+bool HttpConnection::send(const std::string &msg)
+{
+    // The socket does not block: it takes what fits its buffer, and the rest once the client has taken that. The panel
+    // has one thread for all its clients, so each gets ten seconds for this in all (#345).
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    for (std::string::size_type sent = 0; sent < msg.length();)
+    {
+        const ssize_t size = socket_send(m_socket, msg.c_str() + sent, msg.length() - sent);
+        if (size >= 0)
+        {
+            sent += static_cast<std::string::size_type>(size);
+            continue;
+        }
+        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+        {
+            return false; // the client has gone
+        }
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count();
+        struct pollfd room = {m_socket, POLLOUT, 0};
+        if (left <= 0 || (poll(&room, 1, static_cast<int>(left)) < 0 && errno != EINTR))
+        {
+            return false;
+        }
+    }
+    return true;
+}
 
 void HttpConnection::disconnect(int error)
 {
@@ -270,8 +297,8 @@ bool HttpConnection::readMessage(std::string &msg) EXCEPT(SocketRecvFailed)
     catch (MessageParseError &)
     {
         disconnect(400);
+        return false;
     }
-    return true;
 }
 
 void HttpConnection::processStream()

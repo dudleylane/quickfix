@@ -35,6 +35,7 @@
 #include "TestPorts.h"
 #include "catch_amalgamated.hpp"
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <atomic>
 #include <chrono>
@@ -47,6 +48,7 @@
 #include <memory>
 #include <mutex>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sstream>
 #include <sys/socket.h>
 #include <thread>
@@ -108,6 +110,17 @@ TEST_CASE("HttpMessageTests")
         CHECK_THROWS_AS(object.setString(strBad3), InvalidMessage);
     }
 
+    SECTION("aResponseStatesItsLength")
+    {
+        for (const int status : {200, 404})
+        {
+            const std::string response = HttpMessage::createResponse(status, "text");
+            const std::string::size_type body = response.find("\r\n\r\n") + 4;
+            CHECK(response.find("\r\nContent-Length: " + std::to_string(response.size() - body) + "\r\n") < body);
+            CHECK(response.find("\r\nConnection: close\r\n") < body);
+        }
+    }
+
     SECTION("parametersAreEncodedInAUrl")
     {
         std::string bytes;
@@ -140,9 +153,18 @@ HttpMessage request(const std::string &method, const std::string &target, const 
     return HttpMessage(method + " " + target + " HTTP/1.1\r\n" + headers + "\r\n");
 }
 
-std::string exchange(int port, const std::string &text)
+// What the server at port answers to text. A client that takes little at a time, in small packets and with a small
+// buffer, makes the server wait for it: a page of 273 kB was cut at 30 kB (#345).
+std::string exchange(int port, const std::string &text, bool littleAtATime = false)
 {
     const socket_handle s = socket_createConnector();
+    if (littleAtATime)
+    {
+        const int packet = 536, buffer = 4096;
+        CHECK(::setsockopt(s, IPPROTO_TCP, TCP_MAXSEG, &packet, sizeof(packet)) +
+                  ::setsockopt(s, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof(buffer)) ==
+              0);
+    }
     if (socket_connect(s, "127.0.0.1", port) < 0)
     {
         socket_close(s);
@@ -152,6 +174,11 @@ std::string exchange(int port, const std::string &text)
     std::string response;
     char buffer[4096];
     ssize_t size;
+    if (littleAtATime && ::recv(s, buffer, 1, MSG_PEEK) > 0)
+    {
+        // The answer has begun, and the server's buffer is full before the client reads any of it.
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
     while ((size = socket_recv(s, buffer, sizeof(buffer))) > 0)
     {
         response.append(buffer, static_cast<size_t>(size));
@@ -404,6 +431,26 @@ TEST_CASE("AdminPageTests")
         CHECK(session.getExpectedSenderNum() == 1); // nothing below the first number is set, zero included
         press(3);
         CHECK(session.getExpectedSenderNum() == 1);
+    }
+
+    SECTION("aLongPageArrivesWhole")
+    {
+        for (int i = 0; i < 1500; ++i)
+        {
+            addSession("S", "T" + std::to_string(i), "");
+        }
+        const std::string page = exchange(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", true);
+        CHECK(page.ends_with("</HTML>"));
+        const std::map<std::string, std::string> links = linksOf(page);
+        CHECK(std::ranges::count_if(sessions, [&links](const std::unique_ptr<Session> &session)
+                                    { return links.contains(session->getSessionID().toString()); }) == 1500);
+    }
+
+    SECTION("aRefusedRequestIsAnsweredOnce")
+    {
+        const std::string page = ::exchange(port, "GET /" + std::string(2048, 'a')); // longer than any request may be
+        CHECK(page.starts_with("HTTP/1.1 400 "));
+        CHECK(page.find("HTTP/1.1 ", 1) == std::string::npos);
     }
 
     SECTION("whatARequestHoldsIsShownAsText")

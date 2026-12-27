@@ -315,21 +315,27 @@ std::string HttpMessage::createResponse(int error, const std::string &text)
         errorString = "Unknown";
     }
 
-    std::stringstream response;
-    response << "HTTP/1.1 " << error << " " << errorString << "\r\n"
-             << "Server: QuickFIX" << "\r\n"
-             << "Content-Type: text/html; charset=iso-8859-1" << "\r\n\r\n"
-             << "<!DOCTYPE HTML PUBLIC \"-//IETF//DTD HTML 2.0//EN\">";
-
+    std::stringstream body;
+    body << "<!DOCTYPE HTML PUBLIC \"-//IETF//DTD HTML 2.0//EN\">";
     if (error < 200 || error >= 300)
     {
-        response << "<HTML><HEAD><TITLE>" << error << " " << errorString << "</TITLE></HEAD><BODY>"
-                 << "<H1>" << error << " " << errorString << "</H1>" << text << "</BODY></HTML>";
+        body << "<HTML><HEAD><TITLE>" << error << " " << errorString << "</TITLE></HEAD><BODY>"
+             << "<H1>" << error << " " << errorString << "</H1>" << text << "</BODY></HTML>";
     }
     else
     {
-        response << text;
+        body << text;
     }
+
+    // With its length, a client can tell a page that was cut short from a whole one (#345). A stream might group the
+    // digits, as the program's locale has it; to_string does not.
+    std::stringstream response;
+    response << "HTTP/1.1 " << error << " " << errorString << "\r\n"
+             << "Server: QuickFIX" << "\r\n"
+             << "Content-Type: text/html; charset=iso-8859-1" << "\r\n"
+             << "Content-Length: " << std::to_string(body.view().size()) << "\r\n"
+             << "Connection: close" << "\r\n\r\n"
+             << body.view();
 
     return response.str();
 }
