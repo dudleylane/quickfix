@@ -447,8 +447,8 @@
  <components />
  <fields>
   <field number='1' name='Account' type='CHAR' />
-  <field number='2' name='AdvId' type='INT' />
-  <field number='3' name='AdvRefID' type='INT' />
+  <field number='2' name='AdvId' type='CHAR' />
+  <field number='3' name='AdvRefID' type='CHAR' />
   <field number='4' name='AdvSide' type='CHAR'>
    <value enum='B' description='BUY' />
    <value enum='S' description='SELL' />
@@ -475,7 +475,7 @@
   <field number='14' name='CumQty' type='INT' />
   <field number='15' name='Currency' type='CHAR' />
   <field number='16' name='EndSeqNo' type='SEQNUM' />
-  <field number='17' name='ExecID' type='INT' />
+  <field number='17' name='ExecID' type='CHAR' />
   <field number='18' name='ExecInst' type='CHAR'>
    <value enum='0' description='STAY_ON_OFFER_SIDE' />
    <value enum='1' description='NOT_HELD' />
@@ -503,7 +503,7 @@
    <value enum='R' description='PRIMARY_PEG' />
    <value enum='S' description='SUSPEND' />
   </field>
-  <field number='19' name='ExecRefID' type='INT' />
+  <field number='19' name='ExecRefID' type='CHAR' />
   <field number='20' name='ExecTransType' type='CHAR'>
    <value enum='0' description='NEW' />
    <value enum='1' description='CANCEL' />
@@ -522,7 +522,7 @@
    <value enum='4' description='ISIN_NUMBER' />
    <value enum='5' description='RIC_CODE' />
   </field>
-  <field number='23' name='IOIid' type='INT' />
+  <field number='23' name='IOIid' type='CHAR' />
   <field number='24' name='IOIOthSvc' type='CHAR'>
    <value enum='A' description='AUTEX' />
    <value enum='B' description='BRIDGE' />
@@ -532,7 +532,7 @@
    <value enum='L' description='LOW' />
    <value enum='M' description='MEDIUM' />
   </field>
-  <field number='26' name='IOIRefID' type='INT' />
+  <field number='26' name='IOIRefID' type='CHAR' />
   <field number='27' name='IOIShares' type='CHAR'>
    <value enum='L' description='LARGE' />
    <value enum='M' description='MEDIUM' />
@@ -691,13 +691,13 @@
   <field number='67' name='ListSeqNo' type='INT' />
   <field number='68' name='ListNoOrds' type='INT' />
   <field number='69' name='ListExecInst' type='CHAR' />
-  <field number='70' name='AllocID' type='INT' />
+  <field number='70' name='AllocID' type='CHAR' />
   <field number='71' name='AllocTransType' type='CHAR'>
    <value enum='0' description='NEW' />
    <value enum='1' description='REPLACE' />
    <value enum='2' description='CANCEL' />
   </field>
-  <field number='72' name='RefAllocID' type='INT' />
+  <field number='72' name='RefAllocID' type='CHAR' />
   <field number='73' name='NoOrders' type='INT' />
   <field number='74' name='AvgPrxPrecision' type='INT' />
   <field number='75' name='TradeDate' type='DATE' />

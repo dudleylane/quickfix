@@ -856,6 +856,26 @@ TEST_CASE("DataDictionaryTests")
         }
     }
 
+    SECTION("anIDOfFIX40NeedNotFitAnInt")
+    {
+        // FIX 4.0 calls these IDs ints and sets no limit. Their C++ fields are strings (#346).
+        const DataDictionary dictionary(FIX::TestSettings::pathForSpec("FIX40"));
+        for (const int field : {FIELD::AdvId, FIELD::AdvRefID, FIELD::ExecID, FIELD::ExecRefID, FIELD::IOIid,
+                                FIELD::IOIRefID, FIELD::AllocID, FIELD::RefAllocID})
+        {
+            INFO("field " << field);
+            TYPE::Type type = TYPE::Unknown;
+            CHECK(dictionary.getFieldType(field, type));
+            CHECK(type == TYPE::String);
+        }
+
+        const Message report("8=FIX.4.0\0019=0\00135=8\00134=2\00149=A\00152=20261227-00:00:00\00156=B\00137=1\001"
+                             "17=20261227000001\00120=0\00139=0\00155=X\00154=1\00138=100\00132=0\00131=0\00114=0\001"
+                             "6=0\00110=000\001",
+                             false);
+        CHECK_NOTHROW(dictionary.validate(report));
+    }
+
     SECTION("readFromStream")
     {
         std::fstream stream(FIX::TestSettings::pathForSpec("FIX43"));
