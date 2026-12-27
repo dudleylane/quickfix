@@ -31,6 +31,7 @@
 #include <ThreadedSocketInitiator.h>
 #include <Utility.h>
 
+#include "../scope_guard.hpp"
 #include "TestPorts.h"
 #include "catch_amalgamated.hpp"
 
@@ -42,6 +43,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <netinet/in.h>
@@ -49,8 +51,19 @@
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 using namespace FIX;
+
+namespace
+{
+// Whether text holds only what a URL can hold, so that a browser sends all of it, and as it stands.
+bool isUrl(const std::string &text)
+{
+    return text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~%/?&=") ==
+           std::string::npos;
+}
+} // namespace
 
 TEST_CASE("HttpMessageTests")
 {
@@ -93,6 +106,30 @@ TEST_CASE("HttpMessageTests")
         CHECK_THROWS_AS(object.setString(strBad1), InvalidMessage);
         CHECK_THROWS_AS(object.setString(strBad2), InvalidMessage);
         CHECK_THROWS_AS(object.setString(strBad3), InvalidMessage);
+    }
+
+    SECTION("parametersAreEncodedInAUrl")
+    {
+        std::string bytes;
+        for (int byte = 0; byte < 256; ++byte)
+        {
+            bytes += static_cast<char>(byte);
+        }
+        HttpMessage link;
+        link.addParameter(bytes, bytes);
+        link.addParameter("Next Incoming", "2");
+        const std::string url = link.getParameterString();
+        CHECK("&Next%20Incoming=2" == url.substr(url.size() - 18));
+        CHECK(isUrl(url));
+        CHECK(link.getParameters() == HttpMessage("GET /" + url + " HTTP/1.1\r\n\r\n").getParameters());
+
+        // What no page writes, but a program may send: a + is no space, and a % stays if no two hex digits follow it.
+        const HttpMessage other("GET /?plus=1+1&end=5%&one=%4&not=%4G%G4&lower=%2b HTTP/1.1\r\n\r\n");
+        CHECK("1+1" == other.getParameter("plus"));
+        CHECK("5%" == other.getParameter("end"));
+        CHECK("%4" == other.getParameter("one"));
+        CHECK("%4G%G4" == other.getParameter("not"));
+        CHECK("+" == other.getParameter("lower"));
     }
 }
 
@@ -241,6 +278,124 @@ TEST_CASE("HttpServerTests")
         CHECK(exchange(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").find(" 200 ") != std::string::npos);
         HttpServer::stopGlobal(withPort);
         CHECK(exchange(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").empty());
+    }
+}
+
+namespace
+{
+// Where a page's links and buttons lead, by their text, both as a browser reads them; after some text of the page, and
+// of two with one text the first.
+std::map<std::string, std::string> linksOf(const std::string &page, const std::string &after = "")
+{
+    const auto plain = [](std::string html)
+    {
+        string_replace("&lt;", "<", html);
+        string_replace("&gt;", ">", html);
+        string_replace("&quot;", "\"", html);
+        string_replace("&#39;", "'", html);
+        string_replace("&amp;", "&", html);
+        return html;
+    };
+    std::map<std::string, std::string> links;
+    std::string::size_type at = page.find(after);
+    while ((at = page.find("='/", at)) != std::string::npos)
+    {
+        const std::string::size_type url = at + 2;
+        at = page.find('\'', url);
+        std::string::size_type text = page.find('>', at) + 1;
+        if (page[text] == '<') // a form, whose button follows
+        {
+            text = page.find('>', text) + 1;
+        }
+        links.emplace(plain(page.substr(text, page.find('<', text) - text)), plain(page.substr(url, at - url)));
+    }
+    return links;
+}
+} // namespace
+
+// The admin pages of sessions whose IDs hold characters that mean something in a URL or in HTML (#329).
+TEST_CASE("AdminPageTests")
+{
+    NullApplication application;
+    MemoryStoreFactory stores;
+    std::vector<std::unique_ptr<Session>> sessions;
+    const auto addSession =
+        [&](const std::string &senderCompID, const std::string &targetCompID, const std::string &qualifier)
+    {
+        const UtcTimeOnly midnight(0, 0, 0);
+        sessions.push_back(std::make_unique<Session>([]() { return UtcTimeStamp::now(); }, application, stores,
+                                                     SessionID("FIX.4.2", senderCompID, targetCompID, qualifier),
+                                                     DataDictionaryProvider(), TimeRange(midnight, midnight, -1, -1), 0,
+                                                     nullptr));
+        sessions.back()->setNextSenderMsgSeqNum(5);
+    };
+
+    const int port = freePort();
+    const SessionSettings settings = settingsFrom("HttpAcceptPort=" + std::to_string(port) + "\n");
+    HttpServer::startGlobal(settings);
+    const auto stop = sg::make_scope_guard([&settings]() { HttpServer::stopGlobal(settings); });
+    const auto open = [port](const std::string &method, const std::string &url)
+    {
+        CHECK(isUrl(url));
+        return ::exchange(port, method + " " + url + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+    };
+
+    SECTION("everyLinkLeadsToItsOwnSession")
+    {
+        // Beside the session of A, one for each printable character: a link cut short there leads to A's page, and one
+        // whose %41 is read as a character to none.
+        std::string printable;
+        addSession("S", "A", "");
+        for (char c = ' '; c <= '~'; ++c)
+        {
+            addSession("S", std::string("A") + c + "41", "");
+            printable += c;
+        }
+        addSession(printable, printable, printable);
+
+        std::map<std::string, std::string> links = linksOf(open("GET", "/"));
+        for (const std::unique_ptr<Session> &session : sessions)
+        {
+            const std::string id = session->getSessionID().toString();
+            const std::string link = links[id];
+            INFO(id << " at " << link);
+            const std::string page = open("GET", link);
+            CHECK(session->getExpectedSenderNum() == 5); // no other session's button has reset it
+            open("POST", linksOf(page, "Next Incoming")[">"]);
+            CHECK(session->getExpectedTargetNum() == 2);
+            for (const std::string action : {"refresh", "reset"})
+            {
+                auto question = linksOf(open("GET", linksOf(page)[action == "reset" ? "RESET" : "REFRESH"]));
+                CHECK(question[id] == link);
+                CHECK(question["NO, do not " + action + " session"] == link);
+                CHECK(linksOf(open("POST", question["YES, " + action + " session"]))[id] == link);
+            }
+            CHECK(session->getExpectedSenderNum() == 1);
+            CHECK(session->getExpectedTargetNum() == 1);
+        }
+    }
+
+    SECTION("whatARequestHoldsIsShownAsText")
+    {
+        addSession("S", "<b>'\"&", "");
+        const std::string markup = "%3Cb%3E%27%22%26"; // the same, as a browser sends it
+        const std::string ids = "?BeginString=FIX.4.2&SenderCompID=S&TargetCompID=" + markup;
+        const std::string other = "Sessions?" + markup + "=" + markup;
+        for (const std::string url :
+             {"/?" + markup + "=" + markup, "/reset" + other, "/refresh" + other, "/enable" + other, "/disable" + other,
+              "/session" + ids, "/session" + ids + "&MaxLatency=" + markup, "/resetSession" + ids,
+              "/resetSession" + ids + "&confirm=1", "/refreshSession" + ids, "/refreshSession" + ids + "&confirm=1"})
+        {
+            INFO(url);
+            std::string page = open("POST", url);
+            CHECK(page.find(" 200 ") != std::string::npos);
+            // Every page but the four that ask about all sessions names this one, or the number it refuses.
+            const std::string text = "&lt;b>'\"&amp;";
+            CHECK((page.find(text) == std::string::npos) == (url.find("Sessions?") != std::string::npos));
+            string_replace(text, "", page);
+            CHECK(page.find("<b>") == std::string::npos);
+            CHECK(page.find("'\"") == std::string::npos);
+        }
     }
 }
 

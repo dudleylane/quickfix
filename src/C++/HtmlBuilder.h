@@ -30,6 +30,27 @@
 
 namespace HTML
 {
+/// value as text, where only & and < mean anything.
+inline std::string escapeText(const std::string &value)
+{
+    std::string result;
+    for (const char c : value)
+    {
+        switch (c)
+        {
+        case '&':
+            result += "&amp;";
+            break;
+        case '<':
+            result += "&lt;";
+            break;
+        default:
+            result += c;
+        }
+    }
+    return result;
+}
+
 class TAG
 {
 public:
@@ -37,7 +58,7 @@ public:
 
     virtual ~TAG()
     {
-        m_stream << m_value.str();
+        m_stream << escapeText(m_value.str());
         m_stream << "</" << m_tag << ">";
     }
 
@@ -72,6 +93,7 @@ class A : public TAG
 public:
     A(std::ostream &stream) : TAG("A", stream) {}
 
+    /// value is a URL whose parameters are encoded, and so holds no quote.
     A &href(const std::string &value)
     {
         m_stream << " href='" << value << "'";
@@ -133,7 +155,7 @@ public:
     HR(std::ostream &stream) : TAG("HR", stream) {}
 };
 
-const char *NBSP = "&nbsp;";
+inline const char *NBSP = "&nbsp;";
 
 class TABLE : public TAG
 {

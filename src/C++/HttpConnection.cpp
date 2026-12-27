@@ -70,6 +70,14 @@ void postButton(std::ostream &s, const std::string &action, const std::string &t
       << "<BUTTON type='submit'>" << escapeAttribute(text) << "</BUTTON></FORM>";
 }
 
+/// A button on the session page at url that sets one of its values.
+void setButton(std::ostream &s, const std::string &url, const std::string &name, int value, const std::string &text)
+{
+    HttpMessage change;
+    change.addParameter(name, IntConvertor::convert(value));
+    postButton(s, url + "&" + change.getParameterString().substr(1), text);
+}
+
 bool hasStateParameter(const HttpMessage &request, bool sessionPage)
 {
     for (const auto &parameter : request.getParameters())
@@ -346,7 +354,7 @@ void HttpConnection::processRequest(const HttpMessage &request)
     catch (std::exception &e)
     {
         error = 400;
-        b << e.what();
+        b << escapeText(e.what());
     }
 
     std::string response = "<HTML>" + h.str() + b.str() + "</HTML>";
@@ -440,16 +448,17 @@ void HttpConnection::processRoot(const HttpMessage &request, std::stringstream &
             {
                 TD td(b);
                 td.text();
-                std::string href = "/session?BeginString=" + sessionID.getBeginString().getValue() +
-                                   "&SenderCompID=" + sessionID.getSenderCompID().getValue() +
-                                   "&TargetCompID=" + sessionID.getTargetCompID().getValue();
+                HttpMessage link;
+                link.addParameter("BeginString", sessionID.getBeginString().getValue());
+                link.addParameter("SenderCompID", sessionID.getSenderCompID().getValue());
+                link.addParameter("TargetCompID", sessionID.getTargetCompID().getValue());
                 if (sessionID.getSessionQualifier().size())
                 {
-                    href += "&SessionQualifier=" + sessionID.getSessionQualifier();
+                    link.addParameter("SessionQualifier", sessionID.getSessionQualifier());
                 }
 
                 A a(b);
-                a.href(href).text(sessionID.toString());
+                a.href("/session" + link.getParameterString()).text(sessionID.toString());
             }
             {
                 TD td(b);
@@ -538,7 +547,7 @@ void HttpConnection::processResetSessions(const HttpMessage &request, std::strin
     }
     catch (std::exception &e)
     {
-        b << e.what();
+        b << escapeText(e.what());
     }
 }
 
@@ -600,7 +609,7 @@ void HttpConnection::processRefreshSessions(const HttpMessage &request, std::str
     }
     catch (std::exception &e)
     {
-        b << e.what();
+        b << escapeText(e.what());
     }
 }
 
@@ -662,7 +671,7 @@ void HttpConnection::processEnableSessions(const HttpMessage &request, std::stri
     }
     catch (std::exception &e)
     {
-        b << e.what();
+        b << escapeText(e.what());
     }
 }
 
@@ -724,7 +733,7 @@ void HttpConnection::processDisableSessions(const HttpMessage &request, std::str
     }
     catch (std::exception &e)
     {
-        b << e.what();
+        b << escapeText(e.what());
     }
 }
 
@@ -755,17 +764,17 @@ void HttpConnection::processSession(const HttpMessage &request, std::stringstrea
             copy.getParameter("Enabled") == "0" ? pSession->logout() : pSession->logon();
             copy.removeParameter("Enabled");
         }
-        if (copy.hasParameter("Next%20Incoming"))
+        if (copy.hasParameter("Next Incoming"))
         {
-            int value = IntConvertor::convert(copy.getParameter("Next%20Incoming"));
+            int value = IntConvertor::convert(copy.getParameter("Next Incoming"));
             pSession->setNextTargetMsgSeqNum(value <= 0 ? 1 : value);
-            copy.removeParameter("Next%20Incoming");
+            copy.removeParameter("Next Incoming");
         }
-        if (copy.hasParameter("Next%20Outgoing"))
+        if (copy.hasParameter("Next Outgoing"))
         {
-            int value = IntConvertor::convert(copy.getParameter("Next%20Outgoing"));
+            int value = IntConvertor::convert(copy.getParameter("Next Outgoing"));
             pSession->setNextSenderMsgSeqNum(value <= 0 ? 1 : value);
-            copy.removeParameter("Next%20Outgoing");
+            copy.removeParameter("Next Outgoing");
         }
         if (copy.hasParameter(SEND_REDUNDANT_RESENDREQUESTS))
         {
@@ -849,7 +858,7 @@ void HttpConnection::processSession(const HttpMessage &request, std::stringstrea
             caption.text();
             EM em(b);
             em.text();
-            b << sessionID;
+            b << escapeText(sessionID.toString());
             {
                 HR hr(b);
                 hr.text();
@@ -888,7 +897,7 @@ void HttpConnection::processSession(const HttpMessage &request, std::stringstrea
     }
     catch (std::exception &e)
     {
-        b << e.what();
+        b << escapeText(e.what());
     }
 }
 
@@ -946,7 +955,7 @@ void HttpConnection::processResetSession(const HttpMessage &request, std::string
                 b << "Are you sure you want to reset session ";
                 {
                     A a(b);
-                    a.href(sessionUrl + request.getParameterString()).text(sessionID.toString());
+                    a.href(sessionUrl).text(sessionID.toString());
                 }
                 b << "?";
             }
@@ -968,7 +977,7 @@ void HttpConnection::processResetSession(const HttpMessage &request, std::string
     }
     catch (std::exception &e)
     {
-        b << e.what();
+        b << escapeText(e.what());
     }
 }
 
@@ -1026,7 +1035,7 @@ void HttpConnection::processRefreshSession(const HttpMessage &request, std::stri
                 b << "Are you sure you want to refresh session ";
                 {
                     A a(b);
-                    a.href(sessionUrl + request.getParameterString()).text(sessionID.toString());
+                    a.href(sessionUrl).text(sessionID.toString());
                 }
                 b << "?";
             }
@@ -1048,7 +1057,7 @@ void HttpConnection::processRefreshSession(const HttpMessage &request, std::stri
     }
     catch (std::exception &e)
     {
-        b << e.what();
+        b << escapeText(e.what());
     }
 }
 
@@ -1072,9 +1081,7 @@ void HttpConnection::showRow(std::stringstream &s, const std::string &name, bool
             center.text();
             if (url.size())
             {
-                std::stringstream href;
-                href << url << "&" << name << "=" << !value;
-                postButton(s, href.str(), "toggle");
+                setButton(s, url, name, !value, "toggle");
             }
         }
     }
@@ -1121,29 +1128,13 @@ void HttpConnection::showRow(std::stringstream &s, const std::string &name, int 
             td.text();
             CENTER center(s);
             center.text();
-            {
-                std::stringstream href;
-                href << url << "&" << name << "=" << value - 10;
-                postButton(s, href.str(), "<<");
-            }
+            setButton(s, url, name, value - 10, "<<");
             s << NBSP;
-            {
-                std::stringstream href;
-                href << url << "&" << name << "=" << value - 1;
-                postButton(s, href.str(), "<");
-            }
+            setButton(s, url, name, value - 1, "<");
             s << NBSP << "|" << NBSP;
-            {
-                std::stringstream href;
-                href << url << "&" << name << "=" << value + 1;
-                postButton(s, href.str(), ">");
-            }
+            setButton(s, url, name, value + 1, ">");
             s << NBSP;
-            {
-                std::stringstream href;
-                href << url << "&" << name << "=" << value + 10;
-                postButton(s, href.str(), ">>");
-            }
+            setButton(s, url, name, value + 10, ">>");
         }
     }
 }

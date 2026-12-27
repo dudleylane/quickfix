@@ -21,11 +21,59 @@
 
 #include "HttpMessage.h"
 #include "Utility.h"
+#include <charconv>
 #include <iomanip>
 #include <sstream>
 
 namespace FIX
 {
+namespace
+{
+/// value as part of a URL's parameter: only letters, digits and -._~ stay, every other byte becomes %XX.
+std::string percentEncode(const std::string &value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    std::string result;
+    for (const char c : value)
+    {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+            c == '_' || c == '~')
+        {
+            result += c;
+        }
+        else
+        {
+            const unsigned char byte = static_cast<unsigned char>(c);
+            result += '%';
+            result += digits[byte >> 4];
+            result += digits[byte & 15];
+        }
+    }
+    return result;
+}
+
+/// What percentEncode() was given. A % that two hex digits do not follow stays, and so does a +: no page has a form
+/// field, whose spaces a browser sends as one.
+std::string percentDecode(const std::string &value)
+{
+    std::string result;
+    for (std::string::size_type i = 0; i < value.size(); ++i)
+    {
+        const char *digits = value.data() + i + 1;
+        unsigned char byte = 0;
+        if (value[i] == '%' && i + 2 < value.size() && std::from_chars(digits, digits + 2, byte, 16).ptr == digits + 2)
+        {
+            result += static_cast<char>(byte);
+            i += 2;
+        }
+        else
+        {
+            result += value[i];
+        }
+    }
+    return result;
+}
+} // namespace
 
 HttpMessage::HttpMessage() {}
 
@@ -41,6 +89,17 @@ std::string &HttpMessage::toString(std::string &str) const
 {
     str = m_root + getParameterString();
     return str;
+}
+
+const std::string HttpMessage::getParameterString() const
+{
+    std::string result;
+    for (Parameters::const_iterator i = m_parameters.begin(); i != m_parameters.end(); ++i)
+    {
+        result += (i == m_parameters.begin()) ? "?" : "&";
+        result += percentEncode(i->first) + "=" + percentEncode(i->second);
+    }
+    return result;
 }
 
 void HttpMessage::setString(const std::string &string) EXCEPT(InvalidMessage)
@@ -121,8 +180,8 @@ void HttpMessage::setString(const std::string &string) EXCEPT(InvalidMessage)
         }
         std::string::size_type tempPos = paramPos;
         paramPos = parameters.find_first_of("&", paramPos + 1);
-        std::string key = parameters.substr(tempPos + 1, sepPos - tempPos - 1);
-        std::string value = parameters.substr(sepPos + 1, paramPos - sepPos - 1);
+        std::string key = percentDecode(parameters.substr(tempPos + 1, sepPos - tempPos - 1));
+        std::string value = percentDecode(parameters.substr(sepPos + 1, paramPos - sepPos - 1));
         m_parameters[key] = value;
     }
 }

@@ -77,16 +77,8 @@ public:
     /// The Origin header's value, empty if the request had none.
     const std::string &getOrigin() const { return m_origin; }
 
-    const std::string getParameterString() const
-    {
-        std::string result;
-        for (Parameters::const_iterator i = m_parameters.begin(); i != m_parameters.end(); ++i)
-        {
-            result += (i == m_parameters.begin()) ? "?" : "&";
-            result += i->first + "=" + i->second;
-        }
-        return result;
-    }
+    /// The parameters as a URL holds them, their names and values percent-encoded.
+    const std::string getParameterString() const;
 
     const Parameters &getParameters() const { return m_parameters; }
 
