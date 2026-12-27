@@ -586,12 +586,12 @@ private:
 
     /// Check if group count matches number of groups in
     void checkGroupCount(const FieldBase &field, const FieldMap &fieldMap, const std::string &msgType) const
-        EXCEPT(RepeatingGroupCountMismatch)
+        EXCEPT(RepeatingGroupCountMismatch, IncorrectDataFormat)
     {
         int fieldNum = field.getTag();
         if (isGroup(msgType, fieldNum))
         {
-            if ((int)fieldMap.groupCount(fieldNum) != IntConvertor::convert(field.getString()))
+            if ((int)fieldMap.groupCount(fieldNum) != IntField::valueOf(field))
             {
                 throw RepeatingGroupCountMismatch(fieldNum);
             }

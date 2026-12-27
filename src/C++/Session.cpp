@@ -26,6 +26,7 @@
 #include <iostream>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <pthread.h>
 
 namespace FIX
@@ -310,6 +311,18 @@ void Session::nextLogon(const Message &logon, const UtcTimeStamp &now)
     const bool resetRequested = m_state.receivedReset() && !m_state.sentReset();
     const bool resetOnLogon = !m_state.initiate() && m_resetOnLogon;
 
+    // What this session takes over from a Logon is read here, before the Logon changes anything.
+    int heartBtInt = m_state.heartBtInt();
+    if (!m_state.initiate() || resetRequested)
+    {
+        heartBtInt = logon.getField<HeartBtInt>().getValue();
+    }
+    std::optional<SEQNUM> nextExpectedMsgSeqNum;
+    if (logon.isSetField(FIELD::NextExpectedMsgSeqNum))
+    {
+        nextExpectedMsgSeqNum = logon.getField<NextExpectedMsgSeqNum>().getValue();
+    }
+
     if (!verify(logon, false, !(resetRequested || resetOnLogon)))
     {
         return;
@@ -335,18 +348,17 @@ void Session::nextLogon(const Message &logon, const UtcTimeStamp &now)
     m_state.receivedLogon(true);
 
     bool sendRetransmitsAfterLogon = false;
-    NextExpectedMsgSeqNum nextExpectedMsgSeqNum;
-    if (logon.getFieldIfSet(nextExpectedMsgSeqNum))
+    if (nextExpectedMsgSeqNum)
     {
-        if (nextExpectedMsgSeqNum.getValue() < getExpectedSenderNum())
+        if (*nextExpectedMsgSeqNum < getExpectedSenderNum())
         {
             sendRetransmitsAfterLogon = true;
         }
-        else if (nextExpectedMsgSeqNum.getValue() > getExpectedSenderNum())
+        else if (*nextExpectedMsgSeqNum > getExpectedSenderNum())
         {
             std::stringstream stream;
             stream << "NextExpectedMsgSeqNum too high, expecting " << getExpectedSenderNum() << " but received "
-                   << nextExpectedMsgSeqNum;
+                   << *nextExpectedMsgSeqNum;
             m_state.onEvent(stream.str());
             generateLogout(stream.str());
             disconnect();
@@ -356,7 +368,7 @@ void Session::nextLogon(const Message &logon, const UtcTimeStamp &now)
 
     if (!m_state.initiate() || (m_state.receivedReset() && !m_state.sentReset()))
     {
-        logon.getFieldIfSet(m_state.heartBtInt());
+        m_state.heartBtInt(HeartBtInt(heartBtInt));
         m_state.onEvent("Received logon request");
         generateLogon(logon);
         m_state.onEvent("Responding to logon request");
@@ -397,7 +409,7 @@ void Session::nextLogon(const Message &logon, const UtcTimeStamp &now)
 
     if (sendRetransmitsAfterLogon)
     {
-        auto beginSeqNo = nextExpectedMsgSeqNum.getValue();
+        auto beginSeqNo = *nextExpectedMsgSeqNum;
         auto endSeqNo = getExpectedSenderNum() - 1;
         m_state.onEvent("Sending retransmits due to received NextExpectedMsgSeqNum is too low. FROM: " +
                         SEQNUM_CONVERTOR::convert(beginSeqNo) + " TO: " + SEQNUM_CONVERTOR::convert(endSeqNo));

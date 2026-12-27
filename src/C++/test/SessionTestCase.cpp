@@ -61,7 +61,11 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <memory>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -4008,6 +4012,163 @@ TEST_CASE("SessionTimeResetTestCase")
         {
             CHECK(event.rfind("New session period", 0) != 0);
             CHECK(event.rfind("Not in session time", 0) != 0);
+        }
+    }
+}
+
+namespace
+{
+// A session without a data dictionary, as with UseDataDictionary=N: nothing has checked a message's values before the
+// session reads them.
+struct noDictionaryFixture : public TestCallback
+{
+    void createSession(int heartBtInt, const DataDictionaryProvider &provider = DataDictionaryProvider())
+    {
+        const SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("TW"), TargetCompID("ISLD"));
+        object.reset();
+        object.reset(new Session([this]() { return now; }, *this, factory, sessionID, provider,
+                                 TimeRange(startTime, endTime, -1, -1), heartBtInt, 0));
+        object->setResponder(this);
+        toLogon = toHeartbeat = disconnected = consulted = 0;
+    }
+
+    void fromAdmin(const FIX::Message &message, const SessionID &sessionID)
+        EXCEPT(FieldNotFound, IncorrectDataFormat, IncorrectTagValue, RejectLogon)
+    {
+        ++consulted;
+        TestCallback::fromAdmin(message, sessionID);
+    }
+
+    /// The counterparty's Logon with text as the value of field, or without that field if there is no text.
+    FIX42::Logon logonWith(int field, const char *text, bool reset)
+    {
+        FIX42::Logon logon = createLogon("ISLD", "TW", 1);
+        if (text)
+        {
+            logon.setField(field, text);
+        }
+        else
+        {
+            logon.removeField(field);
+        }
+        if (reset)
+        {
+            logon.setField(ResetSeqNumFlag(true));
+        }
+        return logon;
+    }
+
+    std::unique_ptr<Session> object;
+    int consulted = 0; // how often the application was asked about an admin message
+};
+} // namespace
+
+TEST_CASE_METHOD(noDictionaryFixture, "LogonWithoutDictionaryTests")
+{
+    struct
+    {
+        int field;
+        const char *text;
+    } const unreadable[] = {{FIELD::HeartBtInt, "abc"},           {FIELD::HeartBtInt, "2147483648"},
+                            {FIELD::HeartBtInt, "1.5"},           {FIELD::HeartBtInt, ""},
+                            {FIELD::HeartBtInt, nullptr},         {FIELD::NextExpectedMsgSeqNum, "abc"},
+                            {FIELD::NextExpectedMsgSeqNum, "-1"}, {FIELD::NextExpectedMsgSeqNum, ""}};
+
+    SECTION("anAcceptorRefusesALogonItCannotRead")
+    {
+        for (const auto &[field, text] : unreadable)
+        {
+            for (const bool reset : {false, true})
+            {
+                INFO("field " << field << (text ? std::string(" = ") + text : " is missing") << ", reset " << reset);
+                createSession(0);
+                object->setNextSenderMsgSeqNum(5);
+                object->setNextTargetMsgSeqNum(reset ? 7 : 1);
+
+                CHECK_NOTHROW(object->next(logonWith(field, text, reset), now));
+                CHECK(disconnected == 1);
+                CHECK(consulted == 0);
+                CHECK(toLogon == 0);
+                CHECK(!object->receivedLogon());
+                CHECK(object->getExpectedSenderNum() == 5);
+                CHECK(object->getExpectedTargetNum() == (reset ? 7u : 1u));
+                now += 1;
+                CHECK_NOTHROW(object->next(now));
+
+                // The next connection's Logon can be read.
+                object->setResponder(this);
+                object->next(logonWith(FIELD::HeartBtInt, "30", reset), now);
+                CHECK(object->isLoggedOn());
+                CHECK(disconnected == 1);
+            }
+        }
+    }
+
+    SECTION("anInitiatorRefusesAnUnaskedResetItCannotRead")
+    {
+        for (const auto &[field, text] : unreadable)
+        {
+            INFO("field " << field << (text ? std::string(" = ") + text : " is missing"));
+            createSession(30);
+            object->next(now);
+            CHECK(toLogon == 1);
+
+            CHECK_NOTHROW(object->next(logonWith(field, text, true), now));
+            CHECK(disconnected == 1);
+            CHECK(consulted == 0);
+            CHECK(!object->receivedLogon());
+            CHECK(object->getExpectedSenderNum() == 2);
+            now += 1;
+            CHECK_NOTHROW(object->next(now));
+        }
+    }
+
+    SECTION("anInitiatorKeepsItsOwnIntervalWhateverAPlainAnswerSays")
+    {
+        createSession(30);
+        object->next(now);
+        object->next(logonWith(FIELD::HeartBtInt, "abc", false), now);
+        CHECK(object->isLoggedOn());
+        CHECK(disconnected == 0);
+        now += 29;
+        object->next(now);
+        CHECK(toHeartbeat == 0);
+        now += 1;
+        object->next(now);
+        CHECK(toHeartbeat == 1);
+    }
+
+    SECTION("anAcceptorTakesTheIntervalAsANumber")
+    {
+        createSession(0);
+        object->next(logonWith(FIELD::HeartBtInt, "0030", false), now);
+        CHECK(object->isLoggedOn());
+        now += 29;
+        object->next(now);
+        CHECK(toHeartbeat == 0);
+        now += 1;
+        object->next(now);
+        CHECK(toHeartbeat == 1);
+    }
+
+    SECTION("aGroupsCountIsReadAsANumberWhateverADictionaryCallsIt")
+    {
+        std::ifstream file(FIX::TestSettings::pathForSpec("FIX42"));
+        const std::string shipped((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        const std::string count = "name='NoMsgTypes' type='";
+        const std::string::size_type type = shipped.find(count) + count.size();
+        for (const std::string other : {"INT", "STRING", "NOTYPE"})
+        {
+            INFO("NoMsgTypes is " << other);
+            std::stringstream spec(shipped.substr(0, type) + other + shipped.substr(shipped.find("'", type)));
+            DataDictionaryProvider provider;
+            provider.addTransportDataDictionary(BeginString("FIX.4.2"), std::make_shared<DataDictionary>(spec));
+            createSession(0, provider);
+
+            CHECK_NOTHROW(object->next(logonWith(FIELD::NoMsgTypes, "abc", false), now));
+            CHECK(disconnected == 1);
+            CHECK(consulted == 0);
+            CHECK(!object->receivedLogon());
         }
     }
 }
