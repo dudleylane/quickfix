@@ -20,6 +20,7 @@
 #include "config.h"
 
 #include "TestHelper.h"
+#include "pugixml.hpp"
 #include <Utility.h>
 #include <Values.h>
 #include <fix42/DontKnowTrade.h>
@@ -542,6 +543,33 @@ TEST_CASE("MessageTests")
         CHECK(loaded);
         CHECK(xml.find("<field name=\"Text &amp; more\" number=\"58\" enum=\"&lt;A> &amp; &quot;B&quot;\">") !=
               std::string::npos);
+    }
+
+    SECTION("getXML_EveryValueReadsBackAsItWas")
+    {
+        // A CDATA section has no escape: it ends at the first "]]>", so a value that holds one is split over two
+        // sections (GHSA-pjpr-q275-wghx).
+        const char *const values[] = {
+            "]]>", "a]]>b", "]]>]]>", "]]]>", "x]]", "]]", ">", "]]><field number=\"1\"/>", "<a>&amp;</a>"};
+        for (const std::string value : values)
+        {
+            FIX::Message message;
+            message.setField(Text(value));
+            pugi::xml_document document;
+            REQUIRE(document.load_string(message.toXML().c_str()));
+            const pugi::xml_node field = document.child("message").child("body").child("field");
+            std::string read;
+            bool sectionsOnly = true;
+            for (const pugi::xml_node &part : field)
+            {
+                read += part.value();
+                sectionsOnly = sectionsOnly && part.type() == pugi::node_cdata;
+            }
+            CHECK(read == value);
+            // pugixml takes an end marker outside a section for text, and a strict parser refuses it.
+            CHECK(sectionsOnly);
+            CHECK(!field.next_sibling());
+        }
     }
 
     SECTION("reverseRoute")

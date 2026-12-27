@@ -53,7 +53,8 @@ std::string xmlAttribute(const std::string &text)
     return result;
 }
 
-/// text as it is written as the content of an XML element.
+/// text as it is written as the content of an XML element: a CDATA section, which ends at the first end marker. One
+/// inside text is split over two sections, which a parser joins again (GHSA-pjpr-q275-wghx).
 std::string xmlContent(const std::string &text)
 {
     static constexpr std::string_view start = "<![CDATA[";

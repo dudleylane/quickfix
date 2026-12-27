@@ -46,6 +46,7 @@ if (QUICKFIX_TESTS)
   ${PROJECT_SOURCE_DIR}/src/C++/test/SessionTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SettingsTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SharedArrayTestCase.cpp
+  ${PROJECT_SOURCE_DIR}/src/C++/test/SharedLogTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SocketAcceptorTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SocketConnectionTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SocketConnectorTestCase.cpp

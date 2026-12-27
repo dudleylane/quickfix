@@ -45,6 +45,10 @@ class Log;
  * create() may return null for a session, or a transport, that needs no log.
  * destroy() is called once for each log that create() returned, and for no
  * other pointer.
+ *
+ * create() without a session makes the log of a transport. Unlike a session's,
+ * it is called on several threads at once if the transport is threaded, or if
+ * the factory returns the same log for several transports.
  */
 class LogFactory
 {

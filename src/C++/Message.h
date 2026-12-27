@@ -181,6 +181,8 @@ public:
     std::string &toString(std::string &, int beginStringField = FIELD::BeginString,
                           int bodyLengthField = FIELD::BodyLength, int checkSumField = FIELD::CheckSum) const;
     /// Get a XML representation of the message
+    /// A value may hold bytes that XML has no way to write, such as control characters or text that is not UTF-8. They
+    /// are copied as they are, and a strict parser refuses the document.
     std::string toXML() const;
     /// Get a XML representation without making a copy
     std::string &toXML(std::string &) const;
