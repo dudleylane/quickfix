@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Drives the interactive tradeclient example through one limit order per FIX
-version and waits for an ExecutionReport for each (#114). Used by runexamples.sh.
+version and waits for an ExecutionReport for each (#114), after one order whose
+quantity is a word. Used by runexamples.sh.
 
     examples_driver.py TRADECLIENT CFG TARGET VERSIONS [SSL-MODE]
 
 VERSIONS are tradeclient's menu digits: 1 FIX.4.0 ... 5 FIX.4.4, 6 FIXT.1.1.
 Every prompt is answered by its name, so the order in which a version asks
-for its fields does not matter. Exits 0 only if every order was answered.
+for its fields does not matter. Exits 0 only if every order was answered, the
+word cost its own order alone, and tradeclient ended when it was told to (#320).
 
 tradeclient's menu and prompts come from one thread, its messages, logons and
 log lines from the engine's, and all share one console. A line written in
@@ -55,32 +57,46 @@ def main(argv):
         print(f'{text}. tradeclient wrote:')
         print(seen.replace(b'\x01', b'|').decode('ascii', 'backslashreplace'))
 
-    failures = 0
-    # Every session of the requested versions logs on before an order goes out. One sent earlier is only stored, and
-    # tradeclient never resends it: its toApp() refuses a possible duplicate.
-    if not read_until(re.compile(rb'(?:Logon - .*?){%d}' % len(versions), re.DOTALL), 30):
-        failed(f'FAILED: {seen.count(b"Logon - ")} of {len(versions)} sessions logged on')
-        return finish(client, seen, 1)
-
-    for version in versions:
-        clordid = f'ORDER{version}{int(time.time() * 1000) % 100000}'
+    def order(version, clordid, quantity):
+        """Answers the prompts of one limit order, up to the last, or to the quantity if that is no number."""
+        nonlocal seen
+        last = b'Send order' if quantity.isdigit() else b'OrderQty: '
         # The last two are followed by "?: ", a piece of its own.
         replies = {
             b'Action: ': '1', b'BeginString: ': version, b'ClOrdID: ': clordid, b'Symbol: ': 'IBM', b'Side: ': '1',
-            b'OrdType: ': '2', b'OrderQty: ': '100', b'TimeInForce: ': '1', b'Price: ': '10', b'StopPx: ': '10',
+            b'OrdType: ': '2', b'OrderQty: ': quantity, b'TimeInForce: ': '1', b'Price: ': '10', b'StopPx: ': '10',
             b'SenderCompID: ': 'CLIENT1', b'TargetCompID: ': target, b'Use a TargetSubID': 'N', b'Send order': 'Y',
         }
         prompt = re.compile(b'|'.join(replies))
-        while True:
-            match = read_until(prompt)
-            if not match:
-                failed(f'{version}: FAILED, tradeclient stopped asking (no prompt)')
-                return finish(client, seen, 1)
-            name = match.group(0)
+        while match := read_until(prompt):
             seen = seen[match.end():]
-            answer(replies[name])
-            if name == b'Send order':
-                break
+            answer(replies[match.group(0)])
+            if match.group(0) == last:
+                return True
+        return False
+
+    def stopped(text):
+        failed(text)
+        client.kill()
+        client.wait()
+        return 1
+
+    # Every session of the requested versions logs on before an order goes out. One sent earlier is only stored, and
+    # tradeclient never resends it: its toApp() refuses a possible duplicate.
+    if not read_until(re.compile(rb'(?:Logon - .*?){%d}' % len(versions), re.DOTALL), 30):
+        return stopped(f'FAILED: {seen.count(b"Logon - ")} of {len(versions)} sessions logged on')
+
+    # A word where a number is asked for ends that order, and the menu comes back: once, to wait for the next reply.
+    if not order(versions[0], 'WORD', 'ten') or not read_until(re.compile(rb'Action: ')):
+        return stopped('FAILED, no menu after a word typed for OrderQty')
+    if read_until(re.compile(rb'Action: .*Action: ', re.DOTALL), 0.5):
+        return stopped('FAILED, the menu again and again after a word typed for OrderQty')
+
+    failures = 0
+    for version in versions:
+        clordid = f'ORDER{version}{int(time.time() * 1000) % 100000}'
+        if not order(version, clordid, '100'):
+            return stopped(f'{version}: FAILED, tradeclient stopped asking (no prompt)')
         # The application's copy of the reply, without the "IN: " that is written before it: the log's copy has | for
         # the separator, and reaches the console even if the application never sees the message.
         report = re.compile(rb'\x0135=8\x01[^\n]*\x0111=' + clordid.encode() + rb'\x01')
@@ -89,18 +105,19 @@ def main(argv):
         else:
             failed(f'{version}: FAILED, no ExecutionReport for {clordid}')
             failures += 1
+
+    # Its two ways out: "5) Quit", which the TLS runs take, and the end of its input.
     read_until(re.compile(rb'Action: '))
-    answer('5')
-    return finish(client, seen, 1 if failures else 0)
-
-
-def finish(client, seen, status):
+    if argv[5:]:
+        answer('5')
+    client.stdin.close()
     try:
-        client.stdin.close()
-        client.wait(10)
-    except Exception:
-        client.kill()
-    return status
+        status = client.wait(20)
+    except subprocess.TimeoutExpired:
+        return stopped('FAILED, tradeclient ran on after its input ended')
+    if status:
+        failed(f'FAILED, tradeclient exited with status {status}')
+    return 1 if failures or status else 0
 
 
 if __name__ == '__main__':

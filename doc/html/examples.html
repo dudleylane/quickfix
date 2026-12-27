@@ -23,7 +23,8 @@
     <p><b>ordermatch</b> is a C++ server application that implements a simple
     matching engine. It accepts limit orders and matches them when buy and sell
     orders cross. It is in Java too, with the same console: type a symbol to see
-    its book, <code>#symbols</code> to list the symbols, <code>#quit</code> to stop.
+    its book, <code>#symbols</code> to list the symbols, <code>#quit</code> to stop. Once
+    its input ends, it goes on serving.
     This example demonstrates:</p>
     <ul>
       <li>FIX acceptor implementation</li>
@@ -34,7 +35,8 @@
 
     <h2>tradeclient</h2>
     <p><b>tradeclient</b> is a C++ console-based trading client that allows
-    you to interactively send orders and view executions. This example demonstrates:</p>
+    you to interactively send orders and view executions. It logs its sessions out and
+    ends on <code>5) Quit</code> or at the end of its input. This example demonstrates:</p>
     <ul>
       <li>FIX initiator implementation</li>
       <li>Interactive order entry</li>

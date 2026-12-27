@@ -51,18 +51,12 @@ int main(int argc, char **argv)
         FIX::SocketAcceptor acceptor(application, storeFactory, settings, logFactory);
 
         acceptor.start();
-        while (true)
+        std::string value;
+        while (std::cin >> value && value != "#quit")
         {
-            std::string value;
-            std::cin >> value;
-
             if (value == "#symbols")
             {
                 application.orderMatcher().display();
-            }
-            else if (value == "#quit")
-            {
-                break;
             }
             else
             {
@@ -70,6 +64,10 @@ int main(int argc, char **argv)
             }
 
             std::cout << std::endl;
+        }
+        while (!std::cin) // it ended without #quit: go on serving, as executor does
+        {
+            FIX::process_sleep(1);
         }
         acceptor.stop();
         return 0;

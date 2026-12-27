@@ -28,6 +28,30 @@
 #include "Application.h"
 #include "quickfix/Session.h"
 #include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+namespace
+{
+/// The reply to a prompt. One that is not of the type asked for is dropped with the rest of its line; once stdin has
+/// ended, std::cin stays failed, which ends run().
+template <typename T> T readReply()
+{
+    T value;
+    if (std::cin >> value)
+    {
+        return value;
+    }
+    if (std::cin.eof())
+    {
+        throw std::runtime_error("the input has ended");
+    }
+    std::cin.clear();
+    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+    throw std::runtime_error("not a valid number");
+}
+} // namespace
 
 void Application::onLogon(const FIX::SessionID &sessionID)
 {
@@ -79,7 +103,7 @@ void Application::onMessage(const FIX50::OrderCancelReject &, const FIX::Session
 
 void Application::run()
 {
-    while (true)
+    while (std::cin)
     {
         try
         {
@@ -646,7 +670,6 @@ void Application::queryHeader(FIX::Header &header)
 
 char Application::queryAction()
 {
-    char value;
     std::cout << std::endl
               << "1) Enter Order" << std::endl
               << "2) Cancel Order" << std::endl
@@ -654,7 +677,7 @@ char Application::queryAction()
               << "4) Market data test" << std::endl
               << "5) Quit" << std::endl
               << "Action: ";
-    std::cin >> value;
+    const char value = readReply<char>();
     switch (value)
     {
     case '1':
@@ -671,7 +694,6 @@ char Application::queryAction()
 
 int Application::queryVersion()
 {
-    char value;
     std::cout << std::endl
               << "1) FIX.4.0" << std::endl
               << "2) FIX.4.1" << std::endl
@@ -680,7 +702,7 @@ int Application::queryVersion()
               << "5) FIX.4.4" << std::endl
               << "6) FIXT.1.1 (FIX.5.0)" << std::endl
               << "BeginString: ";
-    std::cin >> value;
+    const char value = readReply<char>();
     switch (value)
     {
     case '1':
@@ -702,63 +724,55 @@ int Application::queryVersion()
 
 bool Application::queryConfirm(const std::string &query)
 {
-    std::string value;
     std::cout << std::endl << query << "?: ";
-    std::cin >> value;
+    const std::string value = readReply<std::string>();
     return toupper(*value.c_str()) == 'Y';
 }
 
 FIX::SenderCompID Application::querySenderCompID()
 {
-    std::string value;
     std::cout << std::endl << "SenderCompID: ";
-    std::cin >> value;
+    const std::string value = readReply<std::string>();
     return FIX::SenderCompID(value);
 }
 
 FIX::TargetCompID Application::queryTargetCompID()
 {
-    std::string value;
     std::cout << std::endl << "TargetCompID: ";
-    std::cin >> value;
+    const std::string value = readReply<std::string>();
     return FIX::TargetCompID(value);
 }
 
 FIX::TargetSubID Application::queryTargetSubID()
 {
-    std::string value;
     std::cout << std::endl << "TargetSubID: ";
-    std::cin >> value;
+    const std::string value = readReply<std::string>();
     return FIX::TargetSubID(value);
 }
 
 FIX::ClOrdID Application::queryClOrdID()
 {
-    std::string value;
     std::cout << std::endl << "ClOrdID: ";
-    std::cin >> value;
+    const std::string value = readReply<std::string>();
     return FIX::ClOrdID(value);
 }
 
 FIX::OrigClOrdID Application::queryOrigClOrdID()
 {
-    std::string value;
     std::cout << std::endl << "OrigClOrdID: ";
-    std::cin >> value;
+    const std::string value = readReply<std::string>();
     return FIX::OrigClOrdID(value);
 }
 
 FIX::Symbol Application::querySymbol()
 {
-    std::string value;
     std::cout << std::endl << "Symbol: ";
-    std::cin >> value;
+    const std::string value = readReply<std::string>();
     return FIX::Symbol(value);
 }
 
 FIX::Side Application::querySide()
 {
-    char value;
     std::cout << std::endl
               << "1) Buy" << std::endl
               << "2) Sell" << std::endl
@@ -769,7 +783,7 @@ FIX::Side Application::querySide()
               << "7) Cross Short Exempt" << std::endl
               << "Side: ";
 
-    std::cin >> value;
+    const char value = readReply<char>();
     switch (value)
     {
     case '1':
@@ -793,15 +807,13 @@ FIX::Side Application::querySide()
 
 FIX::OrderQty Application::queryOrderQty()
 {
-    long value;
     std::cout << std::endl << "OrderQty: ";
-    std::cin >> value;
+    const long value = readReply<long>();
     return FIX::OrderQty(value);
 }
 
 FIX::OrdType Application::queryOrdType()
 {
-    char value;
     std::cout << std::endl
               << "1) Market" << std::endl
               << "2) Limit" << std::endl
@@ -809,7 +821,7 @@ FIX::OrdType Application::queryOrdType()
               << "4) Stop Limit" << std::endl
               << "OrdType: ";
 
-    std::cin >> value;
+    const char value = readReply<char>();
     switch (value)
     {
     case '1':
@@ -827,23 +839,20 @@ FIX::OrdType Application::queryOrdType()
 
 FIX::Price Application::queryPrice()
 {
-    double value;
     std::cout << std::endl << "Price: ";
-    std::cin >> value;
+    const double value = readReply<double>();
     return FIX::Price(value);
 }
 
 FIX::StopPx Application::queryStopPx()
 {
-    double value;
     std::cout << std::endl << "StopPx: ";
-    std::cin >> value;
+    const double value = readReply<double>();
     return FIX::StopPx(value);
 }
 
 FIX::TimeInForce Application::queryTimeInForce()
 {
-    char value;
     std::cout << std::endl
               << "1) Day" << std::endl
               << "2) IOC" << std::endl
@@ -852,7 +861,7 @@ FIX::TimeInForce Application::queryTimeInForce()
               << "5) GTX" << std::endl
               << "TimeInForce: ";
 
-    std::cin >> value;
+    const char value = readReply<char>();
     switch (value)
     {
     case '1':

@@ -74,7 +74,8 @@ for case in $cases; do
         failed=1
         continue
     fi
-    (cd "$run" && exec "${acceptor[@]}") < <(sleep 600) > "$run/acceptor.log" 2>&1 &
+    # Its stdin has ended, as a service's has: ordermatch, which reads it, must go on serving (#320).
+    (cd "$run" && exec "${acceptor[@]}") < /dev/null > "$run/acceptor.log" 2>&1 &
     pid=$!
     for _ in $(seq 1 60); do
         ss -ltn "sport = :$port" | grep -q LISTEN && break
@@ -88,12 +89,15 @@ for case in $cases; do
         echo "[$case] FAILED: the acceptor exited"
         status=1
     fi
+    if [ "$(wc -l < "$run/acceptor.log")" -gt 100000 ]; then # a run writes a few hundred
+        echo "[$case] FAILED: the acceptor floods its output"
+        status=1
+    fi
     if [ "$status" -ne 0 ]; then
         # The driver shows tradeclient's side of a failure; this is the other, and both logs go with $work (#319).
         echo "[$case] the acceptor's last lines:"
         tail -n 400 "$run/acceptor.log" | sed "s/^/[$case] /"
     fi
-    pkill -P "$pid" 2> /dev/null
     kill "$pid" 2> /dev/null
     wait "$pid" 2> /dev/null
     [ "$status" -eq 0 ] && echo "[$case] passed" || { echo "[$case] FAILED"; failed=1; }
