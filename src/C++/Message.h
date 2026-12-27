@@ -216,6 +216,9 @@ public:
      * Set a messages header from a string
      * This is an optimization that can be used to get useful information
      * from the header of a FIX string without parsing the whole thing.
+     * The header ends at the first field that is not one of its own or that
+     * cannot be read. Returns false if BeginString, BodyLength and MsgType
+     * are not its first three.
      */
     bool setStringHeader(const std::string &string);
 

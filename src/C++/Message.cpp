@@ -533,21 +533,32 @@ bool Message::setStringHeader(const std::string &string)
     std::string::size_type pos = 0;
     int count = 0;
 
-    while (pos < string.size())
+    try
     {
-        FieldBase field = extractField(string, pos);
-        if (count < 3 && headerOrder[count++] != field.getTag())
+        while (pos < string.size())
+        {
+            FieldBase field = extractField(string, pos);
+            if (count < 3 && headerOrder[count++] != field.getTag())
+            {
+                return false;
+            }
+
+            if (isHeaderField(field))
+            {
+                m_header.appendField(field);
+            }
+            else
+            {
+                break;
+            }
+        }
+    }
+    catch (InvalidMessage &)
+    {
+        // What is no field is none of the header's, so the header ends here.
+        if (count < 3)
         {
             return false;
-        }
-
-        if (isHeaderField(field))
-        {
-            m_header.appendField(field);
-        }
-        else
-        {
-            break;
         }
     }
 

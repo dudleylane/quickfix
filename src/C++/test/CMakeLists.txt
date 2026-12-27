@@ -16,6 +16,7 @@ if (QUICKFIX_TESTS)
   ${PROJECT_SOURCE_DIR}/src/C++/test/FileStoreFactoryTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/FileStoreTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/FileUtilitiesTestCase.cpp
+  ${PROJECT_SOURCE_DIR}/src/C++/test/FirstMessageTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/ForkTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/GroupTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/HostDetailsProviderTestCase.cpp

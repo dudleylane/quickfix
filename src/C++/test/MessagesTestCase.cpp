@@ -1543,3 +1543,31 @@ TEST_CASE("OutOfOrderGroupMemberTests")
     CHECK(object.hasOutOfOrderGroupMembers(tag));
     CHECK(tag == 80);
 }
+
+// setStringHeader() reads a message's header and no more. A field that cannot be read, its tag being no number, is none
+// of the header's, so the header ends there, as it does at the body's first field. It used to throw, where its callers
+// expect an answer (GHSA-95gg-x7vh-5xwv).
+TEST_CASE("StringHeaderTests")
+{
+    for (const std::string tag : {"x", "", "49x", "4 9", "99999999999"})
+    {
+        INFO("tag '" << tag << "'");
+        const std::string field = tag + "=1\001";
+        FIX::Message message;
+        CHECK(message.setStringHeader("8=FIX.4.2\0019=40\00135=0\00149=TW\001" + field + "56=ISLD\00110=000\001"));
+        CHECK(message.getHeader().isSetField(FIX::FIELD::SenderCompID));
+        CHECK_FALSE(message.getHeader().isSetField(FIX::FIELD::TargetCompID));
+
+        // The first three fields have to be there.
+        CHECK_FALSE(message.setStringHeader(field + "8=FIX.4.2\0019=40\00135=0\00110=000\001"));
+        CHECK_FALSE(message.setStringHeader("8=FIX.4.2\001" + field + "9=40\00135=0\00110=000\001"));
+        CHECK_FALSE(message.setStringHeader("8=FIX.4.2\0019=40\001" + field + "35=0\00110=000\001"));
+    }
+
+    // A text that is cut off within a field.
+    FIX::Message message;
+    CHECK(message.setStringHeader("8=FIX.4.2\0019=40\00135=0\00149=TW\00156=IS"));
+    CHECK(message.getHeader().isSetField(FIX::FIELD::SenderCompID));
+    CHECK_FALSE(message.getHeader().isSetField(FIX::FIELD::TargetCompID));
+    CHECK_FALSE(message.setStringHeader("8=FIX.4.2\0019=40"));
+}
