@@ -20,10 +20,12 @@
 #include "config.h"
 
 #include "HttpConnection.h"
+#include "HttpMessage.h"
 #include "HttpServer.h"
 #include "Settings.h"
 #include "Utility.h"
 
+#include <chrono>
 #include <new>
 #include <pthread.h>
 
@@ -184,8 +186,15 @@ void HttpServer::onConnect(SocketServer &server, socket_handle a, socket_handle 
         return;
     }
     HttpConnection connection(s);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (connection.read())
     {
+        if (std::chrono::steady_clock::now() >= end)
+        {
+            const std::string answer = HttpMessage::createResponse(408);
+            socket_send(s, answer.c_str(), answer.length());
+            break;
+        }
     }
     m_pServer->getMonitor().drop(s);
 }
