@@ -9,7 +9,7 @@ if(UNIX)
   add_definitions(-D_FILE_OFFSET_BITS=64)
 endif()
 
-project(${quickfix_PROJECT_NAME} VERSION 5.0.0 LANGUAGES CXX C)
+project(${quickfix_PROJECT_NAME} VERSION 5.1.0 LANGUAGES CXX C)
 message("-- Project name ${CMAKE_PROJECT_NAME}")
 
 # The releases are named dudleylane-quickfix and numbered from 1: v1.0.0 was first published as v19.0.0

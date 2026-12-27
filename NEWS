@@ -1,3 +1,90 @@
+dudleylane-quickfix 5.1.0
+-------------------------
+
+Upgrade if you run a ThreadedSocketAcceptor or a ThreadedSSLSocketAcceptor: one malformed message
+from anyone who can connect ended the whole process. So did a Logon on a session with
+UseDataDictionary=N. This release also fixes three smaller security defects, makes sequence numbers
+above 2,147,483,647 work everywhere, and lets a program fork while it runs transports.
+
+The soname stays libdudleylane-quickfix.so.5 and no class changed its layout, so a program built
+against 5.0.0 needs only the new library. Build your Python, Ruby and Java modules again: some of
+the fixes are in them. 5.0.0 was first published as v23.0.0, with the library named libquickfix. A
+program built against that name has to be built again.
+
+Security. Five advisories are published with this release. Each says who is affected and what helps
+until you can upgrade. Every release through 5.0.0 has these defects. A build with the fixes has
+DUDLEYLANE_QUICKFIX_VERSION >= 50100.
+
+- GHSA-95gg-x7vh-5xwv (high): on ThreadedSocketAcceptor and ThreadedSSLSocketAcceptor, a
+  connection's first message ended the process if a field in its header had a tag that is not a
+  number. The peer needed no credentials and no session's name, and AllowedRemoteAddresses did not
+  prevent it.
+- GHSA-vph7-89v6-883g (high): on a session without a data dictionary, a Logon whose HeartBtInt was
+  not a number, or did not fit 32 bits, ended the process. The peer needed only the session's
+  CompIDs. An initiator was open to it only if the server's Logon reset the sequence numbers
+  unasked. A dictionary that gives a group's count another type than INT or NUMINGROUP led to the
+  same end. None of the dictionaries in spec/ does.
+- GHSA-m7qg-3xj5-4q74 (medium): a transport's own FileLog, the one for what belongs to no session,
+  was written by several threads at once without a lock. On the threaded acceptors, connections
+  that had not logged on were enough to lose lines or mix them. A Log class of your own has to
+  expect calls from several threads for that log.
+- GHSA-4cxm-mq38-rrj3 (low): a client of the HTTP control panel that sent its request slowly kept
+  everyone else from it, and held up the stop() of the last transport that uses it, for up to 68
+  minutes. A request now has five seconds.
+- GHSA-pjpr-q275-wghx (low): Message::toXML() did not escape the end marker of a CDATA section, so
+  a value could add markup to the document. Such a value is now split over two sections. A reader
+  that expects exactly one section per field sees two for it.
+
+INCOMPATIBLE:
+
+- A session with NonStopSession=Y keeps its sequence numbers and stored messages when the program
+  is started again on a later day. The first start after the store's UTC day used to reset them, so
+  its Logon was numbered 1. If you and your counterparty relied on that daily reset, ask for it:
+  with ResetOnLogon=Y, or with a StartTime and an EndTime. A program that makes its own Session
+  passes the flag to the new constructor (#292).
+- FIX40.xml, FIX41.xml and FIX42.xml give sequence numbers the type SEQNUM: fields 7, 16, 34, 36
+  and 45, and 369 in FIX42.xml. If you use a copy of one of these files, change it there too, or
+  every message numbered above 2,147,483,647 is rejected. A negative sequence number is now refused
+  (#344).
+- Python and Ruby: the fields that hold a sequence number are UInt64Fields, no longer IntFields:
+  BeginSeqNo, EndSeqNo, MsgSeqNum, NewSeqNo, RefSeqNum, LastMsgSeqNumProcessed, HopRefID,
+  NextExpectedMsgSeqNum, ApplSeqNum, ApplBegSeqNum, ApplEndSeqNum, ApplLastSeqNum,
+  RefApplLastSeqNum and ApplNewSeqNum. A negative number raises, TypeError in Python and
+  ArgumentError in Ruby, and a test for IntField is false (#344).
+- Python and Ruby, in a process forked from one that runs transports: stop() and close() on the
+  program's transports do nothing there, and the end of that process leaves them alone. It used to
+  cut the program's sessions and close its port. A transport made before the fork and first run
+  after it belongs to the process that runs it (#337).
+- In a forked process, a transport with the HttpAcceptPort of a control panel that the program
+  already runs is refused, as in any other process. It used to start without a panel and say
+  nothing (#342).
+- A program that sends requests of its own to the HTTP control panel has to write a % in a
+  parameter as %25, since %XX is now decoded (#329).
+- Message::setStringHeader() returns false, and Session::lookupSession(text) null, for a text whose
+  header cannot be read. They threw InvalidMessage (GHSA-95gg-x7vh-5xwv).
+
+Fixed, in the engine:
+
+- Sequence numbers above 2,147,483,647: a ResendRequest asked for the wrong messages, the HTTP
+  control panel showed and set wrong numbers, and a FIX 4.0, 4.1 or 4.2 session with a data
+  dictionary rejected every message that had one (#344).
+- A log factory that threw for a session ended the process with "free(): invalid pointer". The
+  exception now reaches the application, and create(sessionID) may return null for a session that
+  needs no log (#331).
+- A FileLogFactory made with a path gave its second and later transports no log.
+- A SocketInitiator or SSLSocketInitiator made before the program forked to become a daemon used a
+  whole core there once the first process had ended (#339).
+- The HTTP control panel's links did not reach a session whose CompID or qualifier holds a space,
+  &, #, a quote or < (#329).
+- Message::toXML() escapes &, < and " in the names that come from a data dictionary.
+
+Fixed, in the Python and Ruby bindings:
+
+- Ruby: a process forked from a program that had made a transport never ended, except by exit!, and
+  a threaded transport in it ran no callback (#336, #338).
+- A process forked while the program's transports were running could hang when it made a transport
+  of its own (#342).
+
 The sections below were written before the releases were numbered from 1 and the library was named
 libdudleylane-quickfix (#330). Each heading has the number that release was first published with, and
 the text uses those numbers and the library's old name: 23.0.0 and libquickfix.so.23 there are 5.0.0
