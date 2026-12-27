@@ -21,6 +21,8 @@ class ExamplesDriverTestCase < Test::Unit::TestCase
     def logon(version) = print("\nLogon - ", "#{version}:CLIENT1->EXECUTOR", "\n")
     def logons = (logon 'FIX.4.2'; print MENU; logon 'FIX.4.3')
     def confirm(question) = ask(question, "?: ")
+    def quantity = ask('OrderQty: ')
+    def refuse = print("Message Not Sent: not a valid number", MENU)
     def reply(id) = print("\nIN: ", report(id), "\n", MENU)
 
     load ARGV[0]
@@ -29,6 +31,8 @@ class ExamplesDriverTestCase < Test::Unit::TestCase
     while $stdin.gets.to_s.chomp == '1'
       ask 'BeginString: '
       id = ask 'ClOrdID: '
+      next refuse unless quantity.match?(/\A\d+\z/)
+
       confirm 'Use a TargetSubID'
       confirm 'Send order'
       reply id
@@ -43,8 +47,9 @@ class ExamplesDriverTestCase < Test::Unit::TestCase
       File.write("#{dir}/cfg/client.cfg", methods)
       File.write("#{dir}/tradeclient", STANDIN)
       File.chmod(0755, "#{dir}/tradeclient")
-      output, status = Open3.capture2e('python3', "#{__dir__}/examples_driver.py", "#{dir}/tradeclient",
-                                       "#{dir}/cfg/client.cfg", 'EXECUTOR', versions)
+      # Within a minute: a driver that never ended once held CI for three hours.
+      output, status = Open3.capture2e('timeout', '-k', '5', '60', 'python3', "#{__dir__}/examples_driver.py",
+                                       "#{dir}/tradeclient", "#{dir}/cfg/client.cfg", 'EXECUTOR', versions)
       [output, status.success?]
     end
   end
@@ -77,6 +82,26 @@ class ExamplesDriverTestCase < Test::Unit::TestCase
     RUBY
     assert(!content, output)
     assert_match(/^3: FAILED, no ExecutionReport for (ORDER3\d+)\..*^  \(8=FIX\.4\.2\|9=60\|35=8\|34=2\|11=\1\|/m, output)
+  end
+
+  # A word typed for the quantity ends that order alone (#320).
+  def test_menuAgainAndAgainAfterAWord
+    output, content = drive('def refuse = 3.times { print MENU }')
+    assert(!content, output)
+    assert_match(/\AFAILED, the menu again and again after a word typed for OrderQty\./, output)
+  end
+
+  # The driver took the menu for the beginning of another order, for ever.
+  def test_neverAsksForTheQuantity
+    output, content = drive('def quantity = "100"')
+    assert(!content, output)
+    assert_match(/\AFAILED, tradeclient did not ask for OrderQty\./, output)
+  end
+
+  def test_endsWithAFailure
+    output, content = drive('at_exit { exit!(3) }')
+    assert(!content, output)
+    assert_match(/^4: ExecutionReport for .*^FAILED, tradeclient exited with status 3\./m, output)
   end
 
   # An order sent before its session's logon is never answered. The driver used

@@ -68,12 +68,12 @@ def main(argv):
             b'SenderCompID: ': 'CLIENT1', b'TargetCompID: ': target, b'Use a TargetSubID': 'N', b'Send order': 'Y',
         }
         prompt = re.compile(b'|'.join(replies))
-        while match := read_until(prompt):
+        while (match := read_until(prompt)) and match.group(0) in replies:
             seen = seen[match.end():]
-            answer(replies[match.group(0)])
+            answer(replies.pop(match.group(0)))
             if match.group(0) == last:
                 return True
-        return False
+        return False  # it stopped asking, or asked again for what it has: the order ended without the last prompt
 
     def stopped(text):
         failed(text)
@@ -87,7 +87,9 @@ def main(argv):
         return stopped(f'FAILED: {seen.count(b"Logon - ")} of {len(versions)} sessions logged on')
 
     # A word where a number is asked for ends that order, and the menu comes back: once, to wait for the next reply.
-    if not order(versions[0], 'WORD', 'ten') or not read_until(re.compile(rb'Action: ')):
+    if not order(versions[0], 'WORD', 'ten'):
+        return stopped('FAILED, tradeclient did not ask for OrderQty')
+    if not read_until(re.compile(rb'Action: ')):
         return stopped('FAILED, no menu after a word typed for OrderQty')
     if read_until(re.compile(rb'Action: .*Action: ', re.DOTALL), 0.5):
         return stopped('FAILED, the menu again and again after a word typed for OrderQty')
@@ -96,7 +98,7 @@ def main(argv):
     for version in versions:
         clordid = f'ORDER{version}{int(time.time() * 1000) % 100000}'
         if not order(version, clordid, '100'):
-            return stopped(f'{version}: FAILED, tradeclient stopped asking (no prompt)')
+            return stopped(f'{version}: FAILED, tradeclient did not ask for all of the order')
         # The application's copy of the reply, without the "IN: " that is written before it: the log's copy has | for
         # the separator, and reaches the console even if the application never sees the message.
         report = re.compile(rb'\x0135=8\x01[^\n]*\x0111=' + clordid.encode() + rb'\x01')
