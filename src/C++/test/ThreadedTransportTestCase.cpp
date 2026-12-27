@@ -2422,8 +2422,9 @@ TEST_CASE("SocketQueuedWritesTests")
         }
         REQUIRE(session);
         REQUIRE(session->isLoggedOn());
-        // A TestRequest is answered by a Heartbeat: both directions written by the connections' threads.
-        const SEQNUM expected = session->getExpectedTargetNum() + 1;
+        // A TestRequest is answered by a Heartbeat: both directions written by the connections' threads. The Heartbeat
+        // is the acceptor's second message; the first, its Logon, may not be counted yet when isLoggedOn() is true.
+        const SEQNUM expected = 3;
         FIX42::TestRequest testRequest(TestReqID("QUEUED"));
         Session::sendToTarget(testRequest, initiatorID);
         for (int i = 0; i < 300 && session->getExpectedTargetNum() < expected; ++i)
@@ -2958,11 +2959,14 @@ TEST_CASE("ConcurrentStopTests")
         ThreadedSocketInitiator initiator(stopper, factory, stopSettings("initiator", port, "STOPI", "STOPA"));
         stopper.initiator = &initiator;
         initiator.start();
-        REQUIRE(loggedOn(SessionID("FIX.4.2", "STOPI", "STOPA")));
+        // The acceptor's session sends the order. It is logged on once it has recorded its answer as sent, which the
+        // initiator may have read by then, and an order sent before that is stored but not sent.
+        const SessionID sender("FIX.4.2", "STOPA", "STOPI");
+        REQUIRE(loggedOn(sender));
         Message order;
         order.getHeader().setField(MsgType("D"));
         order.setField(ClOrdID("ORDER"));
-        REQUIRE(Session::sendToTarget(order, SessionID("FIX.4.2", "STOPA", "STOPI"))); // to the initiator
+        REQUIRE(Session::sendToTarget(order, sender)); // to the initiator
         for (int i = 0; i < 500 && !stopper.stopping; ++i)
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -5096,8 +5100,9 @@ void checkOtherSessionsInTheProcessAreLeftAlone(const std::string &name, bool tl
     const SessionID live("FIX.4.2", initiatorName, counterparty);
     Session *session = Session::lookupSession(live);
     REQUIRE(session != nullptr);
-    REQUIRE(waitUntil([&] { return session->isLoggedOn(); }, std::chrono::seconds(10)));
-    const std::string before = application.of(live);
+    // The last of its logon's callbacks, which comes a moment after isLoggedOn() has turned true.
+    const std::string before = "fromAdmin A; onLogon; ";
+    REQUIRE(waitUntil([&] { return application.of(live) == before; }, std::chrono::seconds(10)));
 
     {
         BindingPeer peer(connectTo(port), tls);
