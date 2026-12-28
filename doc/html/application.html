@@ -94,7 +94,11 @@ namespace FIX
       <br>
       None of these callbacks is made while the session holds a lock
       of its own, so a lock your application takes in them may also
-      be held while it sends.<br>
+      be held while it sends. That does not hold for a <i>Log</i> or a
+      <i>MessageStore</i> you write yourself: a session calls them
+      with its locks held, so they must not call the session or send
+      a message on it, nor wait for a lock that another thread may
+      hold while it sends.<br>
       <br>
       <u><b>fromAdmin</b></u> notifies you when an administrative
       message is sent from a counterparty to your FIX engine. This

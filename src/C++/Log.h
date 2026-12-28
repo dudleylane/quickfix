@@ -124,6 +124,10 @@ private:
 
 /**
  * This interface must be implemented to log messages and events
+ *
+ * A session calls its log with its own locks held. So a log must not call
+ * the session or send a message on it, nor wait for a lock that another
+ * thread may hold while it sends one: either can deadlock (#327).
  */
 class Log
 {

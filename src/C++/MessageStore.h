@@ -67,6 +67,10 @@ public:
  * store. So a reset() or refresh() that fails should leave the sequence
  * numbers and the creation time as they were. A failed reset() may have
  * lost the messages.
+ *
+ * A session calls its store with its own locks held. So a store must not
+ * call the session or send a message on it, nor wait for a lock that
+ * another thread may hold while it sends one: either can deadlock (#327).
  */
 class MessageStore
 {
