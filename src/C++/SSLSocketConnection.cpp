@@ -380,6 +380,8 @@ bool SSLSocketConnection::read(SSLSocketAcceptor &acceptor, SocketServer &server
 
             m_pSession->next(message, UtcTimeStamp::now());
             Session::registerSession(m_pSession->getSessionID());
+            // The rest of the read: what the counterparty sent right behind its Logon (#304).
+            readMessages(server.getMonitor());
             return true;
         }
         else

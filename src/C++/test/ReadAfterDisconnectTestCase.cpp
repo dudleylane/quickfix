@@ -18,6 +18,7 @@
 #include <Utility.h>
 #include <fix42/Logon.h>
 #include <fix42/Logout.h>
+#include <fix42/TestRequest.h>
 #if (HAVE_SSL > 0)
 #include <SSLSocketAcceptor.h>
 #include <SSLSocketInitiator.h>
@@ -75,6 +76,23 @@ public:
     }
 };
 
+// An application that refuses its counterparty's Logon.
+class RefusingApplication : public CountingApplication
+{
+public:
+    std::atomic<int> logonsRefused{0};
+
+    void fromAdmin(const Message &message, const SessionID &)
+        EXCEPT(FieldNotFound, IncorrectDataFormat, IncorrectTagValue, RejectLogon) override
+    {
+        if (message.getHeader().getField(FIELD::MsgType) == MsgType_Logon)
+        {
+            ++logonsRefused;
+            throw RejectLogon("refused");
+        }
+    }
+};
+
 // The MsgSeqNum of the first message of this type in wire, or -1.
 int seqOf(const std::string &wire, const std::string &msgType)
 {
@@ -115,6 +133,23 @@ std::string logout(const std::string &sender, const std::string &target, int seq
     message.getHeader().set(MsgSeqNum(seq));
     message.getHeader().set(SendingTime::now());
     return message.toString();
+}
+
+std::string testRequest(const std::string &sender, const std::string &target, int seq)
+{
+    FIX42::TestRequest message;
+    message.getHeader().set(SenderCompID(sender));
+    message.getHeader().set(TargetCompID(target));
+    message.getHeader().set(MsgSeqNum(seq));
+    message.getHeader().set(SendingTime::now());
+    message.set(TestReqID("BEHIND"));
+    return message.toString();
+}
+
+// Whether wire holds the Heartbeat that answers testRequest(). One sent for HeartBtInt has no TestReqID.
+bool testRequestAnswered(const std::string &wire)
+{
+    return has(wire, "0") && wire.find("\001112=BEHIND\001") != std::string::npos;
 }
 
 SessionSettings acceptorSettings(int port, bool tls)
@@ -323,7 +358,106 @@ template <typename AcceptorType> void checkASessionDisconnectedDuringItsLogonEnd
 
     acceptor.stop(true);
 }
+
+// A counterparty's Logon and what it sent right behind it arrive in the connection's first read. All of it is handled
+// then: the reactor acceptors handed on the Logon alone, and the rest waited until the counterparty next sent (#304).
+template <typename AcceptorType> void checkAnAcceptorsFirstReadIsHandedOnWhole(bool tls)
+{
+    CountingApplication application;
+    MemoryStoreFactory factory;
+    const int port = freePort();
+    AcceptorType acceptor(application, factory, acceptorSettings(port, tls));
+    acceptor.start();
+
+    {
+        Wire client(port, tls);
+        REQUIRE(client.connected());
+        REQUIRE(client.send(logon("PEER", "ACC", 1) + testRequest("PEER", "ACC", 2)));
+        client.read(seconds(5), testRequestAnswered);
+        CHECK(testRequestAnswered(client.received));
+        CHECK(seqOf(client.received, "A") == 1);
+        CHECK(seqOf(client.received, "0") == 2);
+    }
+
+    acceptor.stop(true);
+}
+
+template <typename InitiatorType> void checkAnInitiatorsFirstReadIsHandedOnWhole(bool tls)
+{
+    CountingApplication application;
+    MemoryStoreFactory factory;
+    Listener listener;
+    InitiatorType initiator(application, factory, initiatorSettings(listener.port(), tls));
+    initiator.start();
+
+    {
+        Wire peer(listener, seconds(10), tls);
+        REQUIRE(peer.connected());
+        peer.read(seconds(5), [](const std::string &received) { return has(received, "A"); });
+        REQUIRE(seqOf(peer.received, "A") == 1);
+        REQUIRE(peer.send(logon("ACC", "INI", 1) + testRequest("ACC", "INI", 2)));
+        peer.read(seconds(5), testRequestAnswered);
+        CHECK(testRequestAnswered(peer.received));
+        CHECK(seqOf(peer.received, "0") == 2);
+    }
+
+    initiator.stop(true);
+}
+
+// The rest of the first read is dropped when its first message disconnected the session: here the application refuses
+// each Logon it sees, and may see one only.
+template <typename AcceptorType> void checkNothingBehindARefusedLogonIsHandedOn(bool tls)
+{
+    RefusingApplication application;
+    MemoryStoreFactory factory;
+    const int port = freePort();
+    AcceptorType acceptor(application, factory, acceptorSettings(port, tls));
+    acceptor.start();
+    const SessionID id("FIX.4.2", "ACC", "PEER");
+
+    {
+        Wire client(port, tls);
+        REQUIRE(client.connected());
+        REQUIRE(client.send(logon("PEER", "ACC", 1) + logon("PEER", "ACC", 2)));
+        client.read(seconds(5), {});
+        CHECK(client.closed());
+        CHECK(has(client.received, "5"));
+    }
+
+    // The connection is gone once the session is no longer registered for it.
+    REQUIRE(within(seconds(10), [&] { return !Session::isSessionRegistered(id); }));
+    CHECK(application.logonsRefused == 1);
+
+    acceptor.stop(true);
+}
 } // namespace
+
+TEST_CASE("AConnectionsFirstReadIsHandedOnWhole", "[ReadAfterDisconnectTests]")
+{
+    SECTION("SocketAcceptor") { checkAnAcceptorsFirstReadIsHandedOnWhole<SocketAcceptor>(false); }
+    SECTION("ThreadedSocketAcceptor") { checkAnAcceptorsFirstReadIsHandedOnWhole<ThreadedSocketAcceptor>(false); }
+    SECTION("SocketInitiator") { checkAnInitiatorsFirstReadIsHandedOnWhole<SocketInitiator>(false); }
+    SECTION("ThreadedSocketInitiator") { checkAnInitiatorsFirstReadIsHandedOnWhole<ThreadedSocketInitiator>(false); }
+#if (HAVE_SSL > 0)
+    SECTION("SSLSocketAcceptor") { checkAnAcceptorsFirstReadIsHandedOnWhole<SSLSocketAcceptor>(true); }
+    SECTION("ThreadedSSLSocketAcceptor") { checkAnAcceptorsFirstReadIsHandedOnWhole<ThreadedSSLSocketAcceptor>(true); }
+    SECTION("SSLSocketInitiator") { checkAnInitiatorsFirstReadIsHandedOnWhole<SSLSocketInitiator>(true); }
+    SECTION("ThreadedSSLSocketInitiator")
+    {
+        checkAnInitiatorsFirstReadIsHandedOnWhole<ThreadedSSLSocketInitiator>(true);
+    }
+#endif
+}
+
+TEST_CASE("NothingBehindARefusedLogonIsHandedOn", "[ReadAfterDisconnectTests]")
+{
+    SECTION("SocketAcceptor") { checkNothingBehindARefusedLogonIsHandedOn<SocketAcceptor>(false); }
+    SECTION("ThreadedSocketAcceptor") { checkNothingBehindARefusedLogonIsHandedOn<ThreadedSocketAcceptor>(false); }
+#if (HAVE_SSL > 0)
+    SECTION("SSLSocketAcceptor") { checkNothingBehindARefusedLogonIsHandedOn<SSLSocketAcceptor>(true); }
+    SECTION("ThreadedSSLSocketAcceptor") { checkNothingBehindARefusedLogonIsHandedOn<ThreadedSSLSocketAcceptor>(true); }
+#endif
+}
 
 TEST_CASE("AReadAfterTheSessionsOwnLogoutIsNotHandedToIt", "[ReadAfterDisconnectTests]")
 {
