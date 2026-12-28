@@ -21,12 +21,14 @@
 
 #ifdef HAVE_ODBC
 
+#include "DatabaseLogOutages.h"
 #include "DatabaseLogText.h"
 #include "OdbcLog.h"
 #include "SessionID.h"
 #include "SessionSettings.h"
 #include "Utility.h"
 #include <fstream>
+#include <iostream>
 
 namespace FIX
 {
@@ -59,6 +61,7 @@ void OdbcLog::init()
 
 OdbcLog::~OdbcLog()
 {
+    DatabaseLogOutages::logDeleted(this);
     delete m_pSessionID;
     delete m_pConnection;
 }
@@ -214,9 +217,14 @@ void OdbcLog::clear()
     OdbcQuery incoming(incomingQuery.str());
     OdbcQuery outgoing(outgoingQuery.str());
     OdbcQuery event(eventQuery.str());
-    m_pConnection->execute(incoming);
-    m_pConnection->execute(outgoing);
-    m_pConnection->execute(event);
+    for (auto *query : {&incoming, &outgoing, &event})
+    {
+        if (!m_pConnection->execute(*query))
+        {
+            std::cerr << "OdbcLog: clear() did not delete the log's rows: " +
+                             DatabaseLogOutages::firstLine(query->reason()) + "\n";
+        }
+    }
 }
 
 void OdbcLog::backup() {}
@@ -260,7 +268,15 @@ void OdbcLog::insert(const std::string &table, const std::string value)
 
     // ODBC does not say how the server keeps text, so only ASCII is written as it is.
     OdbcQuery query(queryString.str(), databaseLogText(value, false));
-    m_pConnection->execute(query);
+    if (m_pConnection->execute(query))
+    {
+        DatabaseLogOutages::rowWritten(this);
+    }
+    else
+    {
+        DatabaseLogOutages::rowLost(this, m_pSessionID ? "OdbcLog " + m_pSessionID->toString() : "OdbcLog",
+                                    query.reason());
+    }
 }
 
 } // namespace FIX

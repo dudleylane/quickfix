@@ -21,12 +21,14 @@
 
 #ifdef HAVE_MYSQL
 
+#include "DatabaseLogOutages.h"
 #include "MySQLLog.h"
 #include "PortSetting.h"
 #include "SessionID.h"
 #include "SessionSettings.h"
 #include "Utility.h"
 #include <fstream>
+#include <iostream>
 
 namespace FIX
 {
@@ -78,6 +80,7 @@ void MySQLLog::init()
 
 MySQLLog::~MySQLLog()
 {
+    DatabaseLogOutages::logDeleted(this);
     if (m_pConnectionPool)
     {
         m_pConnectionPool->destroy(m_pConnection);
@@ -249,9 +252,14 @@ void MySQLLog::clear()
     MySQLQuery incoming(incomingQuery.str());
     MySQLQuery outgoing(outgoingQuery.str());
     MySQLQuery event(eventQuery.str());
-    m_pConnection->execute(incoming);
-    m_pConnection->execute(outgoing);
-    m_pConnection->execute(event);
+    for (auto *query : {&incoming, &outgoing, &event})
+    {
+        if (!m_pConnection->execute(*query))
+        {
+            std::cerr << "MySQLLog: clear() did not delete the log's rows: " +
+                             DatabaseLogOutages::firstLine(query->reason()) + "\n";
+        }
+    }
 }
 
 void MySQLLog::backup() {}
@@ -294,7 +302,15 @@ void MySQLLog::insert(const std::string &table, const std::string value)
     queryString << m_pConnection->quote(value) << ")";
 
     MySQLQuery query(queryString.str());
-    m_pConnection->execute(query);
+    if (m_pConnection->execute(query))
+    {
+        DatabaseLogOutages::rowWritten(this);
+    }
+    else
+    {
+        DatabaseLogOutages::rowLost(this, m_pSessionID ? "MySQLLog " + m_pSessionID->toString() : "MySQLLog",
+                                    query.reason());
+    }
 }
 
 } // namespace FIX

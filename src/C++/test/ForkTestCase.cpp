@@ -1,5 +1,6 @@
 #include "config.h"
 
+#include <DatabaseLogOutages.h>
 #include <Exceptions.h>
 #include <HttpServer.h>
 #include <Log.h>
@@ -134,12 +135,14 @@ void useOpenSsl()
 }
 #endif
 
-// Sends std::cout, and so the screen logs, into a string.
+// Sends what is written to std::cout, as the screen logs do, or to another stream into a string.
 struct Screen
 {
+    explicit Screen(std::ostream &stream = std::cout) : stream(stream), before(stream.rdbuf(text.rdbuf())) {}
+    ~Screen() { stream.rdbuf(before); }
     std::ostringstream text;
-    std::streambuf *const before = std::cout.rdbuf(text.rdbuf());
-    ~Screen() { std::cout.rdbuf(before); }
+    std::ostream &stream;
+    std::streambuf *const before;
 };
 
 std::string whileTheRegistryIsChanged()
@@ -155,6 +158,27 @@ std::string whileAScreenLogWrites()
 {
     Screen screen;
     return forkWhileLocked(useTheScreenLog, untilItReturns, useTheScreenLog);
+}
+
+// The program has a log that loses rows, and the new process says what that one loses from the first row on, as it does
+// not know whether anyone has read what the program said.
+std::string whileADatabaseLogWrites()
+{
+    const auto loseARow = []()
+    {
+        Screen screen(std::cerr);
+        DatabaseLogOutages::rowLost(nullptr, "a log", "a reason");
+        return screen.text.str();
+    };
+    loseARow();
+    return forkWhileLocked([]() { DatabaseLogOutages::rowWritten(nullptr); }, untilItReturns,
+                           [&loseARow]()
+                           {
+                               if (loseARow().empty())
+                               {
+                                   throw std::runtime_error("it does not say that it has lost a row");
+                               }
+                           });
 }
 
 // The new process has no thread that runs the program's server, so a transport there needs one of its own, which cannot
@@ -200,6 +224,7 @@ std::string byTheOnlyThread()
         changeTheRegistry();
         useTheScreenLog();
         useTheAdminServer();
+        DatabaseLogOutages::logDeleted(nullptr);
 #if (HAVE_SSL > 0)
         useOpenSsl();
 #endif
@@ -227,6 +252,8 @@ const struct ForkCase
     {"whileTheRegistryIsRead", whileTheRegistryIsRead, "fork() did not wait, and the new process went on"},
     // It must not wait: the other thread may be writing to a pipe that nobody reads.
     {"whileAScreenLogWrites", whileAScreenLogWrites, "fork() did not wait, and the new process went on"},
+    // Nor here: what the lock guards is not used in the new process.
+    {"whileADatabaseLogWrites", whileADatabaseLogWrites, "fork() did not wait, and the new process went on"},
     // Nor here: the other thread may be waiting for the server's thread, and that for the application.
     {"whileTheAdminServerIsInUse", whileTheAdminServerIsInUse, "fork() did not wait, and the new process went on"},
 #if (HAVE_SSL > 0)

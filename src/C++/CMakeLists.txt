@@ -4,6 +4,7 @@ set(quickfix_SOURCES
   Acceptor.cpp
   DataDictionary.cpp
   DataDictionaryProvider.cpp
+  DatabaseLogOutages.cpp
   Dictionary.cpp
   FieldConvertors.cpp
   FieldMap.cpp

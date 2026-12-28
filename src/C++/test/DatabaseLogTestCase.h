@@ -22,10 +22,14 @@
 #include <SessionID.h>
 #include <SessionSettings.h>
 
+#include "../scope_guard.hpp"
 #include "catch_amalgamated.hpp"
 
+#include <algorithm>
 #include <cstddef>
+#include <iostream>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -288,6 +292,32 @@ void checkDatabaseLog(Fixture &fixture, const char *incomingTableKey, const char
         CHECK(rows("event_log") == Rows{"FIX.4.2|LOG|TEST|NULL|in"});
         CHECK(rows("event_backup_log") == Rows{"FIX.4.2|LOG|TEST|NULL|out"});
         CHECK(rows("messages_log") == Rows{"FIX.4.2|LOG|TEST|NULL|event"});
+    }
+
+    SECTION("aLogSaysThatItLosesRows")
+    {
+        std::ostringstream captured;
+        {
+            std::streambuf *stderrBuffer = std::cerr.rdbuf(captured.rdbuf());
+            auto restore = sg::make_scope_guard([stderrBuffer]() { std::cerr.rdbuf(stderrBuffer); });
+            Dictionary missing = fixture.defaults;
+            missing.setString(eventTableKey, "no_such_table");
+            Factory factory(fixture.settingsFor(missing));
+            Log *log = factory.create(fixture.plain);
+            log->onIncoming("kept");
+            log->onEvent("lost");
+            log->onEvent("lost too");
+            log->clear();
+            factory.destroy(log);
+        }
+        const std::string said = captured.str();
+        INFO(said);
+        CHECK(said.find("Log " + fixture.plain.toString() + ": a row could not be written and is lost: ") !=
+              std::string::npos);
+        CHECK(said.find("no_such_table") != std::string::npos);
+        CHECK(said.find("clear() did not delete the log's rows: ") != std::string::npos);
+        CHECK(said.find("Log " + fixture.plain.toString() + ": 1 more row lost\n") != std::string::npos);
+        CHECK(std::count(said.begin(), said.end(), '\n') == 3);
     }
 
     SECTION("clearRemovesOnlyItsOwnRows")

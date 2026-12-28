@@ -21,6 +21,7 @@
 
 #ifdef HAVE_POSTGRESQL
 
+#include "DatabaseLogOutages.h"
 #include "DatabaseLogText.h"
 #include "PortSetting.h"
 #include "PostgreSQLLog.h"
@@ -28,6 +29,7 @@
 #include "SessionSettings.h"
 #include "Utility.h"
 #include <fstream>
+#include <iostream>
 
 namespace FIX
 {
@@ -79,6 +81,7 @@ void PostgreSQLLog::init()
 
 PostgreSQLLog::~PostgreSQLLog()
 {
+    DatabaseLogOutages::logDeleted(this);
     if (m_pConnectionPool)
     {
         m_pConnectionPool->destroy(m_pConnection);
@@ -250,9 +253,14 @@ void PostgreSQLLog::clear()
     PostgreSQLQuery incoming(incomingQuery.str());
     PostgreSQLQuery outgoing(outgoingQuery.str());
     PostgreSQLQuery event(eventQuery.str());
-    m_pConnection->execute(incoming);
-    m_pConnection->execute(outgoing);
-    m_pConnection->execute(event);
+    for (auto *query : {&incoming, &outgoing, &event})
+    {
+        if (!m_pConnection->execute(*query))
+        {
+            std::cerr << "PostgreSQLLog: clear() did not delete the log's rows: " +
+                             DatabaseLogOutages::firstLine(query->reason()) + "\n";
+        }
+    }
 }
 
 void PostgreSQLLog::backup() {}
@@ -295,7 +303,15 @@ void PostgreSQLLog::insert(const std::string &table, const std::string value)
     queryString << "'" << m_pConnection->escape(databaseLogText(value, m_pConnection->isUtf8())) << "')";
 
     PostgreSQLQuery query(queryString.str());
-    m_pConnection->execute(query);
+    if (m_pConnection->execute(query))
+    {
+        DatabaseLogOutages::rowWritten(this);
+    }
+    else
+    {
+        DatabaseLogOutages::rowLost(this, m_pSessionID ? "PostgreSQLLog " + m_pSessionID->toString() : "PostgreSQLLog",
+                                    query.reason());
+    }
 }
 
 } // namespace FIX

@@ -59,6 +59,10 @@ ALTER TABLE messages ALTER COLUMN message TYPE BYTEA
     such an escape is written <code>\x5C</code>, so turning each <code>\x</code> and its two digits
     back into a byte gives the message exactly.</p>
 
+    <p>A row that a log cannot write, because the server refuses it or cannot be reached, is lost. The log says so on
+    <code>stderr</code>, with the server's reason: at once for the first, then at most once a minute with the number of
+    rows lost, and once when it writes rows again.</p>
+
     <br/><hr/>
     <h1>ODBC</h1>
     <p>OdbcStore and OdbcLog reach any database through an ODBC driver. CI runs them through
