@@ -122,7 +122,14 @@ This fork applies the following fixes and improvements over [quickfix/quickfix](
 To compare a change against its base, run `./ptgate.sh <base commit>` from `test/` after a Release
 build: it builds the base's `pt` in a temporary worktree, runs the two alternately twice, pinned,
 and `ptcompare.py` fails if a benchmark of 0.2 µs or more is over 10% slower in both pairs. CI runs
-it on pull requests and manual runs (#93).
+it on pull requests and manual runs (#93). A benchmark that one thread runs is judged by its cost in
+cycles, which `pt` prints beside its time where the kernel lets it count them
+(`perf_event_paranoid` 2 or below): the processor's clock drops as other cores are busy, and the same
+code then takes longer, 9% with two of them busy on the machine it was measured on and 15% with three
+(#318). The benchmarks of whole sessions are judged by time, and only between runs that had the
+machine to themselves: `pt` prints how many CPUs other programs kept busy (`others`), and where that
+is half of one or more the comparison ends as inconclusive. So it still needs a quiet machine, also
+because a program on the other half of `pt`'s own core doubles the cycles too.
 
 `pt` sends from one thread. `ptsenders`, built beside it, measures several threads sending on one
 session (#184). It is open loop: each sender follows its own schedule, and a message's delay counts

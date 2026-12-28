@@ -48,10 +48,13 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <linux/perf_event.h>
 #include <memory>
 #include <sched.h>
 #include <stdexcept>
+#include <sys/syscall.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 #include <x86intrin.h>
 
@@ -218,6 +221,126 @@ template <typename Op> long sampleLoop(int count, Op op)
     return GetTickCount() - start;
 }
 
+/*
+ * The clock.
+ *
+ * A core's clock drops as other cores are busy, and the same work then takes longer: 9% here with two others busy and
+ * 15% with three, where ptcompare.py allows 10% between two builds (#318).  So the benchmarks that one thread runs also
+ * report their cost in cycles of that clock, which their work decides and the clock does not.  The clock is the TSC's
+ * rate times the ratio of two counters the kernel keeps for this thread, in user space only, which needs no privilege:
+ * core cycles, and reference cycles, which tick at the TSC's rate.
+ */
+class CoreClock
+{
+public:
+    CoreClock() : m_core(counter(PERF_COUNT_HW_CPU_CYCLES)), m_reference(counter(PERF_COUNT_HW_REF_CPU_CYCLES)) {}
+
+    bool readable() const { return m_core >= 0 && m_reference >= 0; }
+
+    // Cycles per nanosecond since the last call, 0 if the counters cannot be read.
+    double perNsSinceLastCall()
+    {
+        const double core = countedSince(m_core, m_lastCore);
+        const double reference = countedSince(m_reference, m_lastReference);
+        return core > 0.0 && reference > 0.0 ? core / reference * g_cyclesPerNs : 0.0;
+    }
+
+private:
+    static int counter(uint64_t event)
+    {
+        perf_event_attr attributes{};
+        attributes.type = PERF_TYPE_HARDWARE;
+        attributes.size = sizeof(attributes);
+        attributes.config = event;
+        attributes.read_format = PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING;
+        attributes.exclude_kernel = 1;
+        attributes.exclude_hv = 1;
+        return static_cast<int>(syscall(SYS_perf_event_open, &attributes, 0, -1, -1, PERF_FLAG_FD_CLOEXEC));
+    }
+
+    // What a counter gained since its last reading, scaled up if it shared the hardware with another's and ran for part
+    // of the time.
+    static double countedSince(int counter, uint64_t (&last)[3])
+    {
+        uint64_t now[3];
+        if (counter < 0 || read(counter, now, sizeof(now)) != static_cast<ssize_t>(sizeof(now)))
+        {
+            return 0.0;
+        }
+        const double count = static_cast<double>(now[0] - last[0]);
+        const double enabled = static_cast<double>(now[1] - last[1]);
+        const double running = static_cast<double>(now[2] - last[2]);
+        std::copy(std::begin(now), std::end(now), std::begin(last));
+        return running > 0.0 ? count * enabled / running : 0.0;
+    }
+
+    int m_core;
+    int m_reference;
+    uint64_t m_lastCore[3] = {};
+    uint64_t m_lastReference[3] = {};
+};
+
+static CoreClock g_coreClock;
+
+/*
+ * The other programs.
+ *
+ * Cycles do not say what a benchmark of several threads costs, since these sleep, wake and share cores with whatever
+ * else runs.  Beside other programs that keep three CPUs busy they take 13 to 26% longer here, the same code (#318). So
+ * such a benchmark reports how many CPUs other programs kept busy meanwhile, and ptcompare.py leaves out a run that had
+ * to share the machine.
+ */
+struct CpuTime
+{
+    // In seconds: what all programs have used, what this one has, and the time of day.  Interrupts are left out: they
+    // are nobody's.
+    double all = -1.0;
+    double own = 0.0;
+    double now = 0.0;
+
+    static CpuTime read()
+    {
+        CpuTime time;
+        std::ifstream stat("/proc/stat");
+        std::string label;
+        double user = 0.0;
+        double nice = 0.0;
+        double system = 0.0;
+        if (stat >> label >> user >> nice >> system)
+        {
+            time.all = (user + nice + system) / static_cast<double>(sysconf(_SC_CLK_TCK));
+        }
+        time.own = secondsOf(CLOCK_PROCESS_CPUTIME_ID);
+        time.now = secondsOf(CLOCK_MONOTONIC);
+        return time;
+    }
+
+    // The CPUs that other programs kept busy since then, on average; negative if that is not known.
+    double othersSince(const CpuTime &then) const
+    {
+        if (all < 0.0 || then.all < 0.0 || now <= then.now)
+        {
+            return -1.0;
+        }
+        return std::max(0.0, ((all - then.all) - (own - then.own)) / (now - then.now));
+    }
+
+private:
+    static double secondsOf(clockid_t clock)
+    {
+        timespec time{};
+        clock_gettime(clock, &time);
+        return static_cast<double>(time.tv_sec) + static_cast<double>(time.tv_nsec) * 1e-9;
+    }
+};
+
+static double medianOf(std::vector<double> values)
+{
+    std::sort(values.begin(), values.end());
+    const size_t n = values.size();
+    return (n % 2) ? values[n / 2] : (values[n / 2 - 1] + values[n / 2]) / 2.0;
+}
+
 static double pct(const std::vector<uint64_t> &sorted, double q)
 {
     if (sorted.empty())
@@ -233,7 +356,14 @@ static double pct(const std::vector<uint64_t> &sorted, double q)
 static int s_reps = 5;
 static const char *s_running = nullptr; // the benchmark a failure is reported against
 
-template <typename Fn> void run(const char *name, Fn fn, int count)
+// A benchmark whose work one thread does also reports its cost in cycles; the others, what else ran beside them.
+enum class Threads
+{
+    One,
+    Several
+};
+
+template <typename Fn> void run(const char *name, Fn fn, int count, Threads threads = Threads::One)
 {
     s_running = name;
     double warmUsPerOp = 0.0;
@@ -249,11 +379,15 @@ template <typename Fn> void run(const char *name, Fn fn, int count)
     g_samples.clear();
 
     std::vector<double> micros;
-    micros.reserve(s_reps);
+    std::vector<double> cycles;
+    const CpuTime before = CpuTime::read();
     for (int r = 0; r < s_reps; ++r)
     {
+        g_coreClock.perNsSinceLastCall();
         micros.push_back(static_cast<double>(fn(count)) / count);
+        cycles.push_back(micros.back() * 1000.0 * g_coreClock.perNsSinceLastCall());
     }
+    const double others = CpuTime::read().othersSince(before);
     if (wantLatency)
     {
         // A separate run, kept out of the throughput figures: bracketing every iteration with rdtscp and
@@ -265,7 +399,7 @@ template <typename Fn> void run(const char *name, Fn fn, int count)
     std::sort(micros.begin(), micros.end());
 
     const size_t n = micros.size();
-    const double median = (n % 2) ? micros[n / 2] : (micros[n / 2 - 1] + micros[n / 2]) / 2.0;
+    const double median = medianOf(micros);
     const double lo = micros.front();
     const double hi = micros.back();
     double mean = 0.0;
@@ -287,8 +421,16 @@ template <typename Fn> void run(const char *name, Fn fn, int count)
 
     std::cout << name << "\n"
               << "    n=" << count << " reps=" << s_reps << std::fixed << std::setprecision(5) << "  median " << median
-              << " us  min " << lo << "  max " << hi << "  sd " << sd << std::setprecision(1) << "  cv " << cv << "%"
-              << std::defaultfloat << std::endl;
+              << " us  min " << lo << "  max " << hi << "  sd " << sd << std::setprecision(1) << "  cv " << cv << "%";
+    if (threads == Threads::One && *std::min_element(cycles.begin(), cycles.end()) > 0.0)
+    {
+        std::cout << "  cycles " << medianOf(cycles);
+    }
+    if (threads == Threads::Several && others >= 0.0)
+    {
+        std::cout << "  others " << others;
+    }
+    std::cout << std::defaultfloat << std::endl;
 
     if (wantLatency && !g_samples.empty())
     {
@@ -364,6 +506,10 @@ int main(int argc, char **argv)
     try
     {
         calibrateTsc();
+        if (!g_coreClock.readable())
+        {
+            std::cout << "note: the kernel gives no cycle counters; benchmarks report time alone" << std::endl;
+        }
 
         s_dataDictionary.reset(new FIX::DataDictionary("../spec/FIX42.xml"));
         s_fixtDictionary.reset(new FIX::DataDictionary("../spec/FIXT11.xml"));
@@ -455,19 +601,20 @@ int main(int argc, char **argv)
 
         run(
             "Sending/Receiving NewOrderSingle/ExecutionReports on Socket",
-            [&](int n) { return testSendOnSocket(n, port); }, count);
+            [&](int n) { return testSendOnSocket(n, port); }, count, Threads::Several);
 
         run(
             "Sending/Receiving NewOrderSingle/ExecutionReports on ThreadedSocket",
-            [&](int n) { return testSendOnThreadedSocket(n, port); }, count);
+            [&](int n) { return testSendOnThreadedSocket(n, port); }, count, Threads::Several);
 
         run(
-            "Round trip NewOrderSingle, one in flight, on Socket",
-            [&](int n) { return testRoundTrip<FIX::SocketAcceptor, FIX::SocketInitiator>(n, port); }, count);
+            "Round trip NewOrderSingle, one in flight, on Socket", [&](int n)
+            { return testRoundTrip<FIX::SocketAcceptor, FIX::SocketInitiator>(n, port); }, count, Threads::Several);
 
         run(
-            "Round trip NewOrderSingle, one in flight, on ThreadedSocket", [&](int n)
-            { return testRoundTrip<FIX::ThreadedSocketAcceptor, FIX::ThreadedSocketInitiator>(n, port); }, count);
+            "Round trip NewOrderSingle, one in flight, on ThreadedSocket",
+            [&](int n) { return testRoundTrip<FIX::ThreadedSocketAcceptor, FIX::ThreadedSocketInitiator>(n, port); },
+            count, Threads::Several);
 
         const char *busyPolled = "Round trip NewOrderSingle, one in flight, on ThreadedSocket, busy-polled";
         if (availableCpus() >= 3)
@@ -475,7 +622,7 @@ int main(int argc, char **argv)
             run(
                 busyPolled, [&](int n)
                 { return testRoundTrip<FIX::ThreadedSocketAcceptor, FIX::ThreadedSocketInitiator>(n, port, true); },
-                std::min(count, BUSY_POLL_ROUND_TRIPS));
+                std::min(count, BUSY_POLL_ROUND_TRIPS), Threads::Several);
         }
         else
         {
