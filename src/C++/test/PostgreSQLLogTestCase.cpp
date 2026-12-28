@@ -213,6 +213,14 @@ TEST_CASE_METHOD(postgreSQLLogFixture, "PostgreSQLConnectionTests")
         CHECK(std::string(next.getValue(0, 0)) == "42");
     }
 
+    SECTION("aRefusedQueryIsTriedAgainOnTheSameConnection")
+    {
+        // A temporary sequence lives as long as its connection, and a query that fails does not give back what it drew:
+        // the first try divides by zero, and the second does not.
+        execute("CREATE TEMPORARY SEQUENCE drawn");
+        CHECK(select("SELECT 1 / (nextval('drawn') - 1)") == Rows{"1"});
+    }
+
     SECTION("aFailedConnectionSaysWhy")
     {
         // Port 1 is not PostgreSQL. No destructor runs after this throw, so anything it holds is LeakSanitizer's to

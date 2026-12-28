@@ -165,6 +165,14 @@ TEST_CASE_METHOD(odbcLogFixture, "OdbcConnectionTests")
         CHECK(selectFrom(victim, "SELECT 41 + 1") == Rows{"42"});
     }
 
+    SECTION("aRefusedQueryIsTriedAgainOnTheSameConnection")
+    {
+        // A temporary sequence lives as long as its connection, and a query that fails does not give back what it drew:
+        // the first try divides by zero, and the second does not.
+        execute("CREATE TEMPORARY SEQUENCE drawn");
+        CHECK(select("SELECT 1 / (nextval('drawn') - 1)") == Rows{"1"});
+    }
+
     SECTION("aFailedConnectionSaysWhy")
     {
         try

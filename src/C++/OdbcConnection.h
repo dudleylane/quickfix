@@ -69,6 +69,24 @@ inline std::string odbcError(SQLSMALLINT statementType, SQLHANDLE handle)
 
 inline bool odbcSuccess(RETCODE result) { return result == SQL_SUCCESS || result == SQL_SUCCESS_WITH_INFO; }
 
+/// Whether a statement failed because its connection is gone, rather than because the server refused it: its SQLSTATE
+/// is of class 08, or the driver does not say that the connection is alive.
+inline bool odbcConnectionLost(SQLHDBC connection, SQLHSTMT statement)
+{
+    SQLCHAR state[6] = {};
+    SQLINTEGER error;
+    SQLCHAR text[SQL_MAX_MESSAGE_LENGTH];
+    SQLSMALLINT textLength;
+    if (odbcSuccess(SQLGetDiagRec(SQL_HANDLE_STMT, statement, 1, state, &error, text, sizeof(text), &textLength)) &&
+        state[0] == '0' && state[1] == '8')
+    {
+        return true;
+    }
+    SQLUINTEGER dead = SQL_CD_TRUE;
+    return !odbcSuccess(SQLGetConnectAttr(connection, SQL_ATTR_CONNECTION_DEAD, &dead, sizeof(dead), nullptr)) ||
+           dead != SQL_CD_FALSE;
+}
+
 /// A session's ID, from the configuration, as a literal in a statement. A message is bound instead, by OdbcQuery.
 inline std::string odbcQuote(std::string value)
 {
@@ -113,6 +131,14 @@ public:
 
     bool execute(HDBC connection)
     {
+        bool connectionLost = false;
+        return execute(connection, connectionLost);
+    }
+
+    /// Tells a failure that a new connection may mend from one it would not.
+    bool execute(HDBC connection, bool &connectionLost)
+    {
+        connectionLost = false;
         if (m_statement)
         {
             SQLFreeHandle(SQL_HANDLE_STMT, m_statement);
@@ -135,6 +161,7 @@ public:
             return true;
         }
         m_reason = odbcError(SQL_HANDLE_STMT, m_statement);
+        connectionLost = odbcConnectionLost(connection, m_statement);
         SQLFreeHandle(SQL_HANDLE_STMT, m_statement);
         m_statement = 0;
         return success();
@@ -233,13 +260,18 @@ public:
     bool execute(OdbcQuery &pQuery)
     {
         Locker locker(m_mutex);
-        if (!pQuery.execute(m_connection))
+        bool connectionLost = false;
+        if (!pQuery.execute(m_connection, connectionLost))
         {
-            // A connection that cannot be remade is a failed query, as on the other backends, and the next one tries
+            // A query that the server refused is tried again on the same connection, as on MySQL (#322). A lost
+            // connection that cannot be remade is a failed query, as on the other backends, and the next one tries
             // again.
             try
             {
-                reconnect();
+                if (connectionLost)
+                {
+                    reconnect();
+                }
             }
             catch (const ConfigError &e)
             {

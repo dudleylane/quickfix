@@ -108,7 +108,11 @@ public:
             {
                 return true;
             }
-            PQreset(pConnection);
+            // A query that the server refused is tried again on the same connection, as on MySQL (#322).
+            if (PQstatus(pConnection) != CONNECTION_OK)
+            {
+                PQreset(pConnection);
+            }
             retry++;
         } while (retry <= 1);
         return success();
