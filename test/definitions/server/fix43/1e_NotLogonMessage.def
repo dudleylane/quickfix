@@ -3,3 +3,9 @@
 iCONNECT
 I8=FIX.4.335=034=149=TW52=<TIME>56=DLSI
 eDISCONNECT
+
+# nor may it be anything else to a session that exists
+
+iCONNECT
+I8=FIX.4.335=034=149=TW52=<TIME>56=ISLD
+eDISCONNECT

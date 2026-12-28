@@ -161,21 +161,27 @@ Session *Acceptor::getSession(const std::string &msg, Responder &responder)
         auto const &beginString = message.getHeader().getField<BeginString>();
         auto const &clSenderCompID = message.getHeader().getField<SenderCompID>();
         auto const &clTargetCompID = message.getHeader().getField<TargetCompID>();
-        const std::string &msgType = message.getHeader().getField<MsgType>();
-        if (msgType != MsgType_Logon)
-        {
-            return 0;
-        }
 
         SenderCompID senderCompID(clTargetCompID);
         TargetCompID targetCompID(clSenderCompID);
         SessionID sessionID(beginString, senderCompID, targetCompID);
 
         Sessions::iterator i = m_sessions.find(sessionID);
-        if (i != m_sessions.end())
+        if (i == m_sessions.end())
         {
-            return i->second->setResponder(&responder) ? i->second : 0;
+            return 0;
         }
+
+        // Only a Logon takes the session. Its log says what came instead, as it does on the threaded transports, whose
+        // connections hand the session every first message (#307).
+        MsgType msgType;
+        if (!message.getHeader().getFieldIfSet(msgType) || msgType != MsgType_Logon)
+        {
+            i->second->getLog()->onIncoming(msg);
+            i->second->getLog()->onEvent("Logon state is not valid for message");
+            return 0;
+        }
+        return i->second->setResponder(&responder) ? i->second : 0;
     }
     catch (FieldNotFound &)
     {

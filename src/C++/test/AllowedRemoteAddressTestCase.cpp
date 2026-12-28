@@ -15,6 +15,7 @@
 #include <UtilitySSL.h>
 #endif
 
+#include "RecordingLogs.h"
 #include "TestHelper.h"
 #include "TestPorts.h"
 #include "catch_amalgamated.hpp"
@@ -86,13 +87,30 @@ public:
     std::atomic<int> callbacks{0};
 };
 
+// Stores that cannot be refreshed, as a database that is down cannot.
+class UnrefreshableStores : public MemoryStoreFactory
+{
+public:
+    MessageStore *create(const UtcTimeStamp &now, const SessionID &) override { return new Store(now); }
+
+private:
+    class Store : public MemoryStore
+    {
+    public:
+        using MemoryStore::MemoryStore;
+        void refresh() EXCEPT(IOException) override { throw IOException("no refresh"); }
+    };
+};
+
 SessionID sessionID(const std::string &acceptor) { return SessionID("FIX.4.2", acceptor, "CLIENT"); }
 
-SessionSettings settings(int port, const std::string &acceptor, const std::string &allowed)
+SessionSettings settings(int port, const std::string &acceptor, const std::string &allowed,
+                         const std::string &more = "")
 {
     std::stringstream config;
     config << "[DEFAULT]\nConnectionType=acceptor\nSocketAcceptPort=" << port
            << "\nNonStopSession=Y\nUseDataDictionary=N\nResetOnDisconnect=Y\nAllowedRemoteAddresses=" << allowed << "\n"
+           << more
 #if (HAVE_SSL > 0)
            << "ServerCertificateFile=" << certPath("127_0_0_1_server.crt") << "\n"
            << "ServerCertificateKeyFile=" << certPath("127_0_0_1_server.key") << "\n"
@@ -116,6 +134,18 @@ std::string logon(const std::string &acceptor, int seqNum = 1, bool reset = fals
     {
         message.setField(ResetSeqNumFlag(true));
     }
+    return message.toString();
+}
+
+std::string heartbeat(const std::string &acceptor)
+{
+    Message message;
+    message.getHeader().setField(BeginString(BeginString_FIX42));
+    message.getHeader().setField(MsgType(MsgType_Heartbeat));
+    message.getHeader().setField(SenderCompID("CLIENT"));
+    message.getHeader().setField(TargetCompID(acceptor));
+    message.getHeader().setField(MsgSeqNum(1));
+    message.getHeader().setField(SendingTime(UtcTimeStamp::now()));
     return message.toString();
 }
 
@@ -241,6 +271,48 @@ void check(const std::string &name, Outcome (*client)(int, const std::string &, 
         const Outcome outcome = client(port, logon(name + "ALLOW"), nullptr);
         CHECK(outcome.loggedOn);
         CHECK(application.callbacks > 0);
+        acceptor.stop(true);
+    }
+
+    // A first message that is not a Logon is refused, and the session's log shows it and says why, on every transport
+    // (#307).
+    SECTION("a first message that is not a Logon")
+    {
+        CountingApplication application;
+        RecordingLogs logs;
+        const int port = freePort();
+        AcceptorType acceptor(application, factory, settings(port, name + "FIRST", "127.0.0.1"), logs);
+        acceptor.start();
+
+        const std::string session = sessionID(name + "FIRST").toString();
+        const std::string first = heartbeat(name + "FIRST");
+        const Outcome outcome = client(port, first, nullptr);
+        CHECK(outcome.closed);
+        CHECK(outcome.reply.empty());
+        CHECK(logs.holds(session + " in " + first));
+        CHECK(logs.holds(session + " event Logon state is not valid for message"));
+        CHECK(application.callbacks == 0);
+
+        // The session is as it was: a Logon numbered 1 still logs on.
+        CHECK(client(port, logon(name + "FIRST"), nullptr).loggedOn);
+        acceptor.stop(true);
+    }
+
+    // A Logon that is refused because the store failed is not called anything else.
+    SECTION("a Logon as the store fails")
+    {
+        CountingApplication application;
+        UnrefreshableStores stores;
+        RecordingLogs logs;
+        const int port = freePort();
+        AcceptorType acceptor(application, stores, settings(port, name + "STORE", "127.0.0.1", "RefreshOnLogon=Y\n"),
+                              logs);
+        acceptor.start();
+
+        const std::string session = sessionID(name + "STORE").toString();
+        CHECK(client(port, logon(name + "STORE"), nullptr).closed);
+        CHECK(logs.holds(session + " event IO Error: no refresh"));
+        CHECK_FALSE(logs.holds(session + " event Logon state is not valid for message"));
         acceptor.stop(true);
     }
 }
