@@ -25,6 +25,7 @@
 #endif
 
 #include "../scope_guard.hpp"
+#include "RecordingLogs.h"
 #include "TestHelper.h"
 #include "TestPorts.h"
 #include "catch_amalgamated.hpp"
@@ -5018,7 +5019,8 @@ template <typename AcceptorType> void checkOtherPortsSessionsAreLeftAlone(const 
            << "\n[SESSION]\nBeginString=FIX.4.2\nSenderCompID=" << name
            << "\nTargetCompID=TWO\nSocketAcceptPort=" << second << "\n";
     SessionSettings settings(config);
-    AcceptorType acceptor(application, factory, settings);
+    RecordingLogs logs;
+    AcceptorType acceptor(application, factory, settings, logs);
     StopOnExit stopOnExit{acceptor};
     acceptor.start();
     const SessionID two("FIX.4.2", name, "TWO");
@@ -5033,6 +5035,9 @@ template <typename AcceptorType> void checkOtherPortsSessionsAreLeftAlone(const 
         REQUIRE(peer.send(logon + logon));
         CHECK_FALSE(peer.readUntil("\00135=", std::chrono::seconds(5)));
         CHECK(peer.closed());
+        // As for a name no session has (#325).
+        CHECK(logs.holds("transport event Session not found for incoming message: " + logon));
+        CHECK(logs.holds("transport in " + logon));
     }
     // The first port's connection may still be ending on its own thread.
     CHECK(waitUntil([&] { return !Session::isSessionRegistered(two); }, std::chrono::seconds(10)));
@@ -5085,7 +5090,8 @@ void checkOtherSessionsInTheProcessAreLeftAlone(const std::string &name, bool tl
                    << "\nTargetCompID=PEER\n";
     SessionSettings acceptorSettings(acceptorConfig);
 
-    AcceptorType acceptor(application, factory, acceptorSettings);
+    RecordingLogs logs;
+    AcceptorType acceptor(application, factory, acceptorSettings, logs);
     StopOnExit stopOnExit{acceptor};
     acceptor.start();
     InitiatorType initiator(application, factory, initiatorSettings);
@@ -5106,10 +5112,11 @@ void checkOtherSessionsInTheProcessAreLeftAlone(const std::string &name, bool tl
 
     {
         BindingPeer peer(connectTo(port), tls);
-        REQUIRE(peer.send(bindingMessage("0", counterparty, initiatorName, 2) +
-                          bindingMessage("5", counterparty, initiatorName, 2)));
+        const std::string heartbeat = bindingMessage("0", counterparty, initiatorName, 2);
+        REQUIRE(peer.send(heartbeat + bindingMessage("5", counterparty, initiatorName, 2)));
         CHECK_FALSE(peer.readUntil("\00135=", std::chrono::seconds(5)));
         CHECK(peer.closed());
+        CHECK(logs.holds("transport event Session not found for incoming message: " + heartbeat));
     }
     // The acceptor's connection may still be ending on its own thread.
     CHECK(waitUntil([&] { return !Session::isSessionRegistered(live); }, std::chrono::seconds(10)));

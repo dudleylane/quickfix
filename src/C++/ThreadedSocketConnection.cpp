@@ -720,7 +720,9 @@ std::optional<SessionID> namedSessionID(const std::string &message)
 bool ThreadedSocketConnection::setSession(const std::string &msg)
 {
     const std::optional<SessionID> named = namedSessionID(msg);
-    Session *pSession = named ? Session::lookupSession(*named) : nullptr;
+    // Whether this connection may serve the session is settled before the session is taken, and before it is read: a
+    // session it may not serve can belong to another owner, which may be destroying it meanwhile.
+    Session *pSession = named && m_sessions.find(*named) != m_sessions.end() ? Session::lookupSession(*named) : nullptr;
     if (!pSession)
     {
         if (m_pLog)
@@ -731,14 +733,7 @@ bool ThreadedSocketConnection::setSession(const std::string &msg)
         return false;
     }
 
-    // Whether this connection may serve the session is settled before the session is taken, and before it is read: a
-    // session it may not serve can belong to another owner, which may be destroying it meanwhile.
     const SessionID &sessionID = *named;
-    if (m_sessions.find(sessionID) == m_sessions.end())
-    {
-        return false;
-    }
-
     std::string remote_address;
     if (pSession->isAcceptor())
     {
