@@ -979,6 +979,11 @@ bool Session::setResponder(Responder *pR)
             m_state.onEvent(e.what());
             ready = false;
         }
+        catch (const Exception &e) // out of toAdmin() for the Logout of that reset, on a transport's thread (#364)
+        {
+            m_state.onEvent(std::string("Unexpected error: ") + e.what());
+            ready = false;
+        }
     }
 
     Locker l(m_mutex);
@@ -1024,7 +1029,16 @@ void Session::disconnect()
     // threads disconnecting at once only one reports the logout.
     if (loggedOut)
     {
-        m_application.onLogout(m_sessionID);
+        // The transports disconnect a session on threads of their own, where nothing would catch what this lets out.
+        // The rest of the disconnect has to be done either way (#364).
+        try
+        {
+            m_application.onLogout(m_sessionID);
+        }
+        catch (const Exception &e)
+        {
+            m_state.onEvent(std::string("Unexpected error: ") + e.what());
+        }
     }
 
     Locker l(m_mutex);

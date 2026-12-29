@@ -4281,13 +4281,22 @@ struct ForwardingApplication : public NullApplication
     }
     void toAdmin(Message &message, const SessionID &)
     {
-        if (message.getHeader().getField(FIELD::MsgType) == MsgType_Heartbeat)
+        const std::string &type = message.getHeader().getField(FIELD::MsgType);
+        if (type == MsgType_Heartbeat || (atLogout && type == MsgType_Logout))
+        {
+            forward();
+        }
+    }
+    void onLogout(const SessionID &)
+    {
+        if (atLogout)
         {
             forward();
         }
     }
 
     bool lost = true;
+    bool atLogout = false;
     int forwarded = 0;
 };
 } // namespace
@@ -4315,6 +4324,15 @@ TEST_CASE("UnexpectedExceptionTests")
         now += 30;
         CHECK_NOTHROW(session.next(now));
     }
+    SECTION("aLostConnection")
+    {
+        // As a transport ends it, here with a gap open. The rest of the disconnect forgets that the gap was asked for,
+        // up to 4 and so past the number of the next Logon, and the messages behind it (#364).
+        session.next(createTestRequest("ISLD", "TW", 5, "GAP").toString(), now);
+        session.next(createTestRequest("ISLD", "TW", 4, "GAP").toString(), now);
+        application.atLogout = true;
+        CHECK_NOTHROW(session.disconnect());
+    }
 
     CHECK(logs.holds("FIX.4.2:TW->ISLD event Unexpected error: Session Not Found"));
     CHECK_FALSE(session.isLoggedOn());
@@ -4330,4 +4348,29 @@ TEST_CASE("UnexpectedExceptionTests")
     session.next(createNewOrderSingle("ISLD", "TW", 2).toString(), now);
     CHECK(application.forwarded == 1);
     CHECK(session.getExpectedTargetNum() == 4);
+}
+
+// The first connection of a new session period finds its session reset, which makes a Logout. What toAdmin() lets out
+// then costs that connection (#364).
+TEST_CASE("UnexpectedExceptionAtANewSessionPeriodTests")
+{
+    UtcTimeStamp now(12, 0, 0, 10, 11, 2026);
+    const SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("TW"), TargetCompID("ISLD"));
+    const TimeRange daily(UtcTimeOnly(0, 0, 0), UtcTimeOnly(0, 0, 0));
+    ForwardingApplication application;
+    MemoryStoreFactory stores;
+    RecordingLogs logs;
+    RecordingResponder responder;
+    Session session([&now] { return now; }, application, stores, sessionID, DataDictionaryProvider(), daily, 0, &logs);
+    now += 24 * 60 * 60;
+    application.atLogout = true;
+
+    bool taken = true;
+    CHECK_NOTHROW(taken = session.setResponder(&responder));
+    CHECK_FALSE(taken);
+    CHECK(logs.holds("FIX.4.2:TW->ISLD event Unexpected error: Session Not Found"));
+    CHECK(application.forwarded == 0);
+
+    application.lost = false;
+    CHECK(session.setResponder(&responder));
 }

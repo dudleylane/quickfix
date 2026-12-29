@@ -119,7 +119,18 @@ namespace FIX
       the counterparty getting a reject informing them your
       application cannot process those types of messages. An
       <i>IncorrectTagValue</i> can also be thrown if a field
-      contains a value you do not support.
+      contains a value you do not support.<br>
+      <br>
+      If a C++ callback lets out another of FIX's exceptions, such
+      as the <i>SessionNotFound</i> of an order it tried to pass on,
+      the session writes "Unexpected error" and the reason to its
+      log and ends the connection. The message is not counted, so
+      the counterparty is asked for it again after the next logon.
+      Any other exception from a C++ callback ends the process, and
+      so does every exception from a Python, Ruby or Java callback
+      that it is not meant to throw. If the callback was called by
+      your own <i>send</i>, a C++ exception goes back to that call
+      instead.
     </div>
 
     <p>The sample code below shows how you might start up a FIX
