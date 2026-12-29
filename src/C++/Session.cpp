@@ -267,6 +267,11 @@ void Session::next(const UtcTimeStamp &now)
         m_state.onEvent(e.what());
         disconnect();
     }
+    catch (const Exception &e) // as in next(const std::string &) (#360)
+    {
+        m_state.onEvent(std::string("Unexpected error: ") + e.what());
+        LOGEX(disconnect());
+    }
 }
 
 void Session::nextLogon(const Message &logon, const UtcTimeStamp &now)
@@ -1720,6 +1725,14 @@ void Session::next(const std::string &msg, const UtcTimeStamp &now, bool queued)
         {
         }
         throw e;
+    }
+    catch (const Exception &e)
+    {
+        // Nothing expected this one, from the engine or from a callback. No thread of a transport handles it: it would
+        // end the process, and every other session with it. It costs this connection, and the message is not counted
+        // (#360).
+        m_state.onEvent(std::string("Unexpected error: ") + e.what());
+        LOGEX(disconnect());
     }
 }
 

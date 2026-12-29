@@ -19,6 +19,7 @@
 
 #include "config.h"
 
+#include "RecordingLogs.h"
 #include "TestHelper.h"
 #include <Acceptor.h>
 #include <DataDictionary.h>
@@ -4256,4 +4257,77 @@ TEST_CASE("PreservedFieldsOrderTests")
             CHECK(test.session->getExpectedTargetNum() == 3);
         }
     }
+}
+
+namespace
+{
+// Forwards each order to a session that may not exist. sendToTarget() then throws SessionNotFound, which no callback
+// may let out.
+struct ForwardingApplication : public NullApplication
+{
+    void forward()
+    {
+        if (lost)
+        {
+            Message order = createNewOrderSingle("TW", "NOBODY", 0);
+            Session::sendToTarget(order, SessionID(BeginString("FIX.4.2"), SenderCompID("TW"), TargetCompID("NOBODY")));
+        }
+        ++forwarded;
+    }
+    void fromApp(const Message &, const SessionID &)
+        EXCEPT(FieldNotFound, IncorrectDataFormat, IncorrectTagValue, UnsupportedMessageType)
+    {
+        forward();
+    }
+    void toAdmin(Message &message, const SessionID &)
+    {
+        if (message.getHeader().getField(FIELD::MsgType) == MsgType_Heartbeat)
+        {
+            forward();
+        }
+    }
+
+    bool lost = true;
+    int forwarded = 0;
+};
+} // namespace
+
+// An exception that nothing in a session expects ends that session's connection, not the process (#360).
+TEST_CASE("UnexpectedExceptionTests")
+{
+    UtcTimeStamp now = UtcTimeStamp::now();
+    const SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("TW"), TargetCompID("ISLD"));
+    const TimeRange always(UtcTimeOnly(0, 0, 0), UtcTimeOnly(0, 0, 0));
+    ForwardingApplication application;
+    MemoryStoreFactory stores;
+    RecordingLogs logs;
+    RecordingResponder responder;
+    Session session([&now] { return now; }, application, stores, sessionID, DataDictionaryProvider(), always, 0, &logs,
+                    true);
+    session.setCheckLatency(false);
+    session.setResponder(&responder);
+    session.next(createLogon("ISLD", "TW", 1), now);
+    REQUIRE(session.isLoggedOn());
+
+    SECTION("aMessage") { CHECK_NOTHROW(session.next(createNewOrderSingle("ISLD", "TW", 2).toString(), now)); }
+    SECTION("theTimer")
+    {
+        now += 30;
+        CHECK_NOTHROW(session.next(now));
+    }
+
+    CHECK(logs.holds("FIX.4.2:TW->ISLD event Unexpected error: Session Not Found"));
+    CHECK_FALSE(session.isLoggedOn());
+    CHECK(session.getExpectedTargetNum() == 2);
+    CHECK(application.forwarded == 0);
+
+    // The next connection logs on, and the message that was not counted is asked for again.
+    application.lost = false;
+    session.setResponder(&responder);
+    session.next(createLogon("ISLD", "TW", 3).toString(), now);
+    CHECK(session.isLoggedOn());
+    CHECK(responder.wire().back().find("\00135=2\001") != std::string::npos);
+    session.next(createNewOrderSingle("ISLD", "TW", 2).toString(), now);
+    CHECK(application.forwarded == 1);
+    CHECK(session.getExpectedTargetNum() == 4);
 }
