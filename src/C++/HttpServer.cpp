@@ -22,6 +22,7 @@
 #include "HttpConnection.h"
 #include "HttpMessage.h"
 #include "HttpServer.h"
+#include "PortSetting.h"
 #include "Settings.h"
 #include "Utility.h"
 
@@ -101,7 +102,8 @@ HttpServer::HttpServer(const SessionSettings &settings) EXCEPT(ConfigError)
 
 void HttpServer::onConfigure(const SessionSettings &s) EXCEPT(ConfigError)
 {
-    m_port = s.get().getInt(HTTP_ACCEPT_PORT);
+    // 0 is refused, unlike an acceptor's: nothing would say which port the system chose.
+    m_port = getPortSetting(s.get(), HTTP_ACCEPT_PORT);
     // The server has no authentication, so by default only this host reaches it.
     m_address = s.get().has(HTTP_ACCEPT_ADDRESS) ? s.get().getString(HTTP_ACCEPT_ADDRESS) : "127.0.0.1";
 }

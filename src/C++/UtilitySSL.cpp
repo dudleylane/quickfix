@@ -1534,6 +1534,17 @@ bool loadCAInfo(SSL_CTX *ctx, bool server, const SessionSettings &settings, Log 
 
     log->onEvent("Loading CA info");
 
+    if (settings.get().has(CERTIFICATE_VERIFY_LEVEL))
+    {
+        // With any other level an acceptor asked no client for a certificate, as with 0, and nothing said so (#367).
+        const int level = settings.get().getInt(CERTIFICATE_VERIFY_LEVEL);
+        if (level < SSL_CLIENT_VERIFY_NONE || level > SSL_CLIENT_VERIFY_OPTIONAL)
+        {
+            errStr.assign(std::string(CERTIFICATE_VERIFY_LEVEL) + " must be 0, 1 or 2, not " + std::to_string(level));
+            return false;
+        }
+    }
+
     std::string caFile;
     if (settings.get().has(CERTIFICATE_AUTHORITIES_FILE))
     {

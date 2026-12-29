@@ -261,7 +261,13 @@ Session *SessionFactory::create(const SessionID &sessionID, const Dictionary &se
     }
     if (settings.has(TIMESTAMP_PRECISION))
     {
-        pSession->setTimestampPrecision(settings.getInt(TIMESTAMP_PRECISION));
+        // setTimestampPrecision() ignores what is out of its range, and the session had milliseconds (#367).
+        const int precision = settings.getInt(TIMESTAMP_PRECISION);
+        if (precision < 0 || precision > 9)
+        {
+            throw ConfigError(std::string(TIMESTAMP_PRECISION) + " must be 0 to 9, not " + std::to_string(precision));
+        }
+        pSession->setTimestampPrecision(precision);
     }
     if (settings.has(PERSIST_MESSAGES))
     {

@@ -158,6 +158,48 @@ TEST_CASE("SessionFactoryTests")
     }
 }
 
+TEST_CASE("SessionFactoryTimestampPrecisionTests")
+{
+    NullApplication application;
+    MemoryStoreFactory messageStoreFactory;
+    SessionFactory object(application, messageStoreFactory, 0);
+    Dictionary settings;
+    settings.setString(CONNECTION_TYPE, "initiator");
+    settings.setString(USE_DATA_DICTIONARY, "N");
+    settings.setString(NON_STOP_SESSION, "Y");
+    settings.setString(HEARTBTINT, "30");
+
+    // The precision a session made with this setting has, or why there is none.
+    const auto made = [&object, &settings](int precision) -> std::string
+    {
+        settings.setInt(TIMESTAMP_PRECISION, precision);
+        try
+        {
+            Session *session = object.create(SessionID("FIX.4.2", "SENDER", "TARGET"), settings);
+            const int taken = session->getTimestampPrecision();
+            object.destroy(session);
+            return std::to_string(taken);
+        }
+        catch (const ConfigError &e)
+        {
+            return e.what();
+        }
+    };
+
+    SECTION("zeroToNineAreTaken")
+    {
+        CHECK(made(0) == "0");
+        CHECK(made(9) == "9");
+    }
+
+    // They were ignored, and the session had milliseconds (#367).
+    SECTION("othersAreRefused")
+    {
+        CHECK(made(-1).ends_with("TimestampPrecision must be 0 to 9, not -1"));
+        CHECK(made(10).ends_with("TimestampPrecision must be 0 to 9, not 10"));
+    }
+}
+
 TEST_CASE("SessionFactoryAllowedRemoteAddressesTests")
 {
     SECTION("aListWrittenWithSpacesAllowsEveryAddress")

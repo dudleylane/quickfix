@@ -448,6 +448,27 @@ TEST_CASE("SSLSettingsTests")
         SSL_CTX_free(all);
     }
 
+    SECTION("aCertificateVerifyLevelThatDoesNotExistIsAConfigurationError")
+    {
+        // An acceptor asked no client for a certificate then, as with 0, and nothing said so (#367).
+        for (const bool server : {true, false})
+        {
+            for (const int level : {-1, 0, 1, 2, 3, 7})
+            {
+                INFO((server ? "acceptor, " : "initiator, ") << level);
+                const SessionSettings settings = settingsFrom("CertificateVerifyLevel=" + std::to_string(level) + "\n");
+                SSL_CTX *ctx = createSSLContext(server, settings, err);
+                REQUIRE(ctx != nullptr);
+                err.clear();
+                int verifyLevel = SSL_CLIENT_VERIFY_NOTSET;
+                const bool known = level >= 0 && level <= 2;
+                CHECK(loadCAInfo(ctx, server, settings, &log, err, verifyLevel) == known);
+                CHECK(err == (known ? "" : "CertificateVerifyLevel must be 0, 1 or 2, not " + std::to_string(level)));
+                SSL_CTX_free(ctx);
+            }
+        }
+    }
+
     SECTION("eitherRevocationListSettingWorksAlone")
     {
         // Setting only one of the two used to hand OpenSSL an empty path for the other, and the

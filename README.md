@@ -72,6 +72,7 @@ This fork applies the following fixes and improvements over [quickfix/quickfix](
 - **findCAList leaks**: fixed the leaks it had on every call (`7bc5c74e`)
 - **SSL descriptors closed once**: each SSL connection's descriptor has exactly one owner and is closed once (#25, `d0819d09`)
 - **Server verified by default**: an SSL initiator verifies the server's certificate — against the configured CA, or the system's default trust store when none is configured — and checks that it names the host or address connected to; `CertificateVerifyLevel=0` is the only opt-out. A configured CA is the only trust anchor, and an acceptor honours `CertificateVerifyLevel` with or without one. Upstream verifies nothing unless a CA is configured and never checks the name (GHSA-rh2f-46w4-p7j3, `36c2baaf`)
+- **Settings out of range are refused** (#367): an acceptor with a `CertificateVerifyLevel` other than 0, 1 or 2 asked no client for a certificate, as with 0, and nothing said so. The control panel listened on `HttpAcceptPort` modulo 65536, and for 0 on a port that nothing named; a `TimestampPrecision` outside 0 to 9 was ignored. Each is now an error at start that names the setting and its range
 - **Threaded TLS**: `ThreadedSSLSocketConnection` waits with `poll()` rather than `select()` (GHSA-ppch-w7ph-7qw4, `1c707427`), and its handshake runs on a non-blocking socket so the ten-second deadline fires (`b51bde5f`)
 
 ### Transport

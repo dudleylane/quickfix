@@ -294,6 +294,27 @@ TEST_CASE("HttpServerTests")
         HttpServer::stopGlobal(settingsFrom("HttpAcceptPort=" + std::to_string(port) + "\n"));
     }
 
+    SECTION("aPortOutOfRangeIsRefused")
+    {
+        // The server listened on the number modulo 65536, and for 0 on a port that nothing named (#367).
+        for (const std::string &port : std::vector<std::string>{"0", "-1", "65536", std::to_string(65536 + freePort())})
+        {
+            INFO(port);
+            const SessionSettings settings = settingsFrom("HttpAcceptPort=" + port + "\n");
+            std::string refusal;
+            try
+            {
+                HttpServer::startGlobal(settings);
+                HttpServer::stopGlobal(settings);
+            }
+            catch (const ConfigError &e)
+            {
+                refusal = e.what();
+            }
+            CHECK(refusal.ends_with("HttpAcceptPort must be 1 to 65535, not " + port));
+        }
+    }
+
     SECTION("stoppingWithoutAPortLeavesAnotherServerRunning")
     {
         const int port = freePort();

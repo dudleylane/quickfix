@@ -316,8 +316,9 @@ DataDictionary=somewhere/FIX42.xml
         <tr align="left" valign="middle">
           <td><b>TimestampPrecision</b></td>
 
-          <td>Used to set the fractional part of timestamp. Allowable values are 0 to 9.
-If set, overrrides MillisecondsInTimeStamp.</td>
+          <td>Used to set the fractional part of timestamp. Allowable values are 0 to 9;
+          any other is a configuration error. If set, overrides
+          MillisecondsInTimeStamp.</td>
 
           <td>0-9</td>
 
@@ -677,7 +678,7 @@ AppDataDictionary.FIX.4.4=FIX44.xml
           <code>block()</code> or <code>poll()</code> does not start it, and
           stopping one does not stop it.</td>
 
-          <td>positive integer</td>
+          <td>1 to 65535</td>
 
           <td></td>
         </tr>
@@ -1854,9 +1855,10 @@ AppDataDictionary.FIX.4.4=FIX44.xml
           0 does not request a client certificate, 1 requires one, 2 verifies one if
           offered. It is honoured whether or not a CA is configured.
           On an initiator, 0 turns off verification of the server's certificate,
-          which is otherwise always on; use it only for testing.</td>
+          which is otherwise always on; use it only for testing. Any other
+          value is an error at start.</td>
 
-          <td></td>
+          <td>0 1 2</td>
 
           <td></td>
         </tr>
