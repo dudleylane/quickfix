@@ -27,6 +27,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -38,6 +39,7 @@
 #include <string>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -396,7 +398,8 @@ private:
 };
 } // namespace
 
-// A stored message comes back byte for byte, whatever it holds, or get() throws IOException.
+// A stored message comes back byte for byte, whatever it holds. One that is lost does not come back, and costs no other
+// (#317). One that is there and cannot be read is an IOException.
 TEST_CASE("FileStoreMessageTests")
 {
     StoreInAFolder test;
@@ -431,17 +434,36 @@ TEST_CASE("FileStoreMessageTests")
     }
 
     // The header file says where each message is. The body holds 11 bytes here: "firstsecond".
-    SECTION("anEntryOutsideTheBodyIsAnIOException")
+    SECTION("anEntryOutsideTheBodyIsOfNoMessage")
     {
-        const auto entry = GENERATE(as<std::string>{}, "5,7", "5,-2", "5,-1", "-1,5");
+        const auto entry = GENERATE(as<std::string>{}, "5,7", "5,-2", "5,-1", "-1,5", "11,1", "12,0");
         INFO(entry);
-        std::ofstream(test.file("header")) << "1,0,5 2," << entry << " ";
+        std::ofstream(test.file("header")) << "1,0,5 2," << entry << " 3,5,6 ";
         test.store.refresh();
+        CHECK(test.messages(test.store) == std::vector<std::string>{"first", "second"});
+    }
+
+    SECTION("aMessageThatIsThereAndCannotBeReadIsAnIOException")
+    {
+        // A descriptor that cannot be read takes the place of the one that the store reads the body through.
+        const std::filesystem::path body = std::filesystem::canonical(test.file("body"));
+        const int unreadable = ::open(body.c_str(), O_WRONLY);
+        REQUIRE(unreadable >= 0);
+        int replaced = 0;
+        for (const auto &opened : std::filesystem::directory_iterator("/proc/self/fd"))
+        {
+            std::error_code closedMeanwhile;
+            const int fd = std::stoi(opened.path().filename());
+            if (fd != unreadable && std::filesystem::read_symlink(opened, closedMeanwhile) == body)
+            {
+                replaced += ::dup2(unreadable, fd) == fd;
+            }
+        }
+        ::close(unreadable);
+        REQUIRE(replaced == 1);
+
         std::vector<std::string> messages;
         CHECK_THROWS_AS(test.store.get(1, 2, messages), IOException);
-        // The next message asked for is not affected.
-        CHECK_NOTHROW(test.store.get(1, 1, messages));
-        CHECK(messages == std::vector<std::string>{"first"});
     }
 }
 

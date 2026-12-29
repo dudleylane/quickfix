@@ -591,10 +591,30 @@ message_order bodyOrder(const DataDictionary &dictionary, const std::string &msg
         return message_order(message_order::normal);
     }
 }
+
+// The number that a stored message carries, or 0 if it has none that can be read.
+SEQNUM numberIn(const std::string &stored)
+{
+    try
+    {
+        Message message;
+        if (message.setStringHeader(stored))
+        {
+            return message.getHeader().getField<MsgSeqNum>();
+        }
+    }
+    catch (const Exception &)
+    {
+    }
+    return 0;
+}
 } // namespace
 
 void Session::generateRetransmits(SEQNUM beginSeqNo, SEQNUM endSeqNo)
 {
+    // Numbers begin at 1. A gap fill from 0 would have none of its own (#349).
+    beginSeqNo = std::max<SEQNUM>(beginSeqNo, 1);
+
     // The application is consulted about each message -- toApp for a resent one, toAdmin for a gap
     // fill -- without this session's lock (#73). The retransmission then goes out under the lock in
     // one piece, so a message sent meanwhile goes before it instead of into the middle of it.
@@ -617,128 +637,143 @@ void Session::generateRetransmits(SEQNUM beginSeqNo, SEQNUM endSeqNo)
         }
     };
 
-    std::vector<std::string>::iterator i;
-    MsgSeqNum msgSeqNum(0);
-    MsgType msgType;
-    SEQNUM begin = 0;
-    SEQNUM current = beginSeqNo;
-    bool appMessageJustSent = false;
+    // A store can have lost a message that its index still names: after a power loss the index points at bytes that
+    // never reached the disk, and at those of later messages once there are some. It then gives pieces of them, or one
+    // of them whole (#317). So each message is taken by the number it carries, once, and what is damaged is left out.
+    std::vector<std::pair<SEQNUM, const std::string *>> stored;
+    stored.reserve(messages.size());
+    for (const std::string &message : messages)
+    {
+        stored.emplace_back(numberIn(message), &message);
+    }
+    std::ranges::stable_sort(stored, {}, &std::pair<SEQNUM, const std::string *>::first);
+
+    std::optional<SEQNUM> gapBegin; // of the gap to fill before the next message resent
+    SEQNUM current = beginSeqNo;    // the lowest number not yet dealt with
+    SEQNUM last = 0;                // the last number that the store gave
     std::string messageString;
 
-    for (i = messages.begin(); i != messages.end(); ++i)
+    // Fills the numbers from current to before next, which the store did not give.
+    const auto leaveOut = [&](SEQNUM next)
     {
-        appMessageJustSent = false;
+        if (current < next)
+        {
+            const std::string from = SEQNUM_CONVERTOR::convert(current);
+            const std::string to = SEQNUM_CONVERTOR::convert(next - 1);
+            m_state.onEvent(from == to ? "Message " + from + " is not resent: it is not in the store, or damaged there"
+                                       : "Messages " + from + " to " + to +
+                                             " are not resent: they are not in the store, or damaged there");
+        }
+        if (!gapBegin)
+        {
+            gapBegin = current;
+        }
+        current = next;
+    };
+
+    for (const auto &[msgSeqNum, text] : stored)
+    {
+        if (msgSeqNum < current || msgSeqNum > endSeqNo)
+        {
+            continue;
+        }
         std::unique_ptr<FIX::Message> pMsg;
         std::string strMsgType;
         const DataDictionary &sessionDD =
             m_dataDictionaryProvider.getSessionDataDictionary(m_sessionID.getBeginString());
         if (sessionDD.isMessageFieldsOrderPreserved())
         {
-            std::string::size_type equalSign = (*i).find("\00135=");
+            std::string::size_type equalSign = text->find("\00135=");
             equalSign += 4;
-            std::string::size_type soh = (*i).find_first_of('\001', equalSign);
-            strMsgType = (*i).substr(equalSign, soh - equalSign);
+            std::string::size_type soh = text->find_first_of('\001', equalSign);
+            strMsgType = text->substr(equalSign, soh - equalSign);
         }
 
-        if (m_sessionID.isFIXT())
+        try
         {
-            Message msg;
-            msg.setStringHeader(*i);
-            ApplVerID applVerID;
-            if (!msg.getHeader().getFieldIfSet(applVerID))
+            if (m_sessionID.isFIXT())
             {
-                applVerID = m_senderDefaultApplVerID;
-            }
+                Message msg;
+                msg.setStringHeader(*text);
+                ApplVerID applVerID;
+                if (!msg.getHeader().getFieldIfSet(applVerID))
+                {
+                    applVerID = m_senderDefaultApplVerID;
+                }
 
-            const DataDictionary &applicationDD = m_dataDictionaryProvider.getApplicationDataDictionary(applVerID);
-            if (strMsgType.empty())
-            {
-                pMsg.reset(new Message(*i, sessionDD, applicationDD, m_validateLengthAndChecksum));
+                const DataDictionary &applicationDD = m_dataDictionaryProvider.getApplicationDataDictionary(applVerID);
+                if (strMsgType.empty())
+                {
+                    pMsg.reset(new Message(*text, sessionDD, applicationDD, m_validateLengthAndChecksum));
+                }
+                else
+                {
+                    const message_order &headerOrder = sessionDD.getHeaderOrderedFields();
+                    const message_order &trailerOrder = sessionDD.getTrailerOrderedFields();
+                    // The session's dictionary defines the administrative messages.
+                    const message_order messageOrder =
+                        bodyOrder(Message::isAdminMsgType(strMsgType) ? sessionDD : applicationDD, strMsgType);
+                    pMsg.reset(new Message(headerOrder, trailerOrder, messageOrder, *text, sessionDD, applicationDD,
+                                           m_validateLengthAndChecksum));
+                }
             }
             else
             {
-                const message_order &headerOrder = sessionDD.getHeaderOrderedFields();
-                const message_order &trailerOrder = sessionDD.getTrailerOrderedFields();
-                // The session's dictionary defines the administrative messages.
-                const message_order messageOrder =
-                    bodyOrder(Message::isAdminMsgType(strMsgType) ? sessionDD : applicationDD, strMsgType);
-                pMsg.reset(new Message(headerOrder, trailerOrder, messageOrder, *i, sessionDD, applicationDD,
-                                       m_validateLengthAndChecksum));
+                if (strMsgType.empty())
+                {
+                    pMsg.reset(new Message(*text, sessionDD, m_validateLengthAndChecksum));
+                }
+                else
+                {
+                    const message_order &headerOrder = sessionDD.getHeaderOrderedFields();
+                    const message_order &trailerOrder = sessionDD.getTrailerOrderedFields();
+                    const message_order messageOrder = bodyOrder(sessionDD, strMsgType);
+                    pMsg.reset(new Message(headerOrder, trailerOrder, messageOrder, *text, sessionDD,
+                                           m_validateLengthAndChecksum));
+                }
             }
         }
-        else
+        catch (const InvalidMessage &)
         {
-            if (strMsgType.empty())
-            {
-                pMsg.reset(new Message(*i, sessionDD, m_validateLengthAndChecksum));
-            }
-            else
-            {
-                const message_order &headerOrder = sessionDD.getHeaderOrderedFields();
-                const message_order &trailerOrder = sessionDD.getTrailerOrderedFields();
-                const message_order messageOrder = bodyOrder(sessionDD, strMsgType);
-                pMsg.reset(
-                    new Message(headerOrder, trailerOrder, messageOrder, *i, sessionDD, m_validateLengthAndChecksum));
-            }
+            continue;
         }
 
         Message &msg = *pMsg;
 
-        msg.getHeader().getField(msgSeqNum);
+        MsgType msgType;
         msg.getHeader().getField(msgType);
 
-        if ((current != msgSeqNum) && !begin)
+        if (current < msgSeqNum)
         {
-            begin = current;
+            leaveOut(msgSeqNum);
         }
-
-        if (Message::isAdminMsgType(msgType))
+        if (Message::isAdminMsgType(msgType) || !resend(msg))
         {
-            if (!begin)
+            if (!gapBegin)
             {
-                begin = msgSeqNum;
+                gapBegin = msgSeqNum;
             }
         }
         else
         {
-            if (resend(msg))
+            if (gapBegin)
             {
-                if (begin)
-                {
-                    addSequenceReset(begin, msgSeqNum);
-                }
-                retransmits.push_back(
-                    {std::move(msg), 0, "Resending Message: " + SEQNUM_CONVERTOR::convert(msgSeqNum)});
-                begin = 0;
-                appMessageJustSent = true;
+                addSequenceReset(*gapBegin, msgSeqNum);
+                gapBegin.reset();
             }
-            else
-            {
-                if (!begin)
-                {
-                    begin = msgSeqNum;
-                }
-            }
+            retransmits.push_back({std::move(msg), 0, "Resending Message: " + SEQNUM_CONVERTOR::convert(msgSeqNum)});
         }
         current = msgSeqNum + 1;
-    }
-    if (begin)
-    {
-        addSequenceReset(begin, msgSeqNum + 1);
+        last = msgSeqNum;
     }
 
-    if (endSeqNo > msgSeqNum)
+    if (endSeqNo > last)
     {
-        endSeqNo = EndSeqNo(endSeqNo + 1);
-        if (endSeqNo > nextSenderMsgSeqNum)
-        {
-            endSeqNo = EndSeqNo(nextSenderMsgSeqNum);
-        }
-        if (appMessageJustSent)
-        {
-            beginSeqNo = msgSeqNum + 1;
-        }
-        addSequenceReset(beginSeqNo, endSeqNo);
+        leaveOut(std::min(endSeqNo + 1, nextSenderMsgSeqNum));
+    }
+    if (gapBegin)
+    {
+        addSequenceReset(*gapBegin, current);
     }
 
     Locker l(m_mutex);
@@ -1184,6 +1219,7 @@ Message Session::newSequenceReset(SEQNUM beginSeqNo, SEQNUM endSeqNo)
 
 void Session::generateSequenceReset(SEQNUM beginSeqNo, SEQNUM endSeqNo)
 {
+    beginSeqNo = std::max<SEQNUM>(beginSeqNo, 1); // as in generateRetransmits() (#349)
     Message sequenceReset = newSequenceReset(beginSeqNo, endSeqNo);
     sendRaw(sequenceReset, beginSeqNo);
     m_state.onEvent("Sent SequenceReset TO: " + SEQNUM_CONVERTOR::convert(endSeqNo));

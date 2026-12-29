@@ -517,6 +517,17 @@ bool FileStore::get(SEQNUM msgSeqNum, std::string &msg) const EXCEPT(IOException
         return false;
     }
     const auto &[offset, size] = find->second;
+    // An entry that does not lie within the body file has no message: a power loss took it, or damaged the entry. The
+    // store no longer has that one, and goes on giving the others (#317).
+    struct stat body;
+    if (::fstat(fileno(m_msgFile), &body) != 0)
+    {
+        throw IOException("Unable to get the size of file " + m_msgFileName);
+    }
+    if (offset < 0 || offset > body.st_size || size > static_cast<std::size_t>(body.st_size - offset))
+    {
+        return false;
+    }
     if (FILE_SEEK(m_msgFile, offset, SEEK_SET))
     {
         throw IOException("Unable to seek in file " + m_msgFileName);
@@ -529,7 +540,7 @@ bool FileStore::get(SEQNUM msgSeqNum, std::string &msg) const EXCEPT(IOException
     }
     catch (std::exception &)
     {
-        // A damaged header file may give a size that no memory holds.
+        // No memory for it: the message is there all the same.
         msg.clear();
     }
     if (msg.size() != size)

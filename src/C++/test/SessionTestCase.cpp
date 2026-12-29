@@ -64,8 +64,10 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -1404,7 +1406,7 @@ TEST_CASE_METHOD(initiatorFixture, "InitiatorSessionTestCase")
         object->next(resendReq, now);
 
         CHECK(3 == object->getExpectedSenderNum());
-        CHECK(2 == object->getExpectedTargetNum());
+        CHECK(3 == object->getExpectedTargetNum()); // answered, though the stored texts cannot be read (#317)
     }
 
     SECTION("resendRequest_SessionTypeFIXT_DictionaryPreservesFieldOrder")
@@ -1445,7 +1447,7 @@ TEST_CASE_METHOD(initiatorFixture, "InitiatorSessionTestCase")
         object->next(resendReq, now);
 
         CHECK(3 == object->getExpectedSenderNum());
-        CHECK(2 == object->getExpectedTargetNum());
+        CHECK(3 == object->getExpectedTargetNum()); // answered, though the stored texts cannot be read (#317)
     }
 
     SECTION("resendRequest_AResentMessageReceivesADoNotSendException")
@@ -4373,4 +4375,262 @@ TEST_CASE("UnexpectedExceptionAtANewSessionPeriodTests")
 
     application.lost = false;
     CHECK(session.setResponder(&responder));
+}
+
+namespace
+{
+// Gives what it was given, except for the messages named in instead: another text, or none for a message it has lost.
+// From 0 on it gives none, as a FileStore does.
+class DamagedStore : public MemoryStore
+{
+public:
+    using Instead = std::map<SEQNUM, std::optional<std::string>>;
+
+    DamagedStore(const UtcTimeStamp &now, const Instead &instead) : MemoryStore(now), m_instead(instead) {}
+
+    void get(SEQNUM begin, SEQNUM end, std::vector<std::string> &messages) const EXCEPT(IOException) override
+    {
+        std::vector<std::string> result;
+        for (SEQNUM number = begin; number != 0 && number <= end; ++number)
+        {
+            MemoryStore::get(number, number, messages);
+            if (const auto i = m_instead.find(number); i != m_instead.end())
+            {
+                messages.assign(i->second ? 1 : 0, i->second.value_or(""));
+            }
+            result.insert(result.end(), messages.begin(), messages.end());
+        }
+        messages = result;
+    }
+
+private:
+    const Instead &m_instead;
+};
+
+class DamagedStoreFactory : public MessageStoreFactory
+{
+public:
+    MessageStore *create(const UtcTimeStamp &now, const SessionID &) override { return new DamagedStore(now, instead); }
+    void destroy(MessageStore *store) override { delete store; }
+
+    DamagedStore::Instead instead;
+};
+
+// What a counterparty has of the answer to its ResendRequest. It takes a message with the number it expects, and
+// ignores any other: in a resend, that is one it has already.
+struct Answered
+{
+    Answered(SEQNUM begin, const std::vector<std::string> &answer) : expected(begin)
+    {
+        for (const std::string &text : answer)
+        {
+            const Message message(text);
+            const bool numbered = message.getHeader().isSetField(FIELD::MsgSeqNum);
+            const SEQNUM number = numbered ? message.getHeader().getField<MsgSeqNum>().getValue() : 0;
+            if (number != expected)
+            {
+                ignored.push_back(number);
+            }
+            else if (message.getHeader().getField(FIELD::MsgType) == MsgType_SequenceReset)
+            {
+                expected = message.getField<NewSeqNo>();
+            }
+            else
+            {
+                resent.push_back(number);
+                ++expected;
+            }
+        }
+    }
+
+    std::vector<SEQNUM> resent;
+    std::vector<SEQNUM> ignored;
+    SEQNUM expected;
+};
+} // namespace
+
+// A store that has lost messages, or has damaged ones, costs a ResendRequest those alone: they are filled as a gap, and
+// every other message is resent once (#317). A power loss can leave a FileStore without a message, with pieces of later
+// ones in its place, or with a later one whole.
+TEST_CASE("DamagedStoreTests")
+{
+    const SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("TW"), TargetCompID("DAMAGED"));
+    DataDictionaryProvider provider;
+    provider.addTransportDataDictionary(sessionID.getBeginString(), FIX::TestSettings::pathForSpec("FIX42"));
+    NullApplication application;
+    DamagedStoreFactory stores;
+    EventLogFactory logs;
+    RecordingResponder responder;
+    const UtcTimeStamp now = UtcTimeStamp::now();
+    const TimeRange always(UtcTimeOnly(0, 0, 0), UtcTimeOnly(0, 0, 0));
+    Session session([now] { return now; }, application, stores, sessionID, provider, always, 0, &logs);
+    session.setIsNonStopSession(true);
+    session.setResponder(&responder);
+
+    // It sends its Logon as 1, orders as 2, 3, 4, 6 and 7, and Heartbeats as 5 and 8.
+    const auto order = [&session]
+    {
+        FIX42::NewOrderSingle message = createNewOrderSingle("TW", "DAMAGED", 0);
+        session.send(message);
+    };
+    session.next(createLogon("DAMAGED", "TW", 1), now);
+    order();
+    order();
+    order();
+    session.next(createTestRequest("DAMAGED", "TW", 2, "five"), now);
+    order();
+    order();
+    session.next(createTestRequest("DAMAGED", "TW", 3, "eight"), now);
+    const std::vector<std::string> sent = responder.wire();
+    REQUIRE(sent.size() == 8);
+    const auto text = [&sent](SEQNUM number) { return sent[number - 1]; };
+
+    const auto answer = [&](SEQNUM begin, SEQNUM end)
+    {
+        responder.sent.clear();
+        logs.events.clear();
+        session.next(createResendRequest("DAMAGED", "TW", 4, static_cast<int>(begin), static_cast<int>(end)), now);
+        CHECK(session.isLoggedOn());
+        CHECK(session.getExpectedTargetNum() == 5);
+        return Answered(std::max<SEQNUM>(begin, 1), responder.wire());
+    };
+    using Numbers = std::vector<SEQNUM>;
+    const auto resends = [&](const Numbers &resent, SEQNUM begin = 1, SEQNUM end = 0)
+    {
+        const Answered answered = answer(begin, end);
+        CHECK(answered.resent == resent);
+        CHECK(answered.ignored == Numbers{});
+        CHECK(answered.expected == (end ? end + 1 : 9));
+    };
+    // The events that name messages as not resent.
+    const auto leftOut = [&logs]
+    {
+        std::vector<std::string> events;
+        std::ranges::copy_if(logs.events, std::back_inserter(events),
+                             [](const std::string &event) { return event.find("not resent") != std::string::npos; });
+        return events;
+    };
+    using Events = std::vector<std::string>;
+    const std::string third = "Message 3 is not resent: it is not in the store, or damaged there";
+    const std::string thirdAndFourth = "Messages 3 to 4 are not resent: they are not in the store, or damaged there";
+
+    SECTION("noneIsDamaged")
+    {
+        resends({2, 3, 4, 6, 7});
+        CHECK(leftOut() == Events{});
+    }
+
+    SECTION("oneIsGone")
+    {
+        stores.instead[3] = std::nullopt;
+        resends({2, 4, 6, 7});
+        CHECK(leftOut() == Events{third});
+    }
+
+    SECTION("oneIsEmpty")
+    {
+        stores.instead[3] = "";
+        resends({2, 4, 6, 7});
+        CHECK(leftOut() == Events{third});
+    }
+
+    SECTION("piecesOfLaterOnesAreInTheirPlace")
+    {
+        // The first has the beginning of message 6, its number included, and the second the rest.
+        const std::size_t piece = text(6).size() - 20;
+        stores.instead[3] = text(6).substr(0, piece);
+        stores.instead[4] = text(6).substr(piece) + text(7).substr(0, 30);
+        resends({2, 6, 7});
+        CHECK(leftOut() == Events{thirdAndFourth});
+    }
+
+    SECTION("laterOnesAreInTheirPlace")
+    {
+        stores.instead[3] = text(6);
+        stores.instead[4] = text(7);
+        resends({2, 6, 7});
+        CHECK(leftOut() == Events{thirdAndFourth});
+    }
+
+    SECTION("theLastIsInThePlaceOfTheFirst")
+    {
+        // Taken in the store's order, 7 would come before 3, 4 and 6, and they would be passed over.
+        stores.instead[2] = text(7);
+        resends({3, 4, 6, 7});
+        CHECK(leftOut() == Events{"Message 2 is not resent: it is not in the store, or damaged there"});
+    }
+
+    SECTION("oneFromBeyondTheRangeIsInItsPlace")
+    {
+        stores.instead[3] = text(6);
+        resends({2, 4}, 1, 4);
+        CHECK(leftOut() == Events{third});
+    }
+
+    SECTION("allAfterAHeartbeatAreGone")
+    {
+        // The gap fill for the Heartbeat takes them in. A second one from the start of the range was ignored.
+        stores.instead[6] = stores.instead[7] = stores.instead[8] = std::nullopt;
+        resends({2, 3, 4});
+        CHECK(leftOut() == Events{"Messages 6 to 8 are not resent: they are not in the store, or damaged there"});
+    }
+
+    SECTION("allAfterAnOrderAreGone")
+    {
+        stores.instead[5] = stores.instead[6] = stores.instead[7] = stores.instead[8] = std::nullopt;
+        resends({2, 3, 4});
+        CHECK(leftOut() == Events{"Messages 5 to 8 are not resent: they are not in the store, or damaged there"});
+    }
+
+    SECTION("allAreGone")
+    {
+        for (SEQNUM number = 1; number <= 8; ++number)
+        {
+            stores.instead[number] = std::nullopt;
+        }
+        resends({});
+        CHECK(leftOut() == Events{"Messages 1 to 8 are not resent: they are not in the store, or damaged there"});
+    }
+
+    // Numbers begin at 1, so a request from 0 is one from 1 (#349).
+    SECTION("aRequestFromZeroIsOneFromTheFirst")
+    {
+        resends({2, 3, 4, 6, 7}, 0);
+        CHECK(leftOut() == Events{});
+    }
+
+    SECTION("aRequestFromZeroIsOneFromTheFirstIfNothingIsPersisted")
+    {
+        session.setPersistMessages(false);
+        resends({}, 0);
+        CHECK(leftOut() == Events{});
+    }
+}
+
+// The same for a Logon that expects 0 next (#349).
+TEST_CASE_METHOD(acceptorT11Fixture, "LogonExpectingZeroTests")
+{
+    const bool persisted = GENERATE(true, false);
+    INFO("messages are persisted: " << persisted);
+    object->setPersistMessages(persisted);
+    RecordingResponder responder;
+    object->setResponder(&responder);
+
+    // It sends its Logon as 1, a report as 2, its Logout as 3 and the next Logon as 4.
+    object->next(createT11Logon("ISLD", "TW", 1), now);
+    FIX::Message report = createT1142ExecutionReport("TW", "ISLD", 2);
+    CHECK(object->send(report));
+    object->next(createT11Logout("ISLD", "TW", 2), now);
+    object->setResponder(&responder);
+    responder.sent.clear();
+    FIXT11::Logon logon = createT11Logon("ISLD", "TW", 3);
+    logon.set(NextExpectedMsgSeqNum(0));
+    object->next(logon, now);
+
+    // What follows its Logon.
+    REQUIRE_FALSE(responder.sent.empty());
+    const Answered answered(1, {responder.sent.begin() + 1, responder.sent.end()});
+    CHECK(answered.resent == (persisted ? std::vector<SEQNUM>{2} : std::vector<SEQNUM>{}));
+    CHECK(answered.ignored == std::vector<SEQNUM>{});
+    CHECK(answered.expected == 5);
 }
