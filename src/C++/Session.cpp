@@ -571,6 +571,23 @@ void Session::nextResendRequest(const Message &resendRequest, const UtcTimeStamp
     }
 }
 
+namespace
+{
+// The order that PreserveMessageFieldsOrder=Y gives the body of a message of this type. A type that the dictionary has
+// no order for, such as one of the application's own, is sorted as every type is without that setting.
+message_order bodyOrder(const DataDictionary &dictionary, const std::string &msgType)
+{
+    try
+    {
+        return dictionary.getMessageOrderedFields(msgType);
+    }
+    catch (const ConfigError &)
+    {
+        return message_order(message_order::normal);
+    }
+}
+} // namespace
+
 void Session::generateRetransmits(SEQNUM beginSeqNo, SEQNUM endSeqNo)
 {
     // The application is consulted about each message -- toApp for a resent one, toAdmin for a gap
@@ -637,7 +654,9 @@ void Session::generateRetransmits(SEQNUM beginSeqNo, SEQNUM endSeqNo)
             {
                 const message_order &headerOrder = sessionDD.getHeaderOrderedFields();
                 const message_order &trailerOrder = sessionDD.getTrailerOrderedFields();
-                const message_order &messageOrder = applicationDD.getMessageOrderedFields(strMsgType);
+                // The session's dictionary defines the administrative messages.
+                const message_order messageOrder =
+                    bodyOrder(Message::isAdminMsgType(strMsgType) ? sessionDD : applicationDD, strMsgType);
                 pMsg.reset(new Message(headerOrder, trailerOrder, messageOrder, *i, sessionDD, applicationDD,
                                        m_validateLengthAndChecksum));
             }
@@ -652,7 +671,7 @@ void Session::generateRetransmits(SEQNUM beginSeqNo, SEQNUM endSeqNo)
             {
                 const message_order &headerOrder = sessionDD.getHeaderOrderedFields();
                 const message_order &trailerOrder = sessionDD.getTrailerOrderedFields();
-                const message_order &messageOrder = sessionDD.getMessageOrderedFields(strMsgType);
+                const message_order messageOrder = bodyOrder(sessionDD, strMsgType);
                 pMsg.reset(
                     new Message(headerOrder, trailerOrder, messageOrder, *i, sessionDD, m_validateLengthAndChecksum));
             }
@@ -748,7 +767,7 @@ Message Session::newMessage(const MsgType &msgType) const
         const message_order &trailerOrder = sessionDD.getTrailerOrderedFields();
         if (!m_sessionID.isFIXT() || Message::isAdminMsgType(msgType.getValue()))
         {
-            const message_order &messageOrder = sessionDD.getMessageOrderedFields(msgType.getValue());
+            const message_order messageOrder = bodyOrder(sessionDD, msgType.getValue());
             Message message = Message(headerOrder, trailerOrder, messageOrder);
             message.getHeader().setField(msgType);
             return message;
@@ -757,7 +776,7 @@ Message Session::newMessage(const MsgType &msgType) const
         {
             const DataDictionary &applicationDD =
                 m_dataDictionaryProvider.getApplicationDataDictionary(m_senderDefaultApplVerID);
-            const message_order &messageOrder = applicationDD.getMessageOrderedFields(msgType.getValue());
+            const message_order messageOrder = bodyOrder(applicationDD, msgType.getValue());
             Message message = Message(headerOrder, trailerOrder, messageOrder);
             message.getHeader().setField(msgType);
             return message;

@@ -4172,3 +4172,88 @@ TEST_CASE_METHOD(noDictionaryFixture, "LogonWithoutDictionaryTests")
         }
     }
 }
+
+namespace
+{
+// A FIX.4.2 session with PreserveMessageFieldsOrder=Y, logged on, whose application refuses every order.
+struct PreservedOrder : public NullApplication
+{
+    explicit PreservedOrder(std::istream &dictionary)
+    {
+        const SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("TW"), TargetCompID("ISLD"));
+        DataDictionaryProvider provider;
+        provider.addTransportDataDictionary(sessionID.getBeginString(),
+                                            std::make_shared<DataDictionary>(dictionary, true));
+        const TimeRange always(UtcTimeOnly(0, 0, 0), UtcTimeOnly(0, 0, 0));
+        session.reset(
+            new Session([this] { return now; }, *this, stores, sessionID, provider, always, 0, nullptr, true));
+        session->setResponder(&responder);
+        session->next(createLogon("ISLD", "TW", 1), now);
+    }
+
+    void fromApp(const Message &, const SessionID &)
+        EXCEPT(FieldNotFound, IncorrectDataFormat, IncorrectTagValue, UnsupportedMessageType)
+    {
+        throw UnsupportedMessageType();
+    }
+
+    /// What the session sends for this message of the counterparty's.
+    std::vector<std::string> answer(const Message &message)
+    {
+        responder.sent.clear();
+        CHECK_NOTHROW(session->next(message.toString(), now));
+        return responder.wire();
+    }
+
+    const UtcTimeStamp now = UtcTimeStamp::now();
+    MemoryStoreFactory stores;
+    RecordingResponder responder;
+    std::unique_ptr<Session> session;
+};
+} // namespace
+
+TEST_CASE("PreservedFieldsOrderTests")
+{
+    std::ifstream file(FIX::TestSettings::pathForSpec("FIX42"));
+    const std::string shipped((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+
+    SECTION("aMessageIsResentInTheDictionarysOrder")
+    {
+        std::istringstream dictionary(shipped);
+        PreservedOrder test(dictionary);
+        Message order;
+        order.getHeader().setField(BeginString("FIX.4.2"));
+        order.getHeader().setField(MsgType(MsgType_NewOrderSingle));
+        order.setField(Account("A"));
+        order.setField(ClOrdID("O"));
+        CHECK(test.session->send(order));
+        CHECK(test.responder.wire().back().find("\0011=A\00111=O\001") != std::string::npos);
+
+        const std::vector<std::string> resent = test.answer(createResendRequest("ISLD", "TW", 2, 2, 2));
+        REQUIRE(resent.size() == 1);
+        CHECK(resent[0].find("\00111=O\0011=A\001") != std::string::npos);
+        CHECK(test.session->getExpectedTargetNum() == 3);
+    }
+
+    SECTION("aTypeTheDictionaryDoesNotDefineIsSortedByTag")
+    {
+        for (const bool defined : {true, false})
+        {
+            INFO("BusinessMessageReject is defined: " << defined);
+            const std::string type = "msgtype='j'";
+            std::string text = shipped;
+            REQUIRE(text.find(type) != std::string::npos);
+            text.replace(text.find(type), type.size(), defined ? type : "msgtype='Uj'");
+            std::istringstream dictionary(text);
+            PreservedOrder test(dictionary);
+
+            const std::vector<std::string> rejects = test.answer(createNewOrderSingle("ISLD", "TW", 2));
+            REQUIRE(rejects.size() == 1);
+            const std::string body = defined ? "\00145=2\001372=D\001380=3\00158=Unsupported Message Type\001"
+                                             : "\00145=2\00158=Unsupported Message Type\001372=D\001380=3\001";
+            CHECK(rejects[0].find("\00135=j\001") != std::string::npos);
+            CHECK(rejects[0].find(body) != std::string::npos);
+            CHECK(test.session->getExpectedTargetNum() == 3);
+        }
+    }
+}
