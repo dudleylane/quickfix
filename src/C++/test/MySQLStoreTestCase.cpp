@@ -25,7 +25,13 @@
 #include "TestHelper.h"
 #include <MySQLStore.h>
 
+#include "../scope_guard.hpp"
 #include "catch_amalgamated.hpp"
+
+#include <dlfcn.h>
+#include <functional>
+#include <string>
+#include <sys/socket.h>
 
 using namespace FIX;
 
@@ -78,6 +84,25 @@ TEST_CASE_METHOD(mySQLStoreFixture, "resetMySQLStoreTests")
 TEST_CASE_METHOD(mySQLStoreFixture, "MySQLStoreNumbersTests")
 {
     checkAnotherStoreReadsTheNumbers(factory, sessionID, *object);
+}
+
+namespace
+{
+// Called with each statement before it is sent, while a test has set it.
+std::function<void(MYSQL *, const std::string &)> beforeStatement;
+} // namespace
+
+// mysql_real_query() for the process, forwarding to the client's: an executable's definition of a symbol the library
+// references takes the library's calls.
+extern "C" int mysql_real_query(MYSQL *connection, const char *statement, unsigned long length)
+{
+    static const auto client =
+        reinterpret_cast<int (*)(MYSQL *, const char *, unsigned long)>(::dlsym(RTLD_NEXT, "mysql_real_query"));
+    if (beforeStatement)
+    {
+        beforeStatement(connection, std::string(statement, length));
+    }
+    return client(connection, statement, length);
 }
 
 TEST_CASE_METHOD(mySQLStoreFixture, "MySQLStoreMessageTests")
@@ -178,9 +203,10 @@ TEST_CASE_METHOD(mySQLStoreFixture, "MySQLStoreMessageTests")
         checkAFailedRefreshKeepsTheNumbers(
             store, [&] { execute(*own, "USE information_schema"); }, [&] { execute(*own, "USE " + database); });
 
-        // While another connection holds the sessions, a reset deletes the messages and then waits for its session.
+        // While another connection holds the sessions, a reset deletes the messages and then waits for its session. The
+        // messages are back when it has failed.
         execute(*own, "SET innodb_lock_wait_timeout=1");
-        checkAFailedResetKeepsTheNumbers(
+        checkAFailedResetChangesNothing(
             store,
             [&]
             {
@@ -189,6 +215,35 @@ TEST_CASE_METHOD(mySQLStoreFixture, "MySQLStoreMessageTests")
             },
             [&] { execute(other, "ROLLBACK"); });
         pool.destroy(own);
+    }
+
+    SECTION("aResetThatLosesItsConnectionIsWholeAllTheSame")
+    {
+        object->set(1, "message");
+        object->setNextSenderMsgSeqNum(2);
+        UtcTimeStamp later = object->getCreationTime();
+        later += 3600;
+
+        // The connection is gone when this statement is sent for the first time.
+        const auto lost = GENERATE(as<std::string>{}, "START TRANSACTION", "DELETE", "UPDATE", "COMMIT");
+        INFO(lost);
+        int sent = 0;
+        beforeStatement = [&](MYSQL *connection, const std::string &statement)
+        {
+            if (statement.starts_with(lost) && ++sent == 1)
+            {
+                ::shutdown(mysql_get_socket(connection), SHUT_RDWR);
+            }
+        };
+        auto restore = sg::make_scope_guard([] { beforeStatement = nullptr; });
+        object->reset(later);
+
+        CHECK(sent > 0);
+        checkNumbers(*object, 1, 1, later);
+        object->refresh();
+        checkNumbers(*object, 1, 1, later);
+        object->get(1, 9, messages);
+        CHECK(messages.empty());
     }
 
     SECTION("settingAgainReplacesAndAddsNoRow")

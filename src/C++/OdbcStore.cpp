@@ -339,13 +339,6 @@ void OdbcStore::reset(const UtcTimeStamp &now) EXCEPT(IOException)
     std::stringstream queryString;
     queryString << "DELETE FROM messages WHERE " << sessionIs(m_sessionID);
 
-    OdbcQuery query(queryString.str());
-    if (!m_pConnection->execute(query))
-    {
-        query.throwException();
-    }
-    query.close();
-
     // The numbers a reset starts from. The store takes them once the database has.
     MemoryStore cache(now);
     UtcTimeStamp time = cache.getCreationTime();
@@ -362,11 +355,8 @@ void OdbcStore::reset(const UtcTimeStamp &now) EXCEPT(IOException)
                  << "incoming_seqnum=" << cache.getNextTargetMsgSeqNum() << ", "
                  << "outgoing_seqnum=" << cache.getNextSenderMsgSeqNum() << " WHERE " << sessionIs(m_sessionID);
 
-    OdbcQuery query2(queryString2.str());
-    if (!m_pConnection->execute(query2))
-    {
-        query2.throwException();
-    }
+    // A reset that fails must leave the messages: the session goes on with the numbers it had (#324).
+    m_pConnection->executeTogether({queryString.str(), queryString2.str()});
     m_cache = cache;
 }
 

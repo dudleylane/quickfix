@@ -45,8 +45,11 @@
 #include "DatabaseConnectionPool.h"
 #include "Mutex.h"
 #include "Utility.h"
+#include <algorithm>
 #include <errmsg.h>
 #include <mysql.h>
+#include <string>
+#include <vector>
 
 #undef MYSQL_PORT
 
@@ -178,6 +181,35 @@ public:
     }
 
 #ifndef SWIG
+    /// Executes statements that return no rows in one transaction: either all of them take effect or none does (#324).
+    /// In tables that have no transactions, MyISAM's for one, each takes effect by itself.
+    void executeTogether(const std::vector<std::string> &statements) EXCEPT(IOException)
+    {
+        std::string reason;
+        const auto run = [this, &reason](const std::string &statement)
+        {
+            if (mysql_real_query(m_pConnection, statement.data(), statement.size()) == 0)
+            {
+                return true;
+            }
+            reason = "Query failed [" + statement + "] " + mysql_error(m_pConnection);
+            return false;
+        };
+
+        Locker locker(m_mutex);
+        for (int attempt = 0; attempt < 2; ++attempt)
+        {
+            // The client makes a lost connection again by itself, but not during a transaction: the statement fails.
+            if (run("START TRANSACTION") && std::ranges::all_of(statements, run) && run("COMMIT"))
+            {
+                return;
+            }
+            mysql_rollback(m_pConnection);
+            mysql_ping(m_pConnection);
+        }
+        throw IOException(reason);
+    }
+
     /// A value as a string literal this connection reads back as the same bytes. Single quotes, because with
     /// ANSI_QUOTES a double-quoted string is an identifier. Oracle's client can refuse to escape without knowing the
     /// quote character, which is known here; doubling it is then what the server's mode calls for.

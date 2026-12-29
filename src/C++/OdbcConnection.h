@@ -283,7 +283,72 @@ public:
         return true;
     }
 
+    /// Executes statements that return no rows in one transaction: either all of them take effect or none does (#324).
+    /// With a driver that has no transactions, each takes effect by itself.
+    void executeTogether(const std::vector<std::string> &statements) EXCEPT(IOException)
+    {
+        Locker locker(m_mutex);
+        std::string reason;
+        for (int attempt = 0; attempt < 2; ++attempt)
+        {
+            bool connectionLost = false;
+            if (transact(statements, reason, connectionLost))
+            {
+                return;
+            }
+            try
+            {
+                if (connectionLost)
+                {
+                    reconnect();
+                }
+            }
+            catch (const ConfigError &e)
+            {
+                throw IOException(e.what());
+            }
+        }
+        throw IOException(reason);
+    }
+
 private:
+    bool transact(const std::vector<std::string> &statements, std::string &reason, bool &connectionLost)
+    {
+        const auto autocommit = [this](SQLULEN value)
+        {
+            return odbcSuccess(
+                SQLSetConnectAttr(m_connection, SQL_ATTR_AUTOCOMMIT, (SQLPOINTER)value, SQL_IS_UINTEGER));
+        };
+        const bool transaction = autocommit(SQL_AUTOCOMMIT_OFF);
+        bool done = true;
+        for (const std::string &statement : statements)
+        {
+            OdbcQuery query(statement);
+            if (!query.execute(m_connection, connectionLost))
+            {
+                reason = "Query failed [" + statement + "] " + query.reason();
+                done = false;
+                break;
+            }
+        }
+        if (transaction)
+        {
+            if (done && !odbcSuccess(SQLEndTran(SQL_HANDLE_DBC, m_connection, SQL_COMMIT)))
+            {
+                reason = "Commit failed " + odbcError(SQL_HANDLE_DBC, m_connection);
+                connectionLost = odbcConnectionLost(m_connection, SQL_NULL_HSTMT);
+                done = false;
+            }
+            if (!done)
+            {
+                // psqlODBC undoes only the statement that failed, and autocommit would commit those before it.
+                SQLEndTran(SQL_HANDLE_DBC, m_connection, SQL_ROLLBACK);
+            }
+            autocommit(SQL_AUTOCOMMIT_ON);
+        }
+        return done;
+    }
+
     void release()
     {
         if (m_connection)

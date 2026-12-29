@@ -318,12 +318,6 @@ void PostgreSQLStore::reset(const UtcTimeStamp &now) EXCEPT(IOException)
     std::stringstream queryString;
     queryString << "DELETE FROM messages WHERE " << sessionIs(*m_pConnection, m_sessionID);
 
-    PostgreSQLQuery query(queryString.str());
-    if (!m_pConnection->execute(query))
-    {
-        query.throwException();
-    }
-
     // The numbers a reset starts from. The store takes them once the database has.
     MemoryStore cache(now);
     UtcTimeStamp time = cache.getCreationTime();
@@ -335,16 +329,17 @@ void PostgreSQLStore::reset(const UtcTimeStamp &now) EXCEPT(IOException)
     char sqlTime[100];
     STRING_SPRINTF(sqlTime, "%d-%02d-%02d %02d:%02d:%02d", year, month, day, hour, minute, second);
 
-    std::stringstream queryString2;
-    queryString2 << "UPDATE sessions SET creation_time='" << sqlTime << "', "
-                 << "incoming_seqnum=" << cache.getNextTargetMsgSeqNum() << ", "
-                 << "outgoing_seqnum=" << cache.getNextSenderMsgSeqNum() << " WHERE "
-                 << sessionIs(*m_pConnection, m_sessionID);
+    // In one query, which the server takes as one transaction. A reset that fails must leave the messages: the session
+    // goes on with the numbers it had (#324).
+    queryString << "; UPDATE sessions SET creation_time='" << sqlTime << "', "
+                << "incoming_seqnum=" << cache.getNextTargetMsgSeqNum() << ", "
+                << "outgoing_seqnum=" << cache.getNextSenderMsgSeqNum() << " WHERE "
+                << sessionIs(*m_pConnection, m_sessionID);
 
-    PostgreSQLQuery query2(queryString2.str());
-    if (!m_pConnection->execute(query2))
+    PostgreSQLQuery query(queryString.str());
+    if (!m_pConnection->execute(query))
     {
-        query2.throwException();
+        query.throwException();
     }
     m_cache = cache;
 }

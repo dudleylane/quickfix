@@ -25,7 +25,14 @@
 #include "TestHelper.h"
 #include <OdbcStore.h>
 
+#include "../scope_guard.hpp"
 #include "catch_amalgamated.hpp"
+
+#include <chrono>
+#include <dlfcn.h>
+#include <functional>
+#include <string>
+#include <thread>
 
 using namespace FIX;
 
@@ -73,6 +80,26 @@ TEST_CASE_METHOD(odbcStoreFixture, "resetOdbcStoreTests")
     {
         CHECK_MESSAGE_STORE_OTHER_UINT64
     }
+}
+
+namespace
+{
+// Called with each statement before it is sent, while a test has set it.
+std::function<void(const std::string &)> beforeStatement;
+} // namespace
+
+// SQLExecDirect() for the process, forwarding to the driver manager's: an executable's definition of a symbol the
+// library references takes the library's calls.
+extern "C" SQLRETURN SQL_API SQLExecDirect(SQLHSTMT handle, SQLCHAR *statement, SQLINTEGER length)
+{
+    static const auto manager =
+        reinterpret_cast<SQLRETURN (*)(SQLHSTMT, SQLCHAR *, SQLINTEGER)>(::dlsym(RTLD_NEXT, "SQLExecDirect"));
+    if (beforeStatement)
+    {
+        const char *text = reinterpret_cast<const char *>(statement);
+        beforeStatement(length == SQL_NTS ? std::string(text) : std::string(text, static_cast<std::size_t>(length)));
+    }
+    return manager(handle, statement, length);
 }
 
 TEST_CASE_METHOD(odbcStoreFixture, "OdbcStoreMessageTests")
@@ -252,8 +279,59 @@ TEST_CASE_METHOD(odbcStoreFixture, "OdbcStoreMessageTests")
         };
         const auto unlock = [&execute] { execute("ROLLBACK"); };
         checkAFailedRefreshKeepsTheNumbers(*store, lock, unlock);
-        checkAFailedResetKeepsTheNumbers(*store, lock, unlock);
+        checkAFailedResetChangesNothing(*store, lock, unlock);
         impatientFactory.destroy(store);
+    }
+
+    SECTION("aResetThatLosesItsConnectionIsWholeAllTheSame")
+    {
+        // The server ends the store's connection, found by its application name, before this statement is sent for the
+        // first time. ConnSettings is psqlODBC's, which is the driver ut.cfg names, and the rest PostgreSQL's.
+        const auto lost = GENERATE(as<std::string>{}, "DELETE", "UPDATE");
+        INFO(lost);
+        const Dictionary settings = TestSettings::sessionSettings.get();
+        Dictionary named = settings;
+        named.setString(ODBC_STORE_CONNECTION_STRING, settings.getString(ODBC_STORE_CONNECTION_STRING) +
+                                                          "ConnSettings={SET application_name=quickfix_reset};");
+        OdbcStoreFactory namedFactory(named);
+        MessageStore *store = namedFactory.create(UtcTimeStamp::now(), sessionID);
+        store->set(1, "message");
+        store->setNextSenderMsgSeqNum(2);
+        UtcTimeStamp later = store->getCreationTime();
+        later += 3600;
+
+        OdbcConnection other(settings.getString(ODBC_STORE_USER), settings.getString(ODBC_STORE_PASSWORD),
+                             settings.getString(ODBC_STORE_CONNECTION_STRING));
+        const auto ended = [&other]
+        {
+            OdbcQuery query("SELECT 1 FROM pg_stat_activity WHERE application_name = 'quickfix_reset'");
+            return other.execute(query) && !query.fetch();
+        };
+        int sent = 0;
+        beforeStatement = [&](const std::string &statement)
+        {
+            if (statement.starts_with(lost) && ++sent == 1)
+            {
+                OdbcQuery end("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                              "WHERE application_name = 'quickfix_reset'");
+                CHECK(other.execute(end));
+                for (int i = 0; i < 500 && !ended(); ++i)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+                CHECK(ended());
+            }
+        };
+        auto restore = sg::make_scope_guard([] { beforeStatement = nullptr; });
+        store->reset(later);
+
+        CHECK(sent > 0);
+        checkNumbers(*store, 1, 1, later);
+        store->refresh();
+        checkNumbers(*store, 1, 1, later);
+        store->get(1, 9, messages);
+        CHECK(messages.empty());
+        namedFactory.destroy(store);
     }
 
     SECTION("settingAgainReplacesAndAddsNoRow")

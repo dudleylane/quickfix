@@ -110,9 +110,18 @@ inline void checkAFailedRefreshKeepsTheNumbers(MessageStore &store, const std::f
 }
 
 // A reset() that fails throws IOException and keeps the numbers and the creation time, so the reset is still due.
-inline void checkAFailedResetKeepsTheNumbers(MessageStore &store, const std::function<void()> &fail,
-                                             const std::function<void()> &recover)
+inline void checkAFailedResetChangesNothing(MessageStore &store, const std::function<void()> &fail,
+                                            const std::function<void()> &recover)
 {
+    const std::vector<std::string> kept{"first", "second"};
+    const auto messages = [&store]
+    {
+        std::vector<std::string> result;
+        store.get(1, 9, result);
+        return result;
+    };
+    store.set(1, kept[0]);
+    store.set(2, kept[1]);
     store.setNextSenderMsgSeqNum(3);
     store.setNextTargetMsgSeqNum(5);
     const UtcTimeStamp created = store.getCreationTime();
@@ -123,11 +132,13 @@ inline void checkAFailedResetKeepsTheNumbers(MessageStore &store, const std::fun
     CHECK_THROWS_AS(store.reset(later), IOException);
     checkNumbers(store, 3, 5, created);
     recover();
+    CHECK(messages() == kept);
 
     store.refresh();
     checkNumbers(store, 3, 5, created);
     store.reset(later);
     checkNumbers(store, 1, 1, later);
+    CHECK(messages().empty());
     store.refresh();
     checkNumbers(store, 1, 1, later);
 }

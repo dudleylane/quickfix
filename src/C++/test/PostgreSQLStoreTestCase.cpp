@@ -230,7 +230,7 @@ TEST_CASE_METHOD(postgreSQLStoreFixture, "PostgreSQLStoreMessageTests")
         const auto lock = [&execute] { execute("BEGIN; LOCK TABLE sessions"); };
         const auto unlock = [&execute] { execute("ROLLBACK"); };
         checkAFailedRefreshKeepsTheNumbers(*store, lock, unlock);
-        checkAFailedResetKeepsTheNumbers(*store, lock, unlock);
+        checkAFailedResetChangesNothing(*store, lock, unlock);
         impatientFactory.destroy(store);
     }
 

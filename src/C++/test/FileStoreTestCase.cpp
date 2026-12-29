@@ -594,7 +594,7 @@ TEST_CASE("FileStoreFailedRefreshAndResetTests")
     SECTION("theNumbersStay")
     {
         checkAFailedRefreshKeepsTheNumbers(test.store, [&] { test.moveAway(); }, [&] { test.moveBack(); });
-        checkAFailedResetKeepsTheNumbers(test.store, [&] { test.moveAway(); }, [&] { test.moveBack(); });
+        checkAFailedResetChangesNothing(test.store, [&] { test.moveAway(); }, [&] { test.moveBack(); });
     }
 
     SECTION("aRefreshThatFailsChangesNothing")
