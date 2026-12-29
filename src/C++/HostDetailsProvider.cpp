@@ -6,6 +6,11 @@ const std::string FIX::HostDetailsProvider::HOST_SELECTION_POLICY_PRIORITY = "PR
 
 FIX::HostDetails FIX::HostDetailsProvider::getHost(const SessionID &s, const Dictionary &d)
 {
+    return getHost(s, d, false);
+}
+
+FIX::HostDetails FIX::HostDetailsProvider::getHost(const SessionID &s, const Dictionary &d, bool lastAttemptFailed)
+{
     std::string hostSelectionPolicy;
     if (d.has(HOST_SELECTION_POLICY))
     {
@@ -31,7 +36,7 @@ FIX::HostDetails FIX::HostDetailsProvider::getHost(const SessionID &s, const Dic
                 startOverInterval = d.getInt(HOST_SELECTION_POLICY_PRIORITY_START_OVER_INTERVAL);
             }
 
-            if ((now - sessionIt->second.time >= startOverInterval))
+            if (!lastAttemptFailed && now - sessionIt->second.time >= startOverInterval)
             {
                 sessionIt->second.hostNumber = 0;
                 sessionIt->second.time = now;

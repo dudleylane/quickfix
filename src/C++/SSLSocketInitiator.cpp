@@ -367,7 +367,7 @@ void SSLSocketInitiator::doConnect(const SessionID &sessionID, const Dictionary 
 
         Log *log = session->getLog();
 
-        HostDetails host = m_hostDetailsProvider.getHost(sessionID, dictionary);
+        HostDetails host = m_hostDetailsProvider.getHost(sessionID, dictionary, lastAttemptFailed(sessionID));
 
         log->onEvent("Connecting to " + host.address + " on port " + IntConvertor::convert(host.port) + " (Source " +
                      host.sourceAddress + ":" + IntConvertor::convert(host.sourcePort) +

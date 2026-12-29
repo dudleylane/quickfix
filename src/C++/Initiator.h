@@ -125,6 +125,8 @@ protected:
     bool isPending(const SessionID &) const;
     bool isConnected(const SessionID &) const;
     bool isDisconnected(const SessionID &) const;
+    /// Whether the session's last attempt to connect has led to no logon, for doConnect()'s choice of a host (#369).
+    bool lastAttemptFailed(const SessionID &) const;
     /// Starts each disconnected session whose ReconnectInterval has passed since
     /// its last attempt; the transports call it on every tick.
     void connect();
@@ -170,7 +172,15 @@ private:
     void endThread();
 
     typedef std::set<SessionID> SessionIDs;
-    typedef std::map<SessionID, int> ConnectAttempts;
+    struct ConnectAttempt
+    {
+        // When connect() made it, in steady-clock seconds, so each session waits its own ReconnectInterval (#125).
+        int time = 0;
+        // It has led to no logon. Cleared once the session has been logged on since, or has stopped trying: disabled,
+        // outside its hours, or its initiator stopped (#369).
+        bool failed = false;
+    };
+    typedef std::map<SessionID, ConnectAttempt> ConnectAttempts;
     typedef std::map<SessionID, Session *> Sessions;
 
     Sessions m_sessions;
@@ -178,8 +188,7 @@ private:
     SessionIDs m_pending;
     SessionIDs m_connected;
     SessionIDs m_disconnected;
-    // When connect() last started each session, in steady-clock seconds, so each
-    // waits its own ReconnectInterval (#125). Under m_mutex. It is the slot of
+    // Each session's last attempt to connect. Under m_mutex. It is the slot of
     // upstream's m_sessionState, which nothing used, so the layout is unchanged.
     ConnectAttempts m_lastConnectAttempt;
 

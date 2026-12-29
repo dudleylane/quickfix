@@ -208,6 +208,21 @@ void Initiator::connect()
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch())
                 .count());
 
+        // The sessions a pass starts: enabled, and within their hours.
+        const auto wanted = [](Session *pSession)
+        { return pSession && pSession->isEnabled() && pSession->isSessionTime(UtcTimeStamp::now()); };
+
+        // An attempt counts as failed until its session logs on. What a session ran into before a logon, or before a
+        // time in which it did not try, does not matter for its next host (#369).
+        for (auto &[sessionID, attempt] : m_lastConnectAttempt)
+        {
+            if (attempt.failed)
+            {
+                Session *pSession = Session::lookupSession(sessionID);
+                attempt.failed = wanted(pSession) && !pSession->isLoggedOn();
+            }
+        }
+
         SessionIDs disconnected = m_disconnected;
         SessionIDs::iterator i = disconnected.begin();
         for (; i != disconnected.end(); ++i)
@@ -218,18 +233,21 @@ void Initiator::connect()
                 break;
             }
             Session *pSession = Session::lookupSession(*i);
-            if (pSession && pSession->isEnabled() && pSession->isSessionTime(UtcTimeStamp::now()))
+            if (wanted(pSession))
             {
                 const Dictionary &settings = m_settings.get(*i);
                 // Each session waits its own interval. The transports used to keep one
                 // interval for all of them, set by whichever session connected last (#125).
                 ConnectAttempts::const_iterator last = m_lastConnectAttempt.find(*i);
-                if (last != m_lastConnectAttempt.end() && now - last->second < reconnectInterval(settings))
+                if (last != m_lastConnectAttempt.end() && now - last->second.time < reconnectInterval(settings))
                 {
                     continue;
                 }
-                m_lastConnectAttempt[*i] = now;
+                ConnectAttempt &attempt = m_lastConnectAttempt[*i];
+                attempt.time = now;
                 doConnect(*i, settings);
+                // Only now: doConnect() asks how the attempt before this one ended.
+                attempt.failed = true;
             }
         }
     }
@@ -297,6 +315,13 @@ bool Initiator::isDisconnected(const SessionID &sessionID) const
 {
     Locker l(m_mutex);
     return m_disconnected.find(sessionID) != m_disconnected.end();
+}
+
+bool Initiator::lastAttemptFailed(const SessionID &sessionID) const
+{
+    Locker l(m_mutex);
+    ConnectAttempts::const_iterator last = m_lastConnectAttempt.find(sessionID);
+    return last != m_lastConnectAttempt.end() && last->second.failed;
 }
 
 void Initiator::start() EXCEPT(ConfigError, RuntimeError)
@@ -590,6 +615,16 @@ void Initiator::stop(bool force)
         {
             enabledSessions.push_back(pSession);
             pSession->logout();
+        }
+    }
+
+    // The next run starts over: what the attempts of this one ran into says nothing about the hosts by then (#369).
+    // Done here, because with every session disabled no pass makes another attempt.
+    {
+        Locker l(m_mutex);
+        for (ConnectAttempts::value_type &entry : m_lastConnectAttempt)
+        {
+            entry.second.failed = false;
         }
     }
 

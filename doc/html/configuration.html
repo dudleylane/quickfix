@@ -843,9 +843,11 @@ AppDataDictionary.FIX.4.4=FIX44.xml
 
           <td>Determines how QuickFIX selects between multiple
           configured hosts when failover addresses are configured.
-          When set to PRIORITY, QuickFIX will prioritize hosts in
-          the order they are configured and periodically try to
-          reconnect to higher priority hosts.</td>
+          After an attempt to connect that led to no logon, the next
+          host is tried, and after the last one the first. After a
+          logon, ROUNDROBIN goes on with the next host too, while
+          PRIORITY starts over at the first one, as
+          HostSelectionPolicyPriorityStartOverInterval says.</td>
 
           <td>PRIORITY<br>
           ROUNDROBIN</td>
@@ -856,11 +858,14 @@ AppDataDictionary.FIX.4.4=FIX44.xml
         <tr align="left" valign="middle">
           <td><b>HostSelectionPolicyPriorityStartOverInterval</b></td>
 
-          <td>When HostSelectionPolicy is set to PRIORITY, this
-          defines the interval (in seconds) at which QuickFIX will
-          attempt to reconnect to a higher priority host.</td>
+          <td>When HostSelectionPolicy is set to PRIORITY, a session
+          that has been logged on starts over at the first host if
+          its last attempt to connect was at least this many seconds
+          ago, and goes on with the next host if not. So does one
+          that made no attempts for a while, because it was outside
+          its session times or its initiator was stopped.</td>
 
-          <td>positive integer</td>
+          <td>non-negative integer</td>
 
           <td>120</td>
         </tr>

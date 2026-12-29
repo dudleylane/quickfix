@@ -21,6 +21,7 @@ if (QUICKFIX_TESTS)
   ${PROJECT_SOURCE_DIR}/src/C++/test/ForkTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/GroupTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/HostDetailsProviderTestCase.cpp
+  ${PROJECT_SOURCE_DIR}/src/C++/test/HostFailoverTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/HttpMessageTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/HttpParserTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/InitiatorPollStopTestCase.cpp

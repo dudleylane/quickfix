@@ -185,7 +185,7 @@ void ThreadedSocketInitiator::doConnect(const SessionID &s, const Dictionary &d)
 
         Log *log = session->getLog();
 
-        HostDetails host = m_hostDetailsProvider.getHost(s, d);
+        HostDetails host = m_hostDetailsProvider.getHost(s, d, lastAttemptFailed(s));
 
         log->onEvent("Connecting to " + host.address + " on port " + IntConvertor::convert(host.port) + " (Source " +
                      host.sourceAddress + ":" + IntConvertor::convert(host.sourcePort) +

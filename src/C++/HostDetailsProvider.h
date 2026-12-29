@@ -26,6 +26,11 @@ class HostDetailsProvider
 public:
     static const std::string HOST_SELECTION_POLICY_PRIORITY;
 
+    // The host for a session's next attempt to connect. An attempt that failed is always followed by one at the next
+    // host. PRIORITY started over at the first host whenever the interval had passed since the last attempt, however
+    // that had ended, so a session whose attempts took that long to fail never got past a first host that was down
+    // (#369). Without lastAttemptFailed, no attempt is taken for failed.
+    HostDetails getHost(const SessionID &s, const Dictionary &d, bool lastAttemptFailed);
     HostDetails getHost(const SessionID &s, const Dictionary &d);
 
     std::function<time_t()> getTime = []()
