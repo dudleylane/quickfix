@@ -127,6 +127,9 @@ protected:
     bool isDisconnected(const SessionID &) const;
     /// Whether the session's last attempt to connect has led to no logon, for doConnect()'s choice of a host (#369).
     bool lastAttemptFailed(const SessionID &) const;
+    /// Whether the session's last attempt to connect began longer ago than its LogonTimeout, for a reactor to end an
+    /// attempt that is still waiting for its connection (#370).
+    bool connectTimedOut(const SessionID &) const;
     /// Starts each disconnected session whose ReconnectInterval has passed since
     /// its last attempt; the transports call it on every tick.
     void connect();

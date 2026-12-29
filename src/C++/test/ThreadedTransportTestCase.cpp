@@ -4427,14 +4427,16 @@ struct ConnectCall
     double seconds = 0;
 };
 
-std::shared_ptr<ConnectCall> connectOnAThread(socket_handle socket, int port)
+// With seconds, the call that gives up after them.
+std::shared_ptr<ConnectCall> connectOnAThread(socket_handle socket, int port, int seconds = 0)
 {
     auto call = std::make_shared<ConnectCall>();
     std::thread caller(
-        [socket, port, call]()
+        [socket, port, seconds, call]()
         {
             const auto start = std::chrono::steady_clock::now();
-            call->result = socket_connect(socket, "127.0.0.1", port);
+            call->result = seconds ? socket_connect(socket, "127.0.0.1", port, seconds)
+                                   : socket_connect(socket, "127.0.0.1", port);
             call->error = errno;
             call->seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
             call->returned = true;
@@ -4505,10 +4507,82 @@ void checkANonBlockingConnectReturnsAtOnce()
     CHECK(call->seconds < 1);
     CHECK((flags & O_NONBLOCK) != 0);
 }
+
+// The call with a limit gives up after it, and puts back the send timeout that it uses for that (#370).
+void checkAConnectWithALimitGivesUp()
+{
+    QueueListener listener(true);
+    REQUIRE(listener.full());
+    const socket_handle connecting = ::socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE(connecting >= 0);
+    timeval timeout = {7, 0};
+    REQUIRE(::setsockopt(connecting, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) == 0);
+    const auto call = connectOnAThread(connecting, listener.port(), 1);
+    if (!call->returned)
+    {
+        FAIL("socket_connect() did not return");
+    }
+    timeout = {0, 0};
+    socklen_t size = sizeof(timeout);
+    ::getsockopt(connecting, SOL_SOCKET, SO_SNDTIMEO, &timeout, &size);
+    ::close(connecting);
+    INFO("socket_connect() returned " << call->result << ", errno " << call->error << ", after " << call->seconds
+                                      << " s");
+    CHECK(call->inTime);
+    CHECK(call->result == -1);
+    CHECK(call->error == ETIMEDOUT);
+    CHECK(call->seconds >= 0.95);
+    CHECK(timeout.tv_sec == 7);
+}
+
+// One that fails for another reason does not claim to have timed out.
+void checkAnUnresolvedNameIsNoTimeout()
+{
+    const socket_handle connecting = ::socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE(connecting >= 0);
+    errno = EINPROGRESS;
+    const int result = socket_connect(connecting, unresolvableName, 1, 1);
+    const int error = errno;
+    ::close(connecting);
+    CHECK(result == -1);
+    CHECK(error != ETIMEDOUT);
+}
+
+// A host that does not answer: an attempt to connect ends after the session's LogonTimeout, with the reason in its log.
+// It lasted until the kernel gave up, over two minutes, and no other host was tried before (#370).
+template <class Transport> void checkAnAttemptIsGivenUp(const std::string &sender, bool tls)
+{
+    QueueListener listener(true);
+    REQUIRE(listener.full());
+    auto rig = std::make_unique<SignalledInitiator<Transport>>();
+    rig->settings = signalledInitiatorSettings(listener.port(), sender, tls, 30, "127.0.0.1", "LogonTimeout=1\n");
+    rig->initiator = std::make_unique<Transport>(rig->application, rig->factory, *rig->settings, rig->logs);
+    auto stopOnExit = sg::make_scope_guard([&rig]() { rig->initiator->stop(true); });
+    const auto start = std::chrono::steady_clock::now();
+    rig->initiator->start();
+    const bool gaveUp = waitUntil([&rig]() { return rig->events.has("Connection failed"); }, std::chrono::seconds(10));
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    INFO("after " << seconds << " s, events: " << rig->events.all());
+    CHECK(gaveUp);
+    CHECK(seconds >= 0.95);
+    CHECK(rig->events.count("Timed out waiting for the connection") == 1);
+}
 } // namespace
+
+TEST_CASE("InitiatorConnectTimeoutTests")
+{
+    SECTION("theReactor") { checkAnAttemptIsGivenUp<SocketInitiator>("GIVEUP", false); }
+    SECTION("theThreadedTransport") { checkAnAttemptIsGivenUp<ThreadedSocketInitiator>("TGIVEUP", false); }
+#if (HAVE_SSL > 0)
+    SECTION("theSSLReactor") { checkAnAttemptIsGivenUp<SSLSocketInitiator>("SGIVEUP", true); }
+    SECTION("theThreadedSSLTransport") { checkAnAttemptIsGivenUp<ThreadedSSLSocketInitiator>("TSGIVEUP", true); }
+#endif
+}
 
 TEST_CASE("SocketConnectTests")
 {
+    SECTION("aConnectWithALimitGivesUp") { checkAConnectWithALimitGivesUp(); }
+    SECTION("anUnresolvedNameIsNoTimeout") { checkAnUnresolvedNameIsNoTimeout(); }
     SECTION("aSendTimeoutBoundsABlockingSocketsConnect") { checkASendTimeoutBoundsAConnect(); }
     SECTION("aNonBlockingSocketsConnectReturnsAtOnce") { checkANonBlockingConnectReturnsAtOnce(); }
 }

@@ -163,6 +163,9 @@ socket_handle socket_createAcceptor(int port, bool reuse = false);
 socket_handle socket_createAcceptor(const std::string &address, int port, bool reuse = false);
 socket_handle socket_createConnector();
 int socket_connect(socket_handle s, const char *address, int port);
+/// The same for a blocking socket, giving up after this many seconds, at least one, with ETIMEDOUT. The threaded
+/// initiators give an attempt their session's LogonTimeout (#370).
+int socket_connect(socket_handle s, const char *address, int port, int seconds);
 socket_handle socket_accept(socket_handle s);
 ssize_t socket_recv(socket_handle s, char *buf, size_t length);
 ssize_t socket_send(socket_handle s, const char *msg, size_t length);

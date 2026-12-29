@@ -210,7 +210,10 @@ bool ThreadedSSLSocketConnection::send(const std::string &message)
     return true;
 }
 
-bool ThreadedSSLSocketConnection::connect() { return socket_connect(getSocket(), m_address.c_str(), m_port) >= 0; }
+bool ThreadedSSLSocketConnection::connect()
+{
+    return socket_connect(getSocket(), m_address.c_str(), m_port, m_pSession ? m_pSession->getLogonTimeout() : 10) >= 0;
+}
 
 void ThreadedSSLSocketConnection::disconnect()
 {

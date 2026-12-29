@@ -313,11 +313,16 @@ bool ThreadedSocketConnection::connect()
     std::string failure = sourced ? socket_bindSource(m_socket, m_sourceAddress, m_sourcePort) : "";
     if (failure.empty())
     {
-        if (socket_connect(getSocket(), m_address.c_str(), m_port) >= 0)
+        if (socket_connect(getSocket(), m_address.c_str(), m_port, m_pSession ? m_pSession->getLogonTimeout() : 10) >=
+            0)
         {
             return true;
         }
-        if (sourced)
+        if (errno == ETIMEDOUT)
+        {
+            failure = "Timed out waiting for the connection";
+        }
+        else if (sourced)
         {
             failure = socket_sourceConnectError(m_sourceAddress, m_sourcePort);
         }

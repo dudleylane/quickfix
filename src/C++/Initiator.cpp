@@ -34,6 +34,14 @@ namespace FIX
 {
 namespace
 {
+// When an attempt to connect began, and how long ago: steady seconds, so a wall-clock step neither stalls nor rushes a
+// retry.
+int steadySeconds()
+{
+    return static_cast<int>(
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
 // #264: a connect() pass this thread is in, linked to the one it runs within, if any, and whether a stop() of its
 // initiator was made from one of the pass's callbacks -- a session's Log event -- with its force: the pass makes that
 // stop() once it has released the initiator's lock.
@@ -203,10 +211,7 @@ void Initiator::connect()
         auto leave = sg::make_scope_guard([&pass]() { t_connectPasses = pass.outer; });
         Locker l(m_mutex);
 
-        // Steady seconds, so a wall-clock step neither stalls nor rushes a retry.
-        const int now = static_cast<int>(
-            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch())
-                .count());
+        const int now = steadySeconds();
 
         // The sessions a pass starts: enabled, and within their hours.
         const auto wanted = [](Session *pSession)
@@ -322,6 +327,16 @@ bool Initiator::lastAttemptFailed(const SessionID &sessionID) const
     Locker l(m_mutex);
     ConnectAttempts::const_iterator last = m_lastConnectAttempt.find(sessionID);
     return last != m_lastConnectAttempt.end() && last->second.failed;
+}
+
+bool Initiator::connectTimedOut(const SessionID &sessionID) const
+{
+    Locker l(m_mutex);
+    ConnectAttempts::const_iterator last = m_lastConnectAttempt.find(sessionID);
+    Session *pSession = Session::lookupSession(sessionID);
+    // Longer than the limit by up to a second, as whole seconds are compared, and never shorter.
+    return last != m_lastConnectAttempt.end() && pSession &&
+           steadySeconds() - last->second.time > pSession->getLogonTimeout();
 }
 
 void Initiator::start() EXCEPT(ConfigError, RuntimeError)

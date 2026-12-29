@@ -659,6 +659,18 @@ void SSLSocketInitiator::onTimeout(SocketConnector &)
 
     disconnectPendingSSLHandshakesThatTakeTooLong(now);
 
+    // An attempt to connect is given as long as the answer to a Logon. Dropped after that, it is reported as failed by
+    // the monitor's next pass. The kernel took over two minutes to give up on a host that did not answer, and the next
+    // host was not tried before (#370).
+    for (const SocketConnections::value_type &pending : m_pendingConnections)
+    {
+        Session *pSession = pending.second->getSession();
+        if (pSession && connectTimedOut(pSession->getSessionID()) && m_connector.getMonitor().drop(pending.first))
+        {
+            pSession->getLog()->onEvent("Timed out waiting for the connection");
+        }
+    }
+
     // The session timers run at every call, a connect() pass at most once a wall-clock second (#157). poll()'s block()
     // polls with a zero timeout, so every poll that finds nothing ready calls this, and a pass at each let a
     // ReconnectInterval of 0, which spaces nothing, attempt a down session every few polls (#283). connect() starts

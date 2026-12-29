@@ -456,6 +456,22 @@ int socket_connect(socket_handle socket, const char *address, int port)
 #endif
 }
 
+int socket_connect(socket_handle socket, const char *address, int port, int seconds)
+{
+    // The wait above ends at the socket's send timeout, which is put back afterwards for the sends.
+    timeval sendTimeout = {0, 0};
+    socklen_t size = sizeof(sendTimeout);
+    ::getsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, &size);
+    const timeval limit = {std::max(seconds, 1), 0};
+    ::setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
+    errno = 0; // a name that cannot be resolved fails without setting it
+    const int result = socket_connect(socket, address, port);
+    const int failure = errno == EINPROGRESS ? ETIMEDOUT : errno;
+    ::setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof(sendTimeout));
+    errno = failure;
+    return result;
+}
+
 socket_handle socket_accept(socket_handle s)
 {
     if (!socket_isValid(s))

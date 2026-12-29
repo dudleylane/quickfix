@@ -494,7 +494,11 @@ THREAD_PROC ThreadedSSLSocketInitiator::socketThread(void *p)
     if (failure.empty())
     {
         connected = pConnection->connect();
-        if (!connected && sourced)
+        if (!connected && errno == ETIMEDOUT)
+        {
+            failure = "Timed out waiting for the connection";
+        }
+        else if (!connected && sourced)
         {
             failure = socket_sourceConnectError(sourceAddress, sourcePort);
         }
