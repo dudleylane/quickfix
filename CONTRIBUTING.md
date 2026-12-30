@@ -283,6 +283,12 @@ never cancelled, and never waits behind another. `ut` exits 0 when a test skips,
 it in CI also writes a copy of its console report to a file, and `test/noskips.py` fails its lane unless the totals there say every test
 passed: a skipped test is one CI did not run.
 
+Every run configures and builds all of its trees from nothing, but it compiles through `ccache` where the runner has it
+(`sudo dnf install ccache`, from EPEL), so a file whose preprocessed text, flags and compiler are as they were in an
+earlier run is not compiled again (`test/ccache.sh`, #389). The runners share one cache of at most 5 GB,
+`~/.cache/quickfix-ci/ccache`, and each job prints its hits after its builds. A pull request's run only reads the
+cache, and a run started by hand compiles everything again.
+
 There are four runners, `quickfix-localhost` and `quickfix-localhost-2` to `-4`. Each is a copy of
 the first one's install with its own `bin.<version>` and `externals.<version>`, registered with the
 label `quickfix-dev` that every job's `runs-on` asks for, and run by a systemd user unit. To add

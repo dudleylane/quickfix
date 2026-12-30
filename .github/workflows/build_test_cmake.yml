@@ -75,6 +75,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Keep what is compiled for the next runs
+        # CMake compiles through ccache from here on, with one cache for the
+        # four runners (test/ccache.sh, #389).
+        shell: bash
+        run: test/ccache.sh env >> "$GITHUB_ENV"
+
       - name: Check the SWIG wrappers are current
         # The binding steps below prove the checked-in wrappers compile and
         # pass their tests. They cannot see public C++ API that was added and
@@ -185,7 +191,7 @@ jobs:
         working-directory: ./src/ruby
         shell: bash
         run: |
-          bash make_ruby.sh "$CXX" "-std=c++23 -DHAVE_SSL=1" "-lssl -lcrypto"
+          bash make_ruby.sh "${LAUNCHED_CXX:-$CXX}" "-std=c++23 -DHAVE_SSL=1" "-lssl -lcrypto"
           LD_LIBRARY_PATH="${{ github.workspace }}/lib:$LD_LIBRARY_PATH" RUBYLIB="$PWD" \
             ruby -e 'require "quickfix_ruby"; exit $LOADED_FEATURES.grep(/quickfix\.so$/).first == File.join(Dir.pwd, "quickfix.so")' \
             || { echo "::error::make_ruby.sh's module did not load"; exit 1; }
@@ -454,6 +460,12 @@ jobs:
 
           git checkout -- src/C++/config.h
 
+      - name: Show how much was compiled
+        # Hits are files whose result came from an earlier run or job. Few of
+        # them after a small change mean that something in the commands or the
+        # preprocessed text differs from run to run.
+        run: test/ccache.sh report
+
       - name: Run the suites side by side
         # Every suite the builds above made, each in a lane of its own
         # (test/lanes.sh, #297). They mostly wait -- on timers, heartbeats,
@@ -558,6 +570,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Keep what is compiled for the next runs
+        # As in the build job (test/ccache.sh, #389).
+        shell: bash
+        run: test/ccache.sh env >> "$GITHUB_ENV"
+
       - name: Configure
         shell: bash
         run: |
@@ -574,6 +591,9 @@ jobs:
         # Half the cores and a load limit, as in the build job.
         shell: bash
         run: cmake --build build -j"$(( $(nproc) / 2 ))" -- -l"$(nproc)"
+
+      - name: Show how much was compiled
+        run: test/ccache.sh report
 
       - name: Run the suites side by side
         # As in the build job (test/lanes.sh, #297): ut; under ASan + UBSan the

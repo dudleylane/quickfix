@@ -27,6 +27,9 @@ math(EXPR QUICKFIX_VERSION_NUMBER
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# No source here is a module. Without this CMake scans every one of them for imports, and compiles it with -fmodules-ts,
+# which ccache refuses (#389).
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 # Allow overriding the output directory for libraries and executables.
 # Default: <project-root>/lib
