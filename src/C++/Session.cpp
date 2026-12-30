@@ -150,7 +150,10 @@ void Session::insertOrigSendingTime(Header &header, const UtcTimeStamp &now)
 
 void Session::fill(Header &header)
 {
-    m_state.lastSentTime(m_timestamper());
+    if (!m_state.sentLogout())
+    {
+        m_state.lastSentTime(m_timestamper());
+    }
     header.setField(m_sessionID.getBeginString());
     header.setField(m_sessionID.getSenderCompID());
     header.setField(m_sessionID.getTargetCompID());
@@ -227,15 +230,17 @@ void Session::next(const UtcTimeStamp &now)
             return;
         }
 
-        if (m_state.heartBtInt() == 0)
-        {
-            return;
-        }
-
         if (m_state.logoutTimedOut(m_timestamper()))
         {
             m_state.onEvent("Timed out waiting for logout response");
             disconnect();
+            return; // a heartbeat made now would take a number and never be sent (#352)
+        }
+
+        // Without heartbeats none is late. Only the checks below depend on them (#352).
+        if (m_state.heartBtInt() == 0)
+        {
+            return;
         }
 
         if (m_state.withinHeartBeat(m_timestamper()))
@@ -248,7 +253,8 @@ void Session::next(const UtcTimeStamp &now)
             m_state.onEvent("Timed out waiting for heartbeat");
             disconnect();
         }
-        else
+        // The side that sent the Logout sends nothing more unless it is asked to (#352).
+        else if (!m_state.sentLogout())
         {
             if (m_state.needTestRequest(m_timestamper()))
             {
@@ -910,7 +916,12 @@ bool Session::sendSequenced(Message &message, SEQNUM num, bool admin)
         // prepareToSend set everything else in the header before the callback, as fill() did
         // before #73; what the callback changed stands.
         Header &header = message.getHeader();
-        m_state.lastSentTime(m_timestamper());
+        // LogoutTimeout counts from the Logout. A gap that the counterparty has filled meanwhile gives it more time
+        // (only a gap fill comes with a num), an answer to its TestRequest does not (#352).
+        if (!m_state.sentLogout() || num)
+        {
+            m_state.lastSentTime(m_timestamper());
+        }
         header.setField(MsgSeqNum(num ? num : getExpectedSenderNum()));
 
         MsgType msgType;
@@ -1499,7 +1510,13 @@ void Session::generateLogout(const std::string &text)
         logout.setField(Text(text));
     }
     sendRaw(logout);
-    m_state.sentLogout(true);
+
+    // A disconnect() made while toAdmin() ran has cleared this already. Set after it, it would end the next connection.
+    Locker l(m_mutex);
+    if (m_pResponder)
+    {
+        m_state.sentLogout(true);
+    }
 }
 
 void Session::populateRejectReason(Message &reject, int field, const std::string &text)

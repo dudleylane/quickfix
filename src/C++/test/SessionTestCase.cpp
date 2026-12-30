@@ -1912,6 +1912,135 @@ TEST_CASE_METHOD(initiatorFixture, "InitiatorSessionTestCase")
 
 TEST_CASE_METHOD(acceptorFixture, "AcceptorSessionTestCase")
 {
+    // Logs the counterparty on with this interval, and the session out. LogoutTimeout is 5.
+    const auto logOut = [this](int heartBtInt)
+    {
+        toLogout = toHeartbeat = disconnected = 0;
+        object->setResponder(this);
+        object->logon();
+        object->setLogoutTimeout(5);
+        FIX42::Logon logon = createLogon("ISLD", "TW", static_cast<int>(object->getExpectedTargetNum()));
+        logon.set(HeartBtInt(heartBtInt));
+        logon.getHeader().setField(SendingTime(now));
+        object->next(logon, now);
+        REQUIRE(object->isLoggedOn());
+        object->logout("over");
+        object->next(now);
+    };
+    const auto receive = [this](FIX::Message message)
+    {
+        message.getHeader().setField(MsgSeqNum(object->getExpectedTargetNum()));
+        message.getHeader().setField(SendingTime(now));
+        object->next(message, now);
+    };
+
+    // A counterparty that asks for no heartbeats has no longer than another to answer a Logout (#352).
+    SECTION("aLogoutTimesOutWithAndWithoutHeartbeats")
+    {
+        for (const int heartBtInt : {30, 0})
+        {
+            INFO("HeartBtInt " << heartBtInt);
+            logOut(heartBtInt);
+            CHECK(toLogout == 1);
+            now += 4;
+            object->next(now);
+            CHECK(disconnected == 0);
+            now += 1;
+            object->next(now);
+            CHECK(disconnected == 1);
+            CHECK(!object->isLoggedOn());
+        }
+    }
+
+    // Nor has one with a short interval that keeps its heartbeats up, or goes on asking for them. The session sends
+    // none of its own accord after its Logout (#352).
+    SECTION("heartbeatsGiveNoMoreTimeToAnswerALogout")
+    {
+        for (const bool asks : {false, true})
+        {
+            INFO((asks ? "a TestRequest" : "a Heartbeat") << " every second");
+            logOut(1);
+            for (int second = 1; second < 5; ++second)
+            {
+                now += 1;
+                asks ? receive(createTestRequest("ISLD", "TW", 0, "HELLO")) : receive(createHeartbeat("ISLD", "TW", 0));
+                object->next(now);
+                CHECK(disconnected == 0);
+                CHECK(toHeartbeat == (asks ? second : 0));
+            }
+            now += 1;
+            object->next(now);
+            CHECK(disconnected == 1);
+        }
+    }
+
+    // The Logout can show a counterparty that it has missed messages. Filling the gap gives it more time.
+    SECTION("aGapFilledAfterALogoutGivesMoreTimeToAnswerIt")
+    {
+        logOut(30);
+        now += 4;
+        receive(createResendRequest("ISLD", "TW", 0, 1, 0));
+        CHECK(toSequenceReset == 1);
+        now += 4;
+        object->next(now);
+        CHECK(disconnected == 0);
+        now += 1;
+        object->next(now);
+        CHECK(disconnected == 1);
+    }
+
+    // With an interval as long as LogoutTimeout, a heartbeat was due as well when the logout timed out. Made after the
+    // disconnect, it took the next session's first number (#352).
+    SECTION("nothingIsNumberedOnceALogoutHasTimedOut")
+    {
+        for (const bool reset : {false, true})
+        {
+            INFO("ResetOnDisconnect " << reset);
+            object->setResetOnDisconnect(reset);
+            logOut(5);
+            const SEQNUM next = object->getExpectedSenderNum();
+            now += 4;
+            receive(createHeartbeat("ISLD", "TW", 0));
+            now += 1;
+            object->next(now);
+            CHECK(disconnected == 1);
+            CHECK(object->getExpectedSenderNum() == (reset ? 1 : next));
+        }
+    }
+
+    // The next connection found the Logout of the one before still noted, and timed out for it (#376).
+    SECTION("aDisconnectDuringALogoutLeavesNothingToTimeOut")
+    {
+        struct : public Responder
+        {
+            bool send(const std::string &)
+            {
+                session->disconnect();
+                return false;
+            }
+            void disconnect() {}
+            Session *session = nullptr;
+        } lost;
+        lost.session = object;
+
+        object->setLogoutTimeout(5);
+        object->next(createLogon("ISLD", "TW", 1), now);
+        object->setResponder(&lost);
+        object->logout("over");
+        object->next(now);
+        CHECK(!object->isLoggedOn());
+        CHECK(!object->sentLogout());
+
+        object->setResponder(this);
+        object->logon();
+        receive(createLogon("ISLD", "TW", 0));
+        CHECK(object->isLoggedOn());
+        now += 6;
+        object->next(now);
+        CHECK(object->isLoggedOn());
+        CHECK(disconnected == 0);
+    }
+
     SECTION("refusedLogonKeepsSequenceState")
     {
         // A Logon the application refuses must leave the store and the sequence
