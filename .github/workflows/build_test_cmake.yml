@@ -391,6 +391,19 @@ jobs:
               || { echo "::error::$want is not linked into $lib"; exit 1; }
           done
 
+          # Every header on its own, the database ones included: a program may
+          # include any of them first (#350). The install step compiles them in
+          # one file, where each header's includes serve those behind it.
+          mysql_include=$(mysql_config --include)
+          export mysql_include
+          alone() {
+            # $mysql_include is deliberately unquoted, as above.
+            echo "#include <quickfix/$1>" | "$CXX" -std=c++23 -fsyntax-only -x c++ -Ibuild-db/generated -Iinclude $mysql_include - \
+              || { echo "::error::quickfix/$1 does not compile on its own"; return 1; }
+          }
+          export -f alone
+          (cd include/quickfix && ls -- *.h) | xargs -P "$(( $(nproc) / 2 ))" -I{} bash -c 'alone "$1"' _ {}
+
           # configure_file rewrote the *tracked* src/C++/config.h to define
           # HAVE_MYSQL and friends. Harmless on a fresh checkout, but left dirty
           # it misleads whatever runs next and anyone copying this recipe.

@@ -43,11 +43,14 @@
 
 #include "DatabaseConnectionID.h"
 #include "DatabaseConnectionPool.h"
+#include "Exceptions.h"
+#include "FieldConvertors.h"
 #include "Mutex.h"
 #include <algorithm>
 #include <cstring>
 #include <libpq-fe.h>
 #include <limits>
+#include <string>
 
 namespace FIX
 {

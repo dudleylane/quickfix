@@ -49,6 +49,8 @@
 #include <sqlext.h>
 #include <sqltypes.h>
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace FIX
 {

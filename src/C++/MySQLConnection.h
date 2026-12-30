@@ -43,6 +43,7 @@
 
 #include "DatabaseConnectionID.h"
 #include "DatabaseConnectionPool.h"
+#include "Exceptions.h"
 #include "Mutex.h"
 #include "Utility.h"
 #include <algorithm>
