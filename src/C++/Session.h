@@ -308,6 +308,7 @@ private:
     bool doPossDup(const Message &msg);
     bool doTargetTooLow(const Message &msg);
     void doTargetTooHigh(const Message &msg);
+    void countReceived(const Message &msg);
     void nextQueued(const UtcTimeStamp &now);
     bool nextQueued(SEQNUM num, const UtcTimeStamp &now);
 

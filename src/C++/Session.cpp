@@ -442,7 +442,7 @@ void Session::nextHeartbeat(const Message &heartbeat, const UtcTimeStamp &now)
     {
         return;
     }
-    m_state.incrNextTargetMsgSeqNum();
+    countReceived(heartbeat);
     nextQueued(now);
 }
 
@@ -453,7 +453,7 @@ void Session::nextTestRequest(const Message &testRequest, const UtcTimeStamp &no
         return;
     }
     generateHeartbeat(testRequest);
-    m_state.incrNextTargetMsgSeqNum();
+    countReceived(testRequest);
     nextQueued(now);
 }
 
@@ -474,7 +474,7 @@ void Session::nextLogout(const Message &logout, const UtcTimeStamp &now)
         m_state.onEvent("Received logout response");
     }
 
-    m_state.incrNextTargetMsgSeqNum();
+    countReceived(logout);
     if (m_resetOnLogout)
     {
         m_state.reset(m_timestamper());
@@ -488,7 +488,7 @@ void Session::nextReject(const Message &reject, const UtcTimeStamp &now)
     {
         return;
     }
-    m_state.incrNextTargetMsgSeqNum();
+    countReceived(reject);
     nextQueued(now);
 }
 
@@ -501,9 +501,14 @@ void Session::nextSequenceReset(const Message &sequenceReset, const UtcTimeStamp
         isGapFill = gapFillFlag;
     }
 
+    const SEQNUM expected = getExpectedTargetNum();
     if (!verify(sequenceReset, isGapFill, isGapFill))
     {
         return;
+    }
+    if (getExpectedTargetNum() < expected)
+    {
+        return; // the session has been reset meanwhile, and the new number goes with the old ones (#381)
     }
 
     NewSeqNo newSeqNo;
@@ -1434,7 +1439,7 @@ void Session::generateBusinessReject(const Message &message, int err, int field)
     reject.setField(RefMsgType(message.getHeader().getField<MsgType>()));
     reject.setField(RefSeqNum(msgSeqNum));
     reject.setField(BusinessRejectReason(err));
-    m_state.incrNextTargetMsgSeqNum();
+    countReceived(message);
 
     const char *reason = 0;
     switch (err)
@@ -1704,6 +1709,25 @@ void Session::doTargetTooHigh(const Message &msg)
     generateResendRequest(beginString, msgSeqNum);
 }
 
+// A message received moves the number expected on only if it is the one that was expected. If its number is another,
+// one before it is missing, and would never be asked for if this one took its place (#384); or the session has been
+// reset since, by a callback for this very message for one, and expects 1 again (#381).
+void Session::countReceived(const Message &msg)
+{
+    const Header &header = msg.getHeader();
+    SEQNUM number = 0;
+    if (!header.isSetField(FIELD::MsgSeqNum) || !SEQNUM_CONVERTOR::convert(header.getField(FIELD::MsgSeqNum), number))
+    {
+        return;
+    }
+
+    Locker l(m_mutex);
+    if (number == getExpectedTargetNum())
+    {
+        m_state.incrNextTargetMsgSeqNum();
+    }
+}
+
 void Session::nextQueued(const UtcTimeStamp &now)
 {
     while (nextQueued(getExpectedTargetNum(), now))
@@ -1883,7 +1907,7 @@ void Session::next(const Message &message, const UtcTimeStamp &now, bool queued)
             {
                 return;
             }
-            m_state.incrNextTargetMsgSeqNum();
+            countReceived(message);
         }
     }
     catch (MessageParseError &e)
@@ -1997,7 +2021,7 @@ void Session::next(const Message &message, const UtcTimeStamp &now, bool queued)
             else
             {
                 generateLogout("Incorrect BeginString");
-                m_state.incrNextTargetMsgSeqNum();
+                countReceived(message);
             }
         }
         catch (Exception &e)

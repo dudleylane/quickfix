@@ -71,6 +71,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace FIX;
@@ -3720,6 +3721,157 @@ TEST_CASE_METHOD(sessionFixture, "NothingButARefusalIsTakenBeforeTheLogonsAnswer
 }
 
 // What these settings do, not only that they read back (#131).
+namespace
+{
+// An application that does something to its session, once, in the callback for one message of one type.
+struct meddlingFixture : public acceptorFixture
+{
+    void meddle(const std::string &where, const FIX::Message &message)
+    {
+        const std::string here = where + " " + message.getHeader().getField(FIELD::MsgType);
+        if (meddling && here == place)
+        {
+            std::exchange(meddling, nullptr)(*object);
+        }
+    }
+
+    void toAdmin(FIX::Message &message, const SessionID &sessionID) override
+    {
+        TestCallback::toAdmin(message, sessionID);
+        meddle("toAdmin", message);
+    }
+    void toApp(FIX::Message &message, const SessionID &sessionID) EXCEPT(DoNotSend) override
+    {
+        TestCallback::toApp(message, sessionID);
+        meddle("toApp", message);
+    }
+    void fromAdmin(const FIX::Message &message, const SessionID &sessionID)
+        EXCEPT(FieldNotFound, IncorrectDataFormat, IncorrectTagValue, RejectLogon) override
+    {
+        TestCallback::fromAdmin(message, sessionID);
+        meddle("fromAdmin", message);
+    }
+    void fromApp(const FIX::Message &message, const SessionID &sessionID)
+        EXCEPT(FieldNotFound, IncorrectDataFormat, IncorrectTagValue, UnsupportedMessageType) override
+    {
+        meddle("fromApp", message);
+        TestCallback::fromApp(message, sessionID); // which refuses an ExecutionReport
+    }
+
+    std::string place; // the callback and the message's type
+    void (*meddling)(Session &) = nullptr;
+};
+} // namespace
+
+TEST_CASE_METHOD(meddlingFixture, "ReceivedMessagesAreCountedByTheirNumberTests")
+{
+    createSession(0);
+    object->next(createLogon("ISLD", "TW", 1), now);
+    REQUIRE(object->getExpectedTargetNum() == 2);
+
+    // 2 to 4 are missing when 5 comes, or 1 comes a second time. Neither is 2, whatever it is (#384).
+    SECTION("aMessageThatIsNotTheOneExpected")
+    {
+        for (const int number : {1, 5})
+        {
+            FIX42::NewOrderSingle nobodys = createNewOrderSingle("ISLD", "TW", number);
+            nobodys.getHeader().removeField(FIELD::SenderCompID);
+            FIX42::NewOrderSingle ofAnotherVersion = createNewOrderSingle("ISLD", "TW", number);
+            ofAnotherVersion.getHeader().setField(BeginString("FIX.4.1"));
+            for (const FIX::Message &message :
+                 {FIX::Message(createLogout("ISLD", "TW", number)), FIX::Message(createReject("ISLD", "TW", number, 1)),
+                  FIX::Message(nobodys), FIX::Message(ofAnotherVersion)})
+            {
+                INFO(message.toString());
+                createSession(0);
+                object->next(createLogon("ISLD", "TW", 1), now);
+                object->next(message, now);
+                CHECK(object->getExpectedTargetNum() == 2);
+            }
+        }
+    }
+
+    SECTION("theNextLogonAsksForWhatWasMissingAtTheLogout")
+    {
+        object->next(createLogout("ISLD", "TW", 5), now);
+        CHECK(fromLogout == 1);
+        CHECK(disconnected == 1);
+
+        object->setResponder(this);
+        object->next(createLogon("ISLD", "TW", 6), now);
+        REQUIRE(toResendRequest == 1);
+        CHECK(sentResendRequest.getField(FIELD::BeginSeqNo) == "2");
+    }
+
+    SECTION("theResendBringsWhatWasMissingAtAReject")
+    {
+        object->next(createReject("ISLD", "TW", 5, 1), now);
+        CHECK(fromReject == 1);
+        object->next(createHeartbeat("ISLD", "TW", 6), now);
+        REQUIRE(toResendRequest == 1);
+        CHECK(sentResendRequest.getField(FIELD::BeginSeqNo) == "2");
+        for (const int number : {2, 3, 4})
+        {
+            FIX42::NewOrderSingle resent = createNewOrderSingle("ISLD", "TW", number);
+            resent.getHeader().setField(PossDupFlag(true));
+            resent.getHeader().setField(OrigSendingTime(now));
+            object->next(resent, now);
+        }
+        CHECK(fromApplication == 3);
+        CHECK(object->getExpectedTargetNum() == 5);
+    }
+
+    // The message belongs to the numbers from before the reset. Counted after it, it had the session refuse the
+    // counterparty's next Logon, 1 (#381).
+    SECTION("aMessageInWhoseCallbackTheSessionIsReset")
+    {
+        FIX42::NewOrderSingle order = createNewOrderSingle("TW", "ISLD", 0);
+        FIX42::SequenceReset gapFill = createSequenceReset("ISLD", "TW", 2, 50);
+        gapFill.set(GapFillFlag(true));
+        const struct
+        {
+            const char *place;
+            FIX::Message message;
+        } cases[] = {{"fromApp D", createNewOrderSingle("ISLD", "TW", 2)},
+                     {"fromApp 8", createExecutionReport("ISLD", "TW", 2)},
+                     {"fromAdmin 0", createHeartbeat("ISLD", "TW", 2)},
+                     {"fromAdmin 1", createTestRequest("ISLD", "TW", 2, "HELLO")},
+                     {"toAdmin 0", createTestRequest("ISLD", "TW", 2, "HELLO")},
+                     {"fromAdmin 2", createResendRequest("ISLD", "TW", 2, 2, 0)},
+                     {"toApp D", createResendRequest("ISLD", "TW", 2, 2, 0)},
+                     {"fromAdmin 3", createReject("ISLD", "TW", 2, 1)},
+                     {"fromAdmin 4", createSequenceReset("ISLD", "TW", 2, 50)},
+                     {"fromAdmin 4", gapFill},
+                     {"fromAdmin 5", createLogout("ISLD", "TW", 2)},
+                     {"toAdmin 5", createLogout("ISLD", "TW", 2)}};
+        for (const auto &one : cases)
+        {
+            for (const bool byDisconnect : {true, false})
+            {
+                INFO(one.place << (byDisconnect ? ", disconnect() with ResetOnDisconnect=Y" : ", reset()"));
+                createSession(0);
+                object->setResetOnDisconnect(byDisconnect);
+                object->next(createLogon("ISLD", "TW", 1), now);
+                object->send(order); // something to resend
+                place = one.place;
+                meddling = byDisconnect ? [](Session &session) { session.disconnect(); } : [](Session &session)
+                { session.reset(); };
+                object->next(one.message, now);
+                CHECK(meddling == nullptr);
+                CHECK(object->getExpectedTargetNum() == 1);
+            }
+        }
+    }
+
+    SECTION("aNumberThatTheApplicationSetsInACallback")
+    {
+        place = "fromApp D";
+        meddling = [](Session &session) { session.setNextTargetMsgSeqNum(10); };
+        object->next(createNewOrderSingle("ISLD", "TW", 2), now);
+        CHECK(object->getExpectedTargetNum() == 10);
+    }
+}
+
 TEST_CASE_METHOD(acceptorFixture, "SessionSettingBehaviourTests")
 {
     object->next(createLogon("ISLD", "TW", 1), now);
