@@ -321,7 +321,9 @@ void SocketConnection::readMessages(SocketMonitor &socketMonitor)
         {
             if (!m_pSession->isLoggedOn())
             {
+                // Nothing behind it is the session's either: a Logon would log it on over a dropped connection (#351).
                 socketMonitor.drop(m_socket);
+                return;
             }
         }
     }

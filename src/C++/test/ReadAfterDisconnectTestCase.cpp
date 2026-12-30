@@ -430,7 +430,54 @@ template <typename AcceptorType> void checkNothingBehindARefusedLogonIsHandedOn(
 
     acceptor.stop(true);
 }
+
+// A garbled message from its counterparty makes an initiator that awaits the Logon give the connection up. A Logon read
+// with it must not log the session on: the reactor initiators had shut the socket down and handed it on (#351).
+template <typename InitiatorType> void checkNothingBehindAGarbledAnswerIsHandedOn(bool tls)
+{
+    CountingApplication application;
+    MemoryStoreFactory factory;
+    Listener listener;
+    ObservedInitiator<InitiatorType> initiator(application, factory, initiatorSettings(listener.port(), tls));
+    initiator.start();
+    const SessionID id("FIX.4.2", "INI", "ACC");
+    Session *session = Session::lookupSession(id);
+    REQUIRE(session != nullptr);
+
+    {
+        Wire peer(listener, seconds(10), tls);
+        REQUIRE(peer.connected());
+        peer.read(seconds(5), [](const std::string &received) { return has(received, "A"); });
+        REQUIRE(seqOf(peer.received, "A") == 1);
+        std::string garbled = testRequest("ACC", "INI", 1);
+        char &lastOfChecksum = garbled[garbled.size() - 2];
+        lastOfChecksum = lastOfChecksum == '0' ? '1' : '0';
+        REQUIRE(peer.send(garbled + logon("ACC", "INI", 1)));
+        peer.read(seconds(5), {});
+        CHECK(peer.closed());
+    }
+
+    // The connection is gone once the initiator counts its session disconnected.
+    REQUIRE(within(seconds(10), [&] { return initiator.disconnected(id); }));
+    CHECK(application.logons == 0);
+    CHECK(session->getExpectedTargetNum() == 1);
+
+    initiator.stop(true);
+}
 } // namespace
+
+TEST_CASE("NothingBehindAGarbledAnswerIsHandedOn", "[ReadAfterDisconnectTests]")
+{
+    SECTION("SocketInitiator") { checkNothingBehindAGarbledAnswerIsHandedOn<SocketInitiator>(false); }
+    SECTION("ThreadedSocketInitiator") { checkNothingBehindAGarbledAnswerIsHandedOn<ThreadedSocketInitiator>(false); }
+#if (HAVE_SSL > 0)
+    SECTION("SSLSocketInitiator") { checkNothingBehindAGarbledAnswerIsHandedOn<SSLSocketInitiator>(true); }
+    SECTION("ThreadedSSLSocketInitiator")
+    {
+        checkNothingBehindAGarbledAnswerIsHandedOn<ThreadedSSLSocketInitiator>(true);
+    }
+#endif
+}
 
 TEST_CASE("AConnectionsFirstReadIsHandedOnWhole", "[ReadAfterDisconnectTests]")
 {
