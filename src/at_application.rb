@@ -5,11 +5,10 @@ class Application < Quickfix::Application
 	# Spelt initiatlize until #127, so it never ran.
 	def initialize
 		super
-		@orderIDs = Hash.new
+		@orderIDs = Hash.new # session => the ClOrdIDs it has sent
 	end
 
 	def onCreate(sessionID)
-		reset()
 		session = Quickfix::Session.lookupSession( sessionID )
 		session.reset() if session != nil
 	end
@@ -17,8 +16,10 @@ class Application < Quickfix::Application
 	def onLogon(sessionID)
 	end
 
+	# The session's next definition may use its ClOrdIDs again. Those of other
+	# sessions run meanwhile (#390).
 	def onLogout(sessionID)
-		reset()
+		@orderIDs.delete( sessionID.toString() )
 	end
 
 	def toAdmin(message, sessionID)
@@ -52,12 +53,11 @@ class Application < Quickfix::Application
 			clOrdID = Quickfix::ClOrdID.new
 			message.getField( clOrdID )
 
-			if( possResend.getValue() )
-				if( @orderIDs.has_key?([clOrdID.getString(), sessionID.toString()]) )
-					return
-				end
+			orderIDs = ( @orderIDs[sessionID.toString()] ||= Hash.new )
+			if( possResend.getValue() && orderIDs.has_key?( clOrdID.getString() ) )
+				return
 			end
-			@orderIDs[[clOrdID.getString(), sessionID.toString()]] = [clOrdID.getString(), sessionID.toString()]
+			orderIDs[clOrdID.getString()] = true
 			Quickfix::Session::sendToTarget( echo, sessionID )
 		elsif( msgType.getValue() == Quickfix::MsgType_Email() )
 			echo = Quickfix::Message.new( message )
@@ -68,10 +68,6 @@ class Application < Quickfix::Application
 		else
 			raise Quickfix::UnsupportedMessageType.new
 		end
-	end
-
-	def reset
-		@orderIDs = Hash.new
 	end
 
 end

@@ -52,14 +52,6 @@ def extendProcess(c)
   c.patterns = File.open("definitions/fields.fmt", "r")
 end
 
-def printResult(test, exception)
-  if exception == nil then
-  else
-    puts $!
-  end
-  STDOUT.flush
-end
-
 def createProcess(file, address, port)
   # The harness as the client (iCONNECT) connects to the engine under test, so
   # wait for it to listen; as the server (eCONNECT) it listens itself, on the
@@ -98,50 +90,77 @@ def createProcess(file, address, port)
   return ReflectorServer.new(file, address, port)
 end
 
+# The session of at that a definition uses, told by the BeginString of its first message: at has a session for each
+# (setup.sh), and no definition logs on with another. Those that listen themselves share a port instead. What cannot
+# be read has no session, and runDefinition says why.
+def sessionOf(name)
+  File.foreach(name, mode: "rb") do
+    | line |
+    return "eCONNECT" if line =~ /^e\d*,?CONNECT/
+    return $1 if line =~ /^I(?:\d,)?8=([^\001]*)/
+  end
+  return nil
+rescue SystemCallError
+  return nil
+end
+
+# Returns nil if the definition passed, and else what went wrong. That is any error: a definition that cannot be
+# opened used to end the whole run, which then passed (#391).
+def runDefinition(name, address, port)
+  file = File.open(name, "r")
+  process = createProcess(file, address, port)
+  return "    Test definition did not contain iCONNECT or eCONNECT" if process.nil?
+  file.rewind
+  extendProcess(process)
+  sleep(0.1)
+  begin
+    process.start
+  ensure
+    process.stop
+  end
+  return nil
+rescue => error
+  return error.to_s
+ensure
+  file.close if file
+end
+
+# Runs the definitions of one session one after another, and those of different sessions at the same time: most of a
+# run is two definitions for each FIX version that wait for heartbeats (#390). Returns how many failed.
+def runDefinitions(names, address, port)
+  failed = Queue.new
+  threads = names.group_by { |name| sessionOf(name) }.values.map do
+    | group |
+    Thread.new do
+      group.each do
+        | name |
+        STDOUT.write("#{name}\n")
+        report = runDefinition(name, address, port)
+        next if report.nil?
+        failed.push(name)
+        # With its name and in one piece, since the other groups print meanwhile.
+        STDOUT.write("#{name}: FAILED\n#{report.chomp}\n")
+      end
+    end
+  end
+  threads.each { |thread| thread.join }
+  return failed.size
+end
+
 # Runs the definitions named on the command line only when run as a script, so
 # the harness's own tests (test.rb) can load this file (#135). The guard it had
 # came after the exit, with nothing in it.
 if __FILE__ == $0
-  i = 0
-  exitValue = 0
-  total = 0
-  failures = 0
-
-  begin
-    ARGV[2, ARGV.length-2].each do
-      | v |
-      puts v
-      file = File.open(v, "r")
-      process = createProcess(file, ARGV[0], ARGV[1])
-      if process.nil? then
-        puts "    Test definition did not contain iCONNECT or eCONNECT"
-        exitValue += 1
-        next
-      end
-      file.rewind
-      extendProcess(process)
-
-    sleep(0.1)
-      total += 1
-      begin
-        process.start
-        printResult(v, nil)
-        process.stop
-      rescue
-        failures += 1
-        exitValue += 1
-        printResult(v, $!)
-        process.stop
-      end
-    end
-    if failures != 0
-      puts "FAILED #{failures} out of #{total} tests"
-    else
-      puts "#{total} tests passed"
-    end
-  rescue
-    print "  ",$!,"\n"
+  STDOUT.sync = true
+  address, port, *names = ARGV
+  failures = runDefinitions(names, address, port)
+  if names.empty?
+    puts "FAILED: no definition to run"
+  elsif failures != 0
+    puts "FAILED #{failures} out of #{names.size} tests"
+  else
+    puts "#{names.size} tests passed"
   end
-
-  exit exitValue
+  # Not the number of failures: the system keeps eight bits of it, and 256 would be 0.
+  exit !names.empty? && failures == 0
 end

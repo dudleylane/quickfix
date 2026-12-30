@@ -38,6 +38,7 @@
 #include "fix50sp2/NewOrderSingle.h"
 #include "fix50sp2/SecurityDefinition.h"
 #include <map>
+#include <set>
 
 class MessageCracker : public FIX::MessageCracker
 {
@@ -50,18 +51,16 @@ public:
 
         const FIX::ClOrdID clOrdID(message.getField<FIX::ClOrdID>().getValue());
 
-        std::pair<FIX::ClOrdID, FIX::SessionID> pair = std::make_pair(clOrdID, sessionID);
-
         {
             // m_orderIDs is shared across sessions, and the threaded transport
             // calls this from a thread per connection, so guard it. sendToTarget
             // runs outside the lock.
             FIX::Locker locker(m_mutex);
-            if (possResend == true && m_orderIDs.find(pair) != m_orderIDs.end())
+            const bool isNew = m_orderIDs[sessionID].insert(clOrdID).second;
+            if (possResend == true && !isNew)
             {
                 return;
             }
-            m_orderIDs.insert(pair);
         }
         FIX::Session::sendToTarget(echo, sessionID);
     }
@@ -143,13 +142,13 @@ public:
     }
 
     FIX::Mutex m_mutex;
-    std::set<std::pair<FIX::ClOrdID, FIX::SessionID>> m_orderIDs;
+    std::map<FIX::SessionID, std::set<FIX::ClOrdID>> m_orderIDs;
 
 public:
-    void reset()
+    void forget(const FIX::SessionID &sessionID)
     {
         FIX::Locker locker(m_mutex);
-        m_orderIDs.clear();
+        m_orderIDs.erase(sessionID);
     }
 };
 
@@ -166,7 +165,8 @@ class Application : public FIX::Application
 
     void onLogon(const FIX::SessionID &sessionID) EXCEPT(FIX::RejectLogon) {}
 
-    void onLogout(const FIX::SessionID &sessionID) { m_cracker.reset(); }
+    // The session's next definition may use its ClOrdIDs again. Those of other sessions run meanwhile (#390).
+    void onLogout(const FIX::SessionID &sessionID) { m_cracker.forget(sessionID); }
 
     void toAdmin(FIX::Message &message, const FIX::SessionID &) {}
 

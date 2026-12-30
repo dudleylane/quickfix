@@ -144,7 +144,7 @@ run_part() {
         (cd src/java && $isolated ./test-java.sh)
         ;;
     acceptance)
-        # The at-driven Ruby runner, about 7.5 minutes for the 478 definitions. Until 2026-11-22 it ran only on pull
+        # The at-driven Ruby runner, about 3 minutes for the 478 definitions. Until 2026-11-22 it ran only on pull
         # requests and manual runs, which left most commits on master without it: changes land here as direct pushes.
         # Under the sanitizers, runat.sh fails if at exits non-zero -- a LeakSanitizer or ThreadSanitizer report (#84).
         cd test
@@ -163,9 +163,9 @@ run_part() {
         ;;
     bindings-acceptance)
         # src/at.py and src/at.rb are at.cpp through each binding, and nothing ran them, so they had drifted (#127);
-        # run through the bindings, the suite is also the strongest test the bindings get. A subset keeps it to a few
-        # minutes: fix40 and fix41 back to back, then fix42 and FIXT 1.1 with FIX 5.0 SP2. Debug's lanes, where both
-        # modules are built. at.rb loads make_ruby.sh's module, from src/ruby.
+        # run through the bindings, the suite is also the strongest test the bindings get. A subset keeps it to about a
+        # minute each: FIX 4.0 to 4.2, and FIXT 1.1 with FIX 5.0 SP2. Debug's lanes, where both modules are built. at.rb
+        # loads make_ruby.sh's module, from src/ruby.
         cd test
         export LD_LIBRARY_PATH="$root/lib:$LD_LIBRARY_PATH"
         export PYTHONPATH="$root/lib:$root/src/python"

@@ -5,18 +5,17 @@ import quickfix as fix
 class Application(fix.Application):
     def __init__(self):
         super().__init__()
-        self.orderIDs = set()
+        self.orderIDs = {} # session -> the ClOrdIDs it has sent
 
     def onCreate(self, sessionID):
-        self.reset()
         session = fix.Session.lookupSession( sessionID )
         if session is not None:
             session.reset()
 
     def onLogon(self, sessionID): return
     # Each definition logs on afresh, and its orders may reuse a ClOrdID from
-    # the one before (#127).
-    def onLogout(self, sessionID): self.reset()
+    # the one before (#127). Those of other sessions run meanwhile (#390).
+    def onLogout(self, sessionID): self.orderIDs.pop( sessionID.toString(), None )
     def toAdmin(self, message, sessionID): return
 
     # A FIXT counterparty's Logon names the application version it will use by
@@ -43,12 +42,11 @@ class Application(fix.Application):
             clOrdID = fix.ClOrdID()
             message.getField( clOrdID )
 
-            # Per session, as at_application.h keys them.
-            orderID = ( clOrdID.getString(), sessionID.toString() )
-            if( possResend.getValue() ):
-                if( orderID in self.orderIDs ):
-                    return
-            self.orderIDs.add( orderID )
+            # Per session, as at_application.h keeps them.
+            orderIDs = self.orderIDs.setdefault( sessionID.toString(), set() )
+            if( possResend.getValue() and clOrdID.getString() in orderIDs ):
+                return
+            orderIDs.add( clOrdID.getString() )
             fix.Session.sendToTarget( echo, sessionID )
         elif( msgType.getValue() == fix.MsgType_Email ):
             echo = fix.Message( message )
@@ -58,7 +56,4 @@ class Application(fix.Application):
             fix.Session.sendToTarget( echo, sessionID )
         else:
             raise fix.UnsupportedMessageType()
-
-    def reset( self ):
-        self.orderIDs = set()
 
