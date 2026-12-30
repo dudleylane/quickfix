@@ -197,7 +197,11 @@ DataDictionary=somewhere/FIX42.xml
           <td><b>StartTime</b></td>
 
           <td>Time of day that this FIX session becomes
-          activated</td>
+          activated. If EndTime is the same time, and StartDay and
+          EndDay are the same day or not set, the session runs
+          around the clock. At this time it disconnects, resets its
+          sequence numbers and starts anew: every day, or every week
+          on StartDay.</td>
 
           <td>time in the format of HH:MM:SS, time is represented
           in UTC</td>

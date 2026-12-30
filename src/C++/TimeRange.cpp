@@ -24,6 +24,16 @@
 
 namespace FIX
 {
+namespace
+{
+// The date on which the daily range that holds this time started: a time of day before the start belongs to the range
+// that began the day before.
+int rangeStartDate(const DateTime &time, const DateTime &start)
+{
+    return time.getJulianDate() - (UtcTimeOnly(time) < UtcTimeOnly(start) ? 1 : 0);
+}
+} // namespace
+
 TimeRange::TimeRange(const UtcTimeOnly &startTime, const UtcTimeOnly &endTime, int startDay, int endDay)
     : m_startTime(startTime), m_endTime(endTime), m_startDay(startDay), m_endDay(endDay), m_useLocalTime(false)
 {
@@ -133,128 +143,17 @@ bool TimeRange::isInRange(const DateTime &startTime, const DateTime &endTime, in
 
 bool TimeRange::isInSameRange(const DateTime &start, const DateTime &end, const DateTime &time1, const DateTime &time2)
 {
-    if (!isInRange(start, end, time1))
-    {
-        return false;
-    }
-    if (!isInRange(start, end, time2))
-    {
-        return false;
-    }
-
-    if (time1 == time2)
-    {
-        return true;
-    }
-
-    if (start < end || start == end)
-    {
-        UtcDate time1Date(time1);
-        UtcDate time2Date(time2);
-
-        return time1Date == time2Date;
-    }
-    else
-    {
-        int sessionLength = DateTime::SECONDS_PER_DAY - (start - end);
-
-        if (time1 > time2)
-        {
-            UtcTimeOnly time2TimeOnly = UtcTimeOnly(time2);
-
-            long delta = time2TimeOnly - start;
-            if (delta < 0)
-            {
-                delta = DateTime::SECONDS_PER_DAY - labs(delta);
-            }
-
-            return (time1 - time2) < (sessionLength - delta);
-        }
-        else
-        {
-            return (time2 - time1) < sessionLength;
-        }
-    }
+    // A range is known by the date it started on. The dates of the two times stood for it while start and end were the
+    // same, so a session from 17:00 to 17:00 began its new period at 00:00 (#371).
+    return isInRange(start, end, time1) && isInRange(start, end, time2) &&
+           rangeStartDate(time1, start) == rangeStartDate(time2, start);
 }
 
 bool TimeRange::isInSameRange(const DateTime &startTime, const DateTime &endTime, int startDay, int endDay,
                               const DateTime &time1, const DateTime &time2)
 {
-    if (!isInRange(startTime, endTime, startDay, endDay, time1, time1.getWeekDay()))
-    {
-        return false;
-    }
-
-    if (!isInRange(startTime, endTime, startDay, endDay, time2, time2.getWeekDay()))
-    {
-        return false;
-    }
-
-    if (startDay != endDay)
-    {
-        int time1RangeStartDate = getRangeStartDate(time1, startDay, startTime);
-        int time2RangeStartDate = getRangeStartDate(time2, startDay, startTime);
-        return time1RangeStartDate == time2RangeStartDate;
-    }
-    else
-    {
-        int day1 = time1.getJulianDate();
-        int day2 = time2.getJulianDate();
-
-        // session start and end day are the same day, which is also both of these time's day
-        if (time1.getJulianDate() == time2.getJulianDate() && startDay == time1.getWeekDay())
-        {
-            auto time1_utcTimeOnly = UtcTimeOnly(time1);
-            auto time2_utcTimeOnly = UtcTimeOnly(time2);
-            auto startTime_utcTimeOnly = UtcTimeOnly(startTime);
-            auto endTime_utcTimeOnly = UtcTimeOnly(endTime);
-            bool bothBeforeEndOfRange =
-                time1_utcTimeOnly <= endTime_utcTimeOnly && time2_utcTimeOnly <= endTime_utcTimeOnly;
-            bool bothAfterStartOfRange =
-                time1_utcTimeOnly >= startTime_utcTimeOnly && time2_utcTimeOnly >= startTime_utcTimeOnly;
-            return bothBeforeEndOfRange || bothAfterStartOfRange;
-        }
-
-        // session start and end day are the same day, which is neither of these time's day
-        else if (day1 == day2 && startDay != time1.getWeekDay())
-        {
-            return true;
-        }
-
-        // session start and end day are 7 days apart, so times greater than 7 days apart means different range
-        else if (abs(day1 - day2) > 7)
-        {
-            return false;
-        }
-
-        else if (abs(day1 - day2) == 7)
-        {
-            if (time1.getWeekDay() != startDay)
-            {
-                return false;
-            }
-
-            // a week apart on start days
-            DateTime earlierTime, laterTime;
-            if (day2 > day1)
-            {
-                earlierTime = time1;
-                laterTime = time2;
-            }
-            else
-            {
-                earlierTime = time2;
-                laterTime = time1;
-            }
-            return UtcTimeOnly(earlierTime) >= UtcTimeOnly(startTime) && UtcTimeOnly(laterTime) <= UtcTimeOnly(endTime);
-        }
-        // session start and end day are the same day, which is between these times
-        else
-        {
-            int time1RangeStartDate = getRangeStartDate(time1, startDay, startTime);
-            int time2RangeStartDate = getRangeStartDate(time2, startDay, startTime);
-            return time1RangeStartDate == time2RangeStartDate;
-        }
-    }
+    return isInRange(startTime, endTime, startDay, endDay, time1) &&
+           isInRange(startTime, endTime, startDay, endDay, time2) &&
+           getRangeStartDate(time1, startDay, startTime) == getRangeStartDate(time2, startDay, startTime);
 }
 } // namespace FIX

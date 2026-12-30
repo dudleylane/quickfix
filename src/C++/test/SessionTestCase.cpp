@@ -326,11 +326,9 @@ protected:
     FIX::Message lastResent;
 
 public:
-    TestCallback()
-        : now(UtcTimeStamp::now()), startTimeStamp(UtcTimeStamp::now()), endTimeStamp(UtcTimeStamp::now()),
-          endTime(startTime)
-    {
-    }
+    // One moment for all of them: a session from startTime to endTime, which are equal, is at the start of its period,
+    // and stays within it when a section moves the clock on (#371).
+    TestCallback() : now(UtcTimeStamp::now()), startTimeStamp(now), endTimeStamp(now), startTime(now), endTime(now) {}
 
     bool send(const std::string &message)
     {

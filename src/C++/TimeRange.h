@@ -27,6 +27,7 @@
 #endif
 
 #include "FieldTypes.h"
+#include <ctime>
 
 namespace FIX
 {
@@ -142,7 +143,7 @@ public:
     {
         if (!m_useLocalTime)
         {
-            LocalTimeStamp utcDateTime(dateTime.getTimeT());
+            const UtcTimeStamp utcDateTime = toUtc(dateTime);
             return isInRange(utcDateTime, utcDateTime.getWeekDay());
         }
 
@@ -165,15 +166,20 @@ public:
     {
         if (!m_useLocalTime)
         {
-            UtcTimeStamp utcTime1(time1.getTimeT());
-            UtcTimeStamp utcTime2(time2.getTimeT());
-            return isInSameRange((DateTime)utcTime1, (DateTime)utcTime2);
+            return isInSameRange((DateTime)toUtc(time1), (DateTime)toUtc(time2));
         }
 
         return isInSameRange((DateTime)time1, (DateTime)time2);
     }
 
 private:
+    // getTimeT() takes the digits of a local time as if they were UTC.
+    static UtcTimeStamp toUtc(const LocalTimeStamp &time)
+    {
+        tm digits = time.getTmUtc();
+        return UtcTimeStamp(mktime(&digits));
+    }
+
     bool isInSameRange(const DateTime &time1, const DateTime &time2)
     {
         if (m_startDay < 0 && m_endDay < 0)

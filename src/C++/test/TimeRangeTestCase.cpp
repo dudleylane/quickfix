@@ -19,12 +19,104 @@
 
 #include "config.h"
 
+#include <Application.h>
 #include <FieldConvertors.h>
+#include <MessageStore.h>
+#include <Responder.h>
+#include <Session.h>
 #include <TimeRange.h>
 
 #include "catch_amalgamated.hpp"
 
+#include <ctime>
+#include <string>
+#include <vector>
+
 using namespace FIX;
+
+namespace
+{
+constexpr long DAY = 86400;
+constexpr long WEEK = 7 * DAY;
+
+// Moments are counted in seconds from the 00:00 of Sunday, 2026-12-20.
+UtcTimeStamp at(long moment) { return UtcTimeStamp(static_cast<time_t>(1797724800 + moment)); }
+
+UtcTimeOnly timeOfDay(long second)
+{
+    return UtcTimeOnly(static_cast<int>(second / 3600), static_cast<int>(second / 60 % 60),
+                       static_cast<int>(second % 60));
+}
+
+// The number of the period that holds a moment, or -1000 if none does. One starts in every cycle, and holds the moment
+// it ends at, unless it is as long as the cycle: then that moment starts the next.
+long periodOf(long moment, long start, long length, long cycle)
+{
+    const long number = (moment - start + 10 * cycle) / cycle - 10;
+    const long into = moment - start - number * cycle;
+    return into <= length ? number : -1000;
+}
+
+// Asks a schedule about its own two times on nine days, a second before and after each, and noon, and about each pair
+// of these. The first question that is answered other than the periods say, or an empty string.
+std::string firstWrongAnswer(TimeRange range, long startTime, long endTime, long start, long length, long cycle)
+{
+    std::vector<long> moments;
+    for (long day = 0; day < 9; ++day)
+    {
+        for (long second : {startTime - 1, startTime, startTime + 1, endTime - 1, endTime, endTime + 1, DAY / 2})
+        {
+            if (day > 0 || second >= 0)
+            {
+                moments.push_back(day * DAY + second);
+            }
+        }
+    }
+    for (long earlier : moments)
+    {
+        const long period = periodOf(earlier, start, length, cycle);
+        if (range.isInRange(at(earlier)) != (period != -1000))
+        {
+            return "is " + UtcTimeStampConvertor::convert(at(earlier)) + " within the times?";
+        }
+        for (long later : moments)
+        {
+            const bool same = period != -1000 && period == periodOf(later, start, length, cycle);
+            if (range.isInSameRange(at(later), at(earlier)) != same)
+            {
+                return "are " + UtcTimeStampConvertor::convert(at(earlier)) + " and " +
+                       UtcTimeStampConvertor::convert(at(later)) + " in one period?";
+            }
+        }
+    }
+    return "";
+}
+
+struct SilentResponder : Responder
+{
+    bool send(const std::string &) override { return true; }
+    void disconnect() override {}
+};
+
+// The next sequence number of an initiator that sends its Logon at one moment, once its timers have run at a later one:
+// 2, or 1 if its store has been emptied since.
+SEQNUM nextNumberAfter(const TimeRange &times, long logon, long later)
+{
+    UtcTimeStamp now = at(logon);
+    NullApplication application;
+    MemoryStoreFactory stores;
+    DataDictionaryProvider dictionaries;
+    SilentResponder responder;
+    Session session([&now]() { return now; }, application, stores, SessionID("FIX.4.2", "SENDER", "PERIODS"),
+                    dictionaries, times, 30, 0);
+    session.setResponder(&responder);
+    session.next(now);
+    REQUIRE(session.getExpectedSenderNum() == 2);
+    now = at(later);
+    session.next(now);
+    return session.getExpectedSenderNum();
+}
+} // namespace
 
 TEST_CASE("TimeRangeTests")
 {
@@ -252,6 +344,79 @@ TEST_CASE("TimeRangeTests")
         TimeRange timeRange(start, end, 1, 1);
 
         CHECK(timeRange.isInSameRange(time1, time2));
+    }
+
+    // Compared with periods that are counted on a line of seconds (#371).
+    SECTION("aDailyPeriodStartsAtTheStartTime")
+    {
+        for (long start : {0L, 6 * 3600L, 17 * 3600L, DAY - 1})
+        {
+            for (long end : {0L, 6 * 3600L, 17 * 3600L, DAY - 1})
+            {
+                INFO(start << " to " << end);
+                const long length = start == end ? DAY : (end - start + DAY) % DAY;
+                CHECK(firstWrongAnswer(TimeRange(timeOfDay(start), timeOfDay(end)), start, end, start, length, DAY) ==
+                      "");
+            }
+        }
+    }
+
+    SECTION("aWeeklyPeriodStartsAtTheStartTimeOfTheStartDay")
+    {
+        for (int startDay : {1, 3, 7})
+        {
+            for (int endDay : {1, 3, 7})
+            {
+                for (long start : {0L, 17 * 3600L})
+                {
+                    for (long end : {0L, 8 * 3600L, 17 * 3600L})
+                    {
+                        INFO("day " << startDay << " at " << start << " to day " << endDay << " at " << end);
+                        const long first = (startDay - 1) * DAY + start;
+                        // With one weekday a period lasts up to a week, so a later time of that day is out of reach.
+                        const long length = startDay == endDay && end >= start
+                                                ? WEEK
+                                                : ((endDay - 1) * DAY + end - first + WEEK) % WEEK;
+                        CHECK(firstWrongAnswer(TimeRange(timeOfDay(start), timeOfDay(end), startDay, endDay), start,
+                                               end, first, length, WEEK) == "");
+                    }
+                }
+            }
+        }
+    }
+
+    // Both kinds of time stamp for one moment get one answer, wherever this runs. In UTC they hold the same digits.
+    SECTION("aLocalTimeStampIsTakenForTheMomentItIs")
+    {
+        for (TimeRange range : {TimeRange(UtcTimeOnly(8, 0, 0), UtcTimeOnly(17, 0, 0)),
+                                TimeRange(LocalTimeOnly(8, 0, 0), LocalTimeOnly(17, 0, 0))})
+        {
+            int inRange = 0;
+            int inSameRange = 0;
+            for (long hour = 0; hour < 24; ++hour)
+            {
+                const UtcTimeStamp first = at(hour * 3600 + 1800);
+                inRange += range.isInRange(first) != range.isInRange(LocalTimeStamp(first.getTimeT()));
+                for (long other = 0; other < 48; ++other)
+                {
+                    const UtcTimeStamp second = at(other * 3600 + 1800);
+                    inSameRange +=
+                        range.isInSameRange(first, second) !=
+                        range.isInSameRange(LocalTimeStamp(first.getTimeT()), LocalTimeStamp(second.getTimeT()));
+                }
+            }
+            CHECK(inRange == 0);
+            CHECK(inSameRange == 0);
+        }
+    }
+
+    SECTION("aSessionWithEqualTimesEmptiesItsStoreAtThatTime")
+    {
+        const TimeRange fiveToFive(UtcTimeOnly(17, 0, 0), UtcTimeOnly(17, 0, 0));
+        const long five = 17 * 3600;
+        CHECK(nextNumberAfter(fiveToFive, five - 10, five + 1) == 1);
+        CHECK(nextNumberAfter(fiveToFive, DAY - 10, DAY + 1) == 2);
+        CHECK(nextNumberAfter(fiveToFive, five + 1, DAY + five - 1) == 2);
     }
 
     SECTION("isInSameRangeWithDay")
