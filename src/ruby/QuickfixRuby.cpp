@@ -2962,7 +2962,8 @@ VALUE isAcceptorBlocking(VALUE, VALUE object)
 // (GHSA-pf7j-4cr3-mqpg). Only a Ruby thread can make a Ruby thread, so one more, "quickfix spawner", started with the
 // first adapter, makes each worker. When none can be made, it runs the callback itself rather than skip it. Once a
 // worker has ended -- killed, or ended by Ruby at exit -- its engine thread's later callbacks are skipped, and once the
-// spawner has ended, so are those of an engine thread with no worker, as a stopped transport thread's are.
+// spawner has ended, so are those of an engine thread with no worker, as a stopped transport thread's are. What a
+// skipped callback means is the adapter's to say (RubyApplication::needs, #323).
 // The waiting thread keeps the engine's locks it holds: a SynchronizedApplication's around its callbacks, and the
 // session's around a Log's. Both are recursive, and in C++, where the callback runs on that thread, an engine call the
 // callback makes -- a reply sent from fromApp -- takes them again. Made on the Ruby thread, the call waited for them
@@ -2976,6 +2977,8 @@ struct Dispatch
   const std::function<void()> *callback;
   std::exception_ptr error;
   bool done = false;
+  // Whether the callback was begun. One that a kill lands in counts as finished (#147).
+  bool ran = false;
   // A call the callback made, handed to the waiting thread, and whether that thread has run it (#266).
   WithoutGvl *call = nullptr;
   bool callDone = false;
@@ -3021,6 +3024,11 @@ std::condition_variable g_spawnQueued;
 bool g_spawnerRunning = false;
 bool g_spawnerWoken = false;
 
+// Why a callback was skipped, as withGvl returns it.
+const char *const threadIsEnding = "the thread that runs its transport is being ended";
+const char *const workerHasEnded = "the Ruby thread that ran its connection's callbacks has ended";
+const char *const spawnerHasEnded = "the Ruby thread that makes one for each connection's callbacks has ended";
+
 // The engine thread's worker, let go of when the thread ends, which ends its Ruby thread.
 struct WorkerHandle
 {
@@ -3063,6 +3071,7 @@ void runDispatch(Dispatch *dispatch, Worker *worker)
     InCallbackGuard inCallbackGuard;
     CallbackFrame callbackFrame;
     t_runningDispatch = dispatch;
+    dispatch->ran = true;
     (*dispatch->callback)();
   }
   catch (...)
@@ -3305,11 +3314,29 @@ VALUE g_spawnerThread = Qnil;
 // Whether an adapter has asked for the spawner, in this process or in one it was forked from.
 bool g_spawnerWanted = false;
 
-// Called with the GVL, which serialises it.
+// Whether a message refused for want of the spawner has been reported on stderr since it was last started, and whether
+// one refused for want of this engine thread's worker has (RubyApplication::needs).
+std::atomic<bool> s_spawnerReported{false};
+thread_local bool t_workerReported = false;
+
+// Whether Ruby has begun to end its threads, at exit. It tells each one there is then to end, and waits until none is
+// left, so one made later would keep the process for ever (#334). Thread.new refuses to make it; rb_thread_create,
+// which asks nothing, would not.
+bool rubyEndsItsThreads() { return !RTEST(rb_funcall(rb_thread_main(), rb_intern("alive?"), 0)); }
+
+// Called with the GVL, which serialises it. A program may have ended the last one (#323): the callbacks of a transport
+// made or run after that need another. One made while Ruby ends its threads goes without.
 void startSpawner()
 {
   g_spawnerWanted = true;
-  if (g_spawnerThread != Qnil)
+  {
+    std::lock_guard<std::mutex> lock(g_dispatchMutex);
+    if (g_spawnerRunning)
+    {
+      return;
+    }
+  }
+  if (rubyEndsItsThreads())
   {
     return;
   }
@@ -3324,11 +3351,13 @@ void startSpawner()
     std::lock_guard<std::mutex> lock(g_dispatchMutex);
     g_spawnerRunning = true;
   }
+  s_spawnerReported = false;
   rb_funcall(g_spawnerThread, rb_intern("name="), 1, rb_str_new_cstr("quickfix spawner"));
 }
 
 // With the GVL, first in the wrapper of each call that runs a transport, where a raise leaves nothing to unwind. The
-// transport's adapters may have been made before this process was forked, which began it without a spawner (below).
+// transport's adapters may have been made before this process was forked, which began it without a spawner (below), or
+// before the program ended the one there was (#323).
 void spawnerForRun()
 {
   if (g_spawnerWanted)
@@ -3379,8 +3408,8 @@ void runHandedCall(Dispatch &dispatch, WithoutGvl &w)
 
 // Waits for the engine thread's worker to run the callback, asking the spawner to make it first if need be, and
 // meanwhile runs each call the callback hands back (#266). A callback a handed call makes goes to the thread that
-// handed it, which waits for it.
-void dispatch(const std::function<void()> &callback)
+// handed it, which waits for it. Returns why the callback was skipped, or null if it was not.
+const char *dispatch(const std::function<void()> &callback)
 {
   Dispatch dispatch{&callback};
   if (!t_servingDispatch && !t_worker.worker)
@@ -3397,9 +3426,13 @@ void dispatch(const std::function<void()> &callback)
     else
     {
       Worker *worker = t_worker.worker;
-      if (worker->state == Worker::Ended || (worker->state == Worker::Unstarted && !g_spawnerRunning))
+      if (worker->state == Worker::Ended)
       {
-        return;
+        return workerHasEnded;
+      }
+      if (worker->state == Worker::Unstarted && !g_spawnerRunning)
+      {
+        return spawnerHasEnded;
       }
       worker->pending = &dispatch;
       if (worker->state == Worker::Unstarted)
@@ -3434,6 +3467,16 @@ void dispatch(const std::function<void()> &callback)
   {
     std::rethrow_exception(dispatch.error);
   }
+  if (dispatch.ran)
+  {
+    return nullptr;
+  }
+  if (t_servingDispatch)
+  {
+    return threadIsEnding;
+  }
+  std::lock_guard<std::mutex> lock(g_dispatchMutex);
+  return t_worker.worker->state == Worker::Ended ? workerHasEnded : spawnerHasEnded;
 }
 
 // With the GVL, on the worker, for a callback a handed-back call made (#266): runs it as runDispatch runs one.
@@ -3453,6 +3496,7 @@ void *runNestedWithGvl(void *p)
     InCallbackGuard inCallbackGuard;
     CallbackFrame callbackFrame;
     t_runningDispatch = nested;
+    nested->ran = true;
     (*nested->callback)();
   }
   catch (...)
@@ -3535,28 +3579,28 @@ void *handOffWithoutGvl(void *p)
 // one that released it in withoutGvl takes it back for the call, and skips the
 // call once Ruby has asked that thread to stop, since the Ruby code would raise
 // into director:except, which exits the process. A thread Ruby did not create
-// hands the call to its worker.
-void withGvl(const std::function<void()> &callback)
+// hands the call to its worker. Returns why the callback was skipped, or null
+// if it was not.
+const char *withGvl(const std::function<void()> &callback)
 {
   if (t_deferredKill)
   {
-    return;
+    return threadIsEnding;
   }
   if (ruby_thread_has_gvl_p())
   {
     InCallbackGuard inCallbackGuard;
     CallbackFrame callbackFrame;
     callback();
-    return;
+    return nullptr;
   }
   if (!ruby_native_thread_p())
   {
-    dispatch(callback);
-    return;
+    return dispatch(callback);
   }
   if (t_withoutGvl && t_withoutGvl->unblocked)
   {
-    return;
+    return threadIsEnding;
   }
 
   struct Call
@@ -3585,6 +3629,7 @@ void withGvl(const std::function<void()> &callback)
   {
     std::rethrow_exception(call.error);
   }
+  return nullptr;
 }
 
 // The transport constructors running (#197; quickfix_ruby.rb's KeepsArguments and TransportViews.keep): how many on
@@ -3658,14 +3703,14 @@ public:
     // lock and needs no GVL, so there is no GVL-then-registry order to reason about.
     FIX::Session *session = FIX::Session::lookupSession(sessionID);
     bool acceptorSession = session && session->isAcceptor();
-    withGvl([&]() {
+    needs("onLogon", withGvl([&]() {
       if (acceptorSession)
       {
         m_loggedOn.insert(sessionID);
         pinSelf();
       }
       m_application.onLogon(sessionID);
-    });
+    }));
   }
   void onLogout(const FIX::SessionID &sessionID) override
   {
@@ -3683,25 +3728,61 @@ public:
   }
   void toAdmin(FIX::Message &message, const FIX::SessionID &sessionID) override
   {
-    withGvl([&]() { m_application.toAdmin(message, sessionID); });
+    const char *skipped = withGvl([&]() { m_application.toAdmin(message, sessionID); });
+    if (skipped && isLogon(message))
+    {
+      needs("toAdmin", skipped);
+    }
   }
   void toApp(FIX::Message &message, const FIX::SessionID &sessionID) EXCEPT(FIX::DoNotSend) override
   {
-    withGvl([&]() { m_application.toApp(message, sessionID); });
+    needs("toApp", withGvl([&]() { m_application.toApp(message, sessionID); }));
   }
   void fromAdmin(const FIX::Message &message, const FIX::SessionID &sessionID)
       EXCEPT(FIX::FieldNotFound, FIX::IncorrectDataFormat, FIX::IncorrectTagValue, FIX::RejectLogon) override
   {
-    withGvl([&]() { m_application.fromAdmin(message, sessionID); });
+    const char *skipped = withGvl([&]() { m_application.fromAdmin(message, sessionID); });
+    if (skipped && isLogon(message))
+    {
+      needs("fromAdmin", skipped);
+    }
   }
   void fromApp(const FIX::Message &message, const FIX::SessionID &sessionID)
       EXCEPT(FIX::FieldNotFound, FIX::IncorrectDataFormat, FIX::IncorrectTagValue, FIX::UnsupportedMessageType) override
   {
-    withGvl([&]() { m_application.fromApp(message, sessionID); });
+    needs("fromApp", withGvl([&]() { m_application.fromApp(message, sessionID); }));
   }
 
 private:
   explicit RubyApplication(FIX::Application &application) : m_application(application) {}
+
+  // A callback that was skipped must not count as one that returned (#323). The application decides by its callback
+  // whether a Logon is accepted, what it is sent with, and whether an application message goes out, and an application
+  // message that fromApp has not seen has not arrived. So such a message is neither taken nor sent, and a session is
+  // not on while the application has not been told: the session logs this and disconnects, as when its store fails, and
+  // asks for the message again at its next logon, on a connection with a thread of its own. The other admin messages
+  // go on without the application, so that a transport being stopped still exchanges its Logouts.
+  static void needs(const char *callback, const char *skipped)
+  {
+    if (!skipped)
+    {
+      return;
+    }
+    const std::string reason = std::string(callback) + " was not called: " + skipped;
+    // On stderr as well, once for each thread that has ended: the session's log may be the script's, and skipped too.
+    if ((skipped == workerHasEnded && !std::exchange(t_workerReported, true)) ||
+        (skipped == spawnerHasEnded && !s_spawnerReported.exchange(true)))
+    {
+      fprintf(stderr, "quickfix: %s, so the session is disconnected\n", reason.c_str());
+    }
+    throw FIX::IOException(reason);
+  }
+
+  static bool isLogon(const FIX::Message &message)
+  {
+    FIX::MsgType type;
+    return message.getHeader().getFieldIfSet(type) && type == FIX::MsgType_Logon;
+  }
 
   // #204: root the Ruby application object (the director's self) for as long as an acceptor session it
   // serves is logged on. rb_gc_register_address keeps the address of a VALUE as a GC root; m_self lives in this

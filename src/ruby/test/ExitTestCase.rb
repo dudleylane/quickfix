@@ -109,6 +109,18 @@ class ExitTestCase < Test::Unit::TestCase
 		checkClosing('fiber', 'reactor')
 	end
 
+	# Ruby ends its other threads at exit and waits for each. A transport made meanwhile, in the ensure of such a
+	# thread, gets none of the binding's own: nothing would end that one, and the process never exited (#334).
+	def test_exit_with_a_transport_made_while_ruby_ends_its_threads
+		%w[first second].each do |which|
+			status, output = Dir.mktmpdir { |dir| runChild('LateTransportChild.rb', dir, which) }
+			assert_match(/^last=true$/, output, which)
+			assert_match(/^created=1$/, output, which)
+			assert_match(/^threads=1$/, output, which)
+			assert(status.success?, "#{which}: exit status #{status.inspect}\n#{output}")
+		end
+	end
+
 	def checkTransports(kind, script = 'ExitChild.rb')
 		Dir.mktmpdir do |dir|
 			status, output = runChild(script, dir, TestPorts.free_port.to_s, kind)
