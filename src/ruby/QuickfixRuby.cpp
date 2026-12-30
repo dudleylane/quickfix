@@ -3770,10 +3770,13 @@ private:
     }
     const std::string reason = std::string(callback) + " was not called: " + skipped;
     // On stderr as well, once for each thread that has ended: the session's log may be the script's, and skipped too.
+    // In one write: fprintf hands stderr, which has no buffer, 128 bytes at a time, and another thread's output could
+    // stand in the middle of the line.
     if ((skipped == workerHasEnded && !std::exchange(t_workerReported, true)) ||
         (skipped == spawnerHasEnded && !s_spawnerReported.exchange(true)))
     {
-      fprintf(stderr, "quickfix: %s, so the session is disconnected\n", reason.c_str());
+      const std::string line = "quickfix: " + reason + ", so the session is disconnected\n";
+      fwrite(line.data(), 1, line.size(), stderr);
     }
     throw FIX::IOException(reason);
   }
