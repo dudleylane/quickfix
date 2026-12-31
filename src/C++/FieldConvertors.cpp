@@ -49,6 +49,10 @@ static double_conversion::StringToDoubleConverter g_atod_converter(double_conver
                                                                    std::numeric_limits<double>::quiet_NaN(), "INF",
                                                                    "NAN");
 
+// Without an exponent up to the largest number, which has 309 digits.
+static double_conversion::DoubleToStringConverter
+    g_digits_converter(double_conversion::DoubleToStringConverter::NO_FLAGS, "INF", "NAN", 'e', 0, 309, 0, 0);
+
 double DoubleConvertor::fast_strtod(const char *buffer, int size, int *processed_chars)
 {
     return g_atod_converter.StringToDouble(buffer, size, processed_chars);
@@ -77,6 +81,15 @@ int DoubleConvertor::fast_fixed_dtoa(char *buffer, int size, double value, int s
     }
 
     return builder.position();
+}
+
+// The fewest digits that read back as the same number, and zeros from there to the point.
+std::string DoubleConvertor::all_digits(double value)
+{
+    char buffer[328];
+    double_conversion::StringBuilder builder(buffer, sizeof(buffer));
+    g_digits_converter.ToShortest(value, &builder);
+    return std::string(buffer, builder.position());
 }
 
 } // namespace FIX

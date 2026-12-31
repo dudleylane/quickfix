@@ -27,7 +27,9 @@
 #include "Utility.h"
 #include "config-all.h"
 #include <assert.h>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <iomanip>
 #include <iterator>
 #include <limits>
@@ -351,75 +353,59 @@ private:
 
     static int fast_fixed_dtoa(char *buffer, int size, double value, int significant_digits);
 
+    static std::string all_digits(double value);
+
 public:
     static const int SIGNIFICANT_DIGITS = 15;
     // The longest text: a sign, "0.000", 120 significant digits and a null.
     static const int BUFFFER_SIZE = 128;
 
+    /// Writes up to significant_digits digits, or as many places for a number of 0.0001 or less, so that what a
+    /// calculation leaves over near zero becomes 0. A number with more digits than that in front of the point is
+    /// written in full, never with an exponent, which FIX does not have. Zeros are added up to as many places as
+    /// padding says. Throws FieldConvertError for NaN and infinity.
     static std::string convert(double value, int padding = 0, int significant_digits = SIGNIFICANT_DIGITS)
     {
-        char result[BUFFFER_SIZE];
-        char *end = 0;
+        if (!std::isfinite(value))
+        {
+            throw FieldConvertError(std::isnan(value) ? "NaN is not a number" : "infinity is not a number");
+        }
 
+        char result[BUFFFER_SIZE];
         int size;
         if (value == 0 || value > 0.0001 || value < -0.0001)
         {
             size = fast_dtoa(result, BUFFFER_SIZE, value, significant_digits);
-            if (size == 0)
-            {
-                return std::string();
-            }
-
-            if (padding > 0)
-            {
-                // Not in the buffer, which has no room for just any padding (GHSA-6q76-xjpp-6m8g).
-                std::string padded(result, size);
-                std::size_t point = padded.find('.');
-                if (point == std::string::npos)
-                {
-                    point = padded.size();
-                    padded += '.';
-                }
-                const std::size_t places = padded.size() - point - 1;
-                if (places < static_cast<std::size_t>(padding))
-                {
-                    padded.append(padding - places, '0');
-                }
-                return padded;
-            }
         }
         else
         {
             size = fast_fixed_dtoa(result, BUFFFER_SIZE, value, significant_digits);
-            if (size == 0)
-            {
-                return std::string();
-            }
 
-            // strip trailing 0's
-            end = result + size - 1;
-
-            if (padding > 0)
+            // strip trailing 0's, all of them behind the point: without a digit asked for there is none
+            while (significant_digits > 0 && size > 0 && result[size - 1] == '0')
             {
-                int discard = significant_digits - padding;
-
-                while (end > result && *end == '0' && discard-- > 0)
-                {
-                    --end;
-                    --size;
-                }
-            }
-            else
-            {
-                while (end > result && *end == '0')
-                {
-                    --end;
-                    --size;
-                }
+                --size;
             }
         }
 
-        return std::string(result, size);
+        // It has an exponent if the number has more digits in front of the point than were asked for.
+        std::string text = std::memchr(result, 'e', size) ? all_digits(value) : std::string(result, size);
+        if (padding > 0 && size > 0)
+        {
+            // Not in the buffer, which has no room for just any padding (GHSA-6q76-xjpp-6m8g).
+            std::size_t point = text.find('.');
+            if (point == std::string::npos)
+            {
+                point = text.size();
+                text += '.';
+            }
+            const std::size_t places = text.size() - point - 1;
+            if (places < static_cast<std::size_t>(padding))
+            {
+                text.append(padding - places, '0');
+            }
+        }
+        return text;
     }
 
     static bool convert(const std::string &value, double &result)
