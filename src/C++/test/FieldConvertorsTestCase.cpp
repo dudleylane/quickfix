@@ -20,6 +20,7 @@
 #include "config.h"
 
 #include <Field.h>
+#include <string>
 
 #include "catch_amalgamated.hpp"
 
@@ -596,6 +597,60 @@ TEST_CASE("FieldConvertorsTests")
         CHECK_THROWS_AS(IntConvertor::convert("abc"), FieldConvertError);
         CHECK_THROWS_AS(IntConvertor::convert("123.4"), FieldConvertError);
         CHECK_THROWS_AS(IntConvertor::convert("+200"), FieldConvertError);
+    }
+
+    // GHSA-3h4j-7gf8-gw4w: such a number was read as NaN.
+    SECTION("aNullCharacterIsNoPartOfANumber")
+    {
+        const std::string null(1, '\0');
+        for (const std::string &text :
+             {null, "1.5" + null, "1.5" + null + "x", "1" + null + "5", "-1" + null, "1." + null})
+        {
+            double number = 0;
+            CHECK(!DoubleConvertor::convert(text, number));
+            CHECK_THROWS_AS(DoubleField::valueOf(FieldBase(FIELD::Price, text)), IncorrectDataFormat);
+        }
+    }
+
+    // GHSA-6q76-xjpp-6m8g: the text was put together in 32 bytes.
+    SECTION("aNumberCanBePaddedToAnyNumberOfPlaces")
+    {
+        const auto zeros = [](std::size_t count) { return std::string(count, '0'); };
+        CHECK(DoubleConvertor::convert(1.5, 30) == "1.5" + zeros(29));
+        CHECK(DoubleConvertor::convert(1.5, 31) == "1.5" + zeros(30));
+        CHECK(DoubleConvertor::convert(1.5, 1000) == "1.5" + zeros(999));
+        CHECK(DoubleConvertor::convert(-999999999999999.0, 16) == "-999999999999999." + zeros(16));
+        CHECK(DoubleConvertor::convert(12345678901234.0, 18) == "12345678901234." + zeros(18));
+        DoubleField price(FIELD::Price, 2, 100);
+        CHECK(price.getString() == "2." + zeros(100));
+        price.setValue(0.25, 100);
+        CHECK(price.getString() == "0.25" + zeros(98));
+    }
+
+    SECTION("aNumberCanHaveAsManyDigitsAsItIsAskedFor")
+    {
+        CHECK(DoubleConvertor::convert(DoubleConvertor::convert(-0.00011, 0, 120)) == -0.00011);
+        CHECK(DoubleConvertor::convert(DoubleConvertor::convert(-0.00001, 0, 60)) == -0.00001);
+        const std::string large = DoubleConvertor::convert(-1e300, 0, 120);
+        CHECK(large.starts_with("-1.00000000000000005250476"));
+        CHECK(large.ends_with("e300"));
+        CHECK(DoubleConvertor::convert(0.00001, 0, 0) == "0");
+    }
+
+    // GHSA-6q76-xjpp-6m8g too: the first digit of a year with five of them was written in front of the buffer.
+    SECTION("aTimeThatDoesNotFitItsPlacesIsRefused")
+    {
+        UtcTimeStamp time(23, 59, 59, 31, 12, 9999);
+        CHECK(UtcTimeStampConvertor::convert(time) == "99991231-23:59:59");
+        CHECK(UtcDateConvertor::convert(UtcDate(time)) == "99991231");
+        time += 1;
+        CHECK_THROWS_AS(UtcTimeStampConvertor::convert(time), FieldConvertError);
+        CHECK_THROWS_AS(UtcDateConvertor::convert(UtcDate(time)), FieldConvertError);
+        // Milliseconds where seconds are expected.
+        const UtcTimeStamp milliseconds(static_cast<time_t>(1797724800000));
+        CHECK_THROWS_AS(UtcTimeStampField(FIELD::TransactTime, milliseconds), FieldConvertError);
+        CHECK_THROWS_AS(UtcTimeOnlyConvertor::convert(UtcTimeOnly(100, 0, 0)), FieldConvertError);
+        CHECK_THROWS_AS(UtcTimeOnlyConvertor::convert(UtcTimeOnly(-1, 0, 0)), FieldConvertError);
     }
 
     SECTION("doubleConvertTo")

@@ -148,6 +148,11 @@ template <typename T> inline char *integer_to_string(char *buf, const size_t len
 template <typename T>
 inline char *integer_to_string_padded(char *buf, const size_t len, const T t, const char paddingChar = '0')
 {
+    // The digits are written from the last one on, so one too many would go in front of the buffer.
+    if (t < 0 || number_of_symbols_in(t) > static_cast<int>(len))
+    {
+        throw FieldConvertError(std::to_string(t) + " does not fit into " + std::to_string(len) + " digits");
+    }
     char *p = integer_to_string(buf, len, t);
     while (p > buf)
     {
@@ -348,7 +353,8 @@ private:
 
 public:
     static const int SIGNIFICANT_DIGITS = 15;
-    static const int BUFFFER_SIZE = 32;
+    // The longest text: a sign, "0.000", 120 significant digits and a null.
+    static const int BUFFFER_SIZE = 128;
 
     static std::string convert(double value, int padding = 0, int significant_digits = SIGNIFICANT_DIGITS)
     {
@@ -366,26 +372,20 @@ public:
 
             if (padding > 0)
             {
-                char *point = result;
-                end = result + size - 1;
-                while (*point != '.' && *point != 0)
+                // Not in the buffer, which has no room for just any padding (GHSA-6q76-xjpp-6m8g).
+                std::string padded(result, size);
+                std::size_t point = padded.find('.');
+                if (point == std::string::npos)
                 {
-                    point++;
+                    point = padded.size();
+                    padded += '.';
                 }
-
-                if (*point == 0)
+                const std::size_t places = padded.size() - point - 1;
+                if (places < static_cast<std::size_t>(padding))
                 {
-                    end = point;
-                    *point = '.';
-                    ++size;
+                    padded.append(padding - places, '0');
                 }
-                int needed = padding - (int)(end - point);
-
-                if (needed > 0)
-                {
-                    memset(++end, '0', needed);
-                    size += needed;
-                }
+                return padded;
             }
         }
         else
@@ -403,7 +403,7 @@ public:
             {
                 int discard = significant_digits - padding;
 
-                while ((*end == '0') && (discard-- > 0))
+                while (end > result && *end == '0' && discard-- > 0)
                 {
                     --end;
                     --size;
@@ -411,7 +411,7 @@ public:
             }
             else
             {
-                while (*end == '0')
+                while (end > result && *end == '0')
                 {
                     --end;
                     --size;
@@ -453,7 +453,8 @@ public:
                 ;
         }
 
-        if (*i || !haveDigit)
+        // A null character within the value is no end of it (GHSA-3h4j-7gf8-gw4w).
+        if (i != value.c_str() + value.size() || !haveDigit)
         {
             return false;
         }

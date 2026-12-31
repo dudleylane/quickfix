@@ -387,6 +387,18 @@ TEST_CASE("DataDictionaryTests")
             CHECK_THROWS_AS(object.validate(message), IncorrectDataFormat);
         }
 
+        SECTION("checkValidFormat_Price_NullCharacter")
+        {
+            object.addMsgField(MsgType_TestRequest, FIELD::TestReqID);
+            object.addFieldType(FIELD::TestReqID, TYPE::Price);
+
+            FIX40::TestRequest message;
+            message.setField(TestReqID("1.5"));
+            CHECK_NOTHROW(object.validate(message));
+            message.setField(TestReqID(std::string("1.5\0", 4)));
+            CHECK_THROWS_AS(object.validate(message), IncorrectDataFormat);
+        }
+
         SECTION("checkValidFormat_Char_Exception")
         {
             object.addMsgField(MsgType_TestRequest, FIELD::TestReqID);
