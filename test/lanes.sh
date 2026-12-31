@@ -174,8 +174,8 @@ run_part() {
         esac
         ;;
     acceptance)
-        # The at-driven Ruby runner, about 3 minutes for the 478 definitions. Until 2026-11-22 it ran only on pull
-        # requests and manual runs, which left most commits on master without it: changes land here as direct pushes.
+        # The at-driven Ruby runner, about 3 minutes for the 486 definitions. Until 2026-11-22 it ran only on pull
+        # requests and manual runs, which left most commits on master without it: changes landed as direct pushes then.
         # Under the sanitizers, runat.sh fails if at exits non-zero -- a LeakSanitizer or ThreadSanitizer report (#84).
         own_test
         ./isolate.sh ./runat.sh 54321

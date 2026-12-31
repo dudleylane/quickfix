@@ -2442,20 +2442,20 @@ TEST_CASE_METHOD(acceptorFixture, "AcceptorSessionTestCase")
         CHECK(3 == object->getExpectedTargetNum());
         CHECK(0 == toReject);
 
-        // No MsgSeqNum
-        FIX42::SequenceReset sequenceReset = createSequenceReset("ISLD", "TW", 0, 3);
-        sequenceReset.getHeader().removeField(34);
-        // Fiels 34 is a required field in the header. So validation does not pass.
-        object->next(sequenceReset, now);
-        CHECK(2 == fromSequenceReset);
-        CHECK(3 == object->getExpectedTargetNum());
-        CHECK(1 == toReject);
-
         // NewSeqNo is less
         object->next(createSequenceReset("ISLD", "TW", 0, 2), now);
         CHECK(3 == fromSequenceReset);
         CHECK(3 == object->getExpectedTargetNum());
-        CHECK(2 == toReject);
+        CHECK(1 == toReject);
+
+        // No MsgSeqNum. Its value is ignored here, but a message that has none ends the session, like any other (#394).
+        FIX42::SequenceReset sequenceReset = createSequenceReset("ISLD", "TW", 0, 9);
+        sequenceReset.getHeader().removeField(34);
+        object->next(sequenceReset, now);
+        CHECK(3 == fromSequenceReset);
+        CHECK(3 == object->getExpectedTargetNum());
+        CHECK(1 == toReject);
+        CHECK(1 == toLogout);
     }
 
     SECTION("nextGapFill")
@@ -5083,4 +5083,114 @@ TEST_CASE("MessageWithoutATypeTests")
     REQUIRE(responder.wire().size() == 1);
     CHECK(responder.wire()[0].find("\001112=TWO\001") != std::string::npos);
     CHECK(session.getExpectedTargetNum() == 3);
+}
+
+// A message without a MsgSeqNum (34), or with one that is no number, can be neither counted nor rejected. FIX asks for
+// a Logout that ends the connection (#394).
+TEST_CASE("MessageWithoutANumberTests")
+{
+    struct : public NullApplication
+    {
+        void fromAdmin(const Message &message, const SessionID &)
+            EXCEPT(FieldNotFound, IncorrectDataFormat, IncorrectTagValue, RejectLogon)
+        {
+            received += message.getHeader().getField(FIELD::MsgType) + " ";
+        }
+        void fromApp(const Message &message, const SessionID &)
+            EXCEPT(FieldNotFound, IncorrectDataFormat, IncorrectTagValue, UnsupportedMessageType)
+        {
+            received += message.getHeader().getField(FIELD::MsgType) + " ";
+        }
+        std::string received;
+    } application;
+    const UtcTimeStamp now = UtcTimeStamp::now();
+    const SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("TW"), TargetCompID("ISLD"));
+    const TimeRange always(UtcTimeOnly(0, 0, 0), UtcTimeOnly(0, 0, 0));
+    DataDictionaryProvider dictionary;
+    dictionary.addTransportDataDictionary(sessionID.getBeginString(), FIX::TestSettings::pathForSpec("FIX42"));
+    MemoryStoreFactory stores;
+
+    // What a session with this heartbeat interval, 0 for an acceptor's, does with a message: what it sends, whether it
+    // names the reason in its log and ends the connection, the number it expects next, and what the application gets.
+    auto outcome = [&](Message message, const char *number, const DataDictionaryProvider &provider, int heartBtInt,
+                       bool afterALogon) -> std::string
+    {
+        const std::string reason = number ? "MsgSeqNum is not a number" : "MsgSeqNum missing";
+        RecordingLogs logs;
+        RecordingResponder responder;
+        Session session([&now] { return now; }, application, stores, sessionID, provider, always, heartBtInt, &logs,
+                        true);
+        session.setResponder(&responder);
+        if (heartBtInt)
+        {
+            session.next(now);
+        }
+        if (afterALogon)
+        {
+            session.next(createLogon("ISLD", "TW", 1), now);
+        }
+        const bool loggedOn = session.isLoggedOn();
+        const std::size_t sentBefore = responder.wire().size();
+        application.received.clear();
+
+        if (number)
+        {
+            message.getHeader().setField(FIELD::MsgSeqNum, number);
+        }
+        else
+        {
+            message.getHeader().removeField(FIELD::MsgSeqNum);
+        }
+        session.next(message, now);
+
+        std::string result = loggedOn ? "logged on, " : "not logged on, ";
+        const std::vector<std::string> wire = responder.wire();
+        for (std::size_t i = sentBefore; i < wire.size(); ++i)
+        {
+            const Message sent(wire[i], false);
+            result += "sends " + sent.getHeader().getField(FIELD::MsgType);
+            result += sent.isSetField(FIELD::Text) ? " \"" + sent.getField(FIELD::Text) + "\", " : ", ";
+        }
+        result += logs.holds("FIX.4.2:TW->ISLD event " + reason) ? "says why, " : "";
+        result += logs.holds("FIX.4.2:TW->ISLD event Disconnecting") ? "disconnects, " : "";
+        return result + "expects " + std::to_string(session.getExpectedTargetNum()) +
+               (application.received.empty() ? "" : ", passes on " + application.received);
+    };
+
+    const std::vector<Message> messages = {createHeartbeat("ISLD", "TW", 2),
+                                           createTestRequest("ISLD", "TW", 2, "ONE"),
+                                           createResendRequest("ISLD", "TW", 2, 1, 0),
+                                           createReject("ISLD", "TW", 2, 1),
+                                           createSequenceReset("ISLD", "TW", 2, 9),
+                                           createLogout("ISLD", "TW", 2),
+                                           createLogon("ISLD", "TW", 2),
+                                           createNewOrderSingle("ISLD", "TW", 2)};
+
+    SECTION("endsTheConnectionWithALogout")
+    {
+        for (const Message &message : messages)
+        {
+            for (const DataDictionaryProvider &provider : {dictionary, DataDictionaryProvider()})
+            {
+                INFO("type " << message.getHeader().getField(FIELD::MsgType));
+                CHECK(outcome(message, nullptr, provider, 0, true) ==
+                      "logged on, sends 5 \"MsgSeqNum missing\", says why, disconnects, expects 2");
+                CHECK(outcome(message, "abc", provider, 0, true) ==
+                      "logged on, sends 5 \"MsgSeqNum is not a number\", says why, disconnects, expects 2");
+            }
+        }
+    }
+
+    SECTION("sendsNothingToWhoHasNotLoggedOn")
+    {
+        const std::string silently = "not logged on, says why, disconnects, expects 1";
+        for (const DataDictionaryProvider &provider : {dictionary, DataDictionaryProvider()})
+        {
+            // An acceptor's first message, and what an initiator gets for its own Logon: an answer or a refusal.
+            CHECK(outcome(createLogon("ISLD", "TW", 1), nullptr, provider, 0, false) == silently);
+            CHECK(outcome(createLogon("ISLD", "TW", 1), "abc", provider, 0, false) == silently);
+            CHECK(outcome(createLogon("ISLD", "TW", 1), nullptr, provider, 30, false) == silently);
+            CHECK(outcome(createLogout("ISLD", "TW", 1), nullptr, provider, 30, false) == silently);
+        }
+    }
 }
