@@ -31,13 +31,31 @@ jobs:
     # timings. waitidle.sh logs what it waits for once a minute, so a run that waits here for hours shows why; a day
     # without an idle machine fails the run. QuantLib's CI is the exception: a run starts beside it and shares the
     # machine with it, and only the pt job's wait holds for it.
+    #
+    # After a push it first asks whether a pull request's run has tested the same files. If so, it waits for nothing,
+    # and the other jobs are skipped (#398).
     name: Wait for an idle machine
     runs-on: [self-hosted, Linux, X64, quickfix-dev]
     timeout-minutes: 1440
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      tested: ${{ steps.tested.outputs.run }}
     steps:
       - uses: actions/checkout@v6
 
+      - name: Ask whether a pull request's run has tested these files
+        id: tested
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: test/alreadytested.py
+
       - name: Wait for other projects to finish
+        if: steps.tested.outputs.run == ''
         env:
           # Its runners' jobs, and the CPU time they use, do not hold a run. Its benchmarks, and its builds outside
           # those runners, still do.
@@ -47,6 +65,7 @@ jobs:
   build:
     name: Build + tests (${{ matrix.configuration }})
     needs: idle
+    if: needs.idle.outputs.tested == ''
     runs-on: [self-hosted, Linux, X64, quickfix-dev]
     # A hang in a step without a cap of its own would hold the runner until
     # GitHub's 6-hour limit, as pt's did in run 42714203006 (#186). In the 38
@@ -547,6 +566,7 @@ jobs:
     # this job's own.
     name: ${{ matrix.sanitizer }}
     needs: idle
+    if: needs.idle.outputs.tested == ''
     runs-on: [self-hosted, Linux, X64, quickfix-dev]
     # As in the build job, room for builds beside QuantLib's CI and a lane that
     # runs out of time. In the same 38 runs ASan + UBSan took at most 39.1

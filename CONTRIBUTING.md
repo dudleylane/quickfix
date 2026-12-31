@@ -260,6 +260,11 @@ the no-SSL and TBB-allocator builds; `ut` under ASan + UBSan and under TSan; and
 compares this commit's `pt` with the base's (`-f pt_base=<full SHA>` for a manual run; otherwise
 the previous commit).
 
+The push that merges a pull request from a branch of this repository tests nothing again if the pull request's run
+has tested the very files that are on `master` then (#398). The first job asks GitHub for that run
+(`test/alreadytested.py`) and names it, and the other jobs are skipped. Everything runs if `master` got something in the
+meantime that the branch lacks, after a direct push, and whenever the question fails.
+
 The self-hosted runners share one machine with other repositories' runners and with their
 benchmarks. A run therefore starts with a job that waits until the machine is idle of them
 (`test/waitidle.sh`): no runner serving another repository is running a job, and under one core
