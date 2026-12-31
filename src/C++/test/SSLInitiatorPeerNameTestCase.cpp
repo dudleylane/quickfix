@@ -18,6 +18,7 @@
 #include <arpa/inet.h>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <memory>
@@ -26,9 +27,9 @@
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 #include <sstream>
+#include <stdexcept>
 #include <sys/socket.h>
 #include <thread>
-#include <unistd.h>
 
 using namespace FIX;
 
@@ -149,8 +150,7 @@ Certificate certificate(const std::string &leaf)
 class RevocationList
 {
 public:
-    explicit RevocationList(const std::string &revoked)
-        : m_folder(std::filesystem::temp_directory_path() / ("quickfix-crl-" + std::to_string(::getpid())))
+    explicit RevocationList(const std::string &revoked) : m_folder(newFolder())
     {
         const Certificate ca = certificate("certs/cacert.pem");
         const Certificate leaf = certificate(revoked);
@@ -175,7 +175,6 @@ public:
 
         char name[16];
         std::snprintf(name, sizeof(name), "%08lx.r0", X509_NAME_hash(X509_get_subject_name(ca.get())));
-        std::filesystem::create_directories(m_folder);
         m_file = m_folder / name;
         Bio written(BIO_new_file(m_file.c_str(), "w"));
         REQUIRE((written && PEM_write_bio_X509_CRL(written.get(), crl.get()) == 1));
@@ -191,6 +190,18 @@ public:
     std::string asDirectory() const { return "CertificateRevocationListDirectory=" + m_folder.string() + "\n"; }
 
 private:
+    // Not named after the process ID: under test/isolate.sh every ut has the same one, and two of them at a time took
+    // each other's list (#308 was the same mistake).
+    static std::string newFolder()
+    {
+        std::string name = (std::filesystem::temp_directory_path() / "quickfix-ut-crl-XXXXXX").string();
+        if (!::mkdtemp(name.data()))
+        {
+            throw std::runtime_error("cannot make " + name);
+        }
+        return name;
+    }
+
     std::filesystem::path m_folder;
     std::filesystem::path m_file;
 };
