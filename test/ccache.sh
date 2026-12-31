@@ -36,7 +36,11 @@ env)
     # last time: it misses a new one that is found earlier, and a __has_include with another answer, as Utility.h's.
     echo "CCACHE_NODIRECT=1"
     case ${GITHUB_EVENT_NAME:-} in
-    pull_request) echo "CCACHE_READONLY=1" ;;     # a push to master never uses what a pull request's run compiled
+    pull_request)
+        # A push to master never uses what a pull request from another repository compiled. Whoever has a branch in this
+        # one can push, too, and the push after the merge needs just what was compiled for it (#397).
+        [ "${PULL_REQUEST_FROM:-}" = "$GITHUB_REPOSITORY" ] || echo "CCACHE_READONLY=1"
+        ;;
     workflow_dispatch) echo "CCACHE_RECACHE=1" ;; # a run started by hand compiles everything again
     esac
     ;;
