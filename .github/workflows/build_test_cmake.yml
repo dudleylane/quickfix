@@ -79,6 +79,8 @@ jobs:
         # CMake compiles through ccache from here on, with one cache for the
         # four runners (test/ccache.sh, #389).
         shell: bash
+        env:
+          PULL_REQUEST_FROM: ${{ github.event.pull_request.head.repo.full_name }}
         run: test/ccache.sh env >> "$GITHUB_ENV"
 
       - name: Check the SWIG wrappers are current
@@ -578,6 +580,8 @@ jobs:
       - name: Keep what is compiled for the next runs
         # As in the build job (test/ccache.sh, #389).
         shell: bash
+        env:
+          PULL_REQUEST_FROM: ${{ github.event.pull_request.head.repo.full_name }}
         run: test/ccache.sh env >> "$GITHUB_ENV"
 
       - name: Configure
