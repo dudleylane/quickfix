@@ -1,3 +1,146 @@
+dudleylane-quickfix 5.2.0
+-------------------------
+
+Upgrade and build your programs again if they take prices, quantities or other decimal numbers from
+messages: a counterparty could send one that passed the engine's checks and read as NaN. Upgrade if
+a session of yours sets PreserveMessageFieldsOrder=Y or ValidateLengthAndChecksum=N: one message
+from its counterparty could end the whole process. Upgrade too if an SSL initiator of yours sets a
+certificate revocation list, because it ignored the list. None of these settings is a default.
+
+The soname stays libdudleylane-quickfix.so.5 and no class changed its layout, so a program built
+against 5.0.0 or 5.1.0 runs with the new library. Build it again all the same: the code that reads
+and writes decimal numbers is in the headers, and the new library alone does not fix it
+(GHSA-3h4j-7gf8-gw4w, GHSA-6q76-xjpp-6m8g).
+
+Security. Five advisories are published with this release. Each says who is affected and what helps
+until you can upgrade. Every release through 5.1.0 has these defects. A build with the fixes has
+DUDLEYLANE_QUICKFIX_VERSION >= 50200.
+
+- GHSA-8c8f-5pv2-84fc (high): with PreserveMessageFieldsOrder=Y, a ResendRequest, or a Logon with
+  NextExpectedMsgSeqNum, could end the whole process. On FIXT 1.1 any that covered an
+  administrative message did, and on FIX 4.x one that covered a type the data dictionary does not
+  define. A counterparty that only asked for messages it had missed did it too.
+- GHSA-xhr2-c7x2-r9r8 (high): with ValidateLengthAndChecksum=N, a message without a MsgType ended
+  the whole process. It is now logged and ignored, as with the default setting.
+- GHSA-g559-mvc8-295g (medium): SSLSocketInitiator and ThreadedSSLSocketInitiator ignored
+  CertificateRevocationListFile and CertificateRevocationListDirectory. They logged on with a
+  server whose certificate its CA had revoked.
+- GHSA-3h4j-7gf8-gw4w (medium): a price, quantity or other decimal number with a null character in
+  it passed the checks and was read as NaN. Every comparison with NaN is false, so a limit check in
+  an application could let it through. Such a number is now rejected as malformed.
+- GHSA-6q76-xjpp-6m8g (medium): a number that an application padded to 16 or more decimal places
+  could be written beyond a buffer on the stack, for instance when it repeated its counterparty's
+  quantity with 18 places. A padding can now have any length. A year of more than four digits,
+  which only the application itself can make, was written in front of its buffer and could end the
+  process too; such a time is now refused.
+
+INCOMPATIBLE:
+
+- A time or date whose year has not four digits throws FieldConvertError. It was sent as a wrong
+  date, for instance when a program gave milliseconds where seconds are expected
+  (GHSA-6q76-xjpp-6m8g).
+- An SSL initiator with CertificateRevocationListFile or CertificateRevocationListDirectory now
+  needs a list that has not expired from every CA of its server's chain, as an acceptor does for
+  its clients. Without one it refuses the server. If your acceptor and your initiator share their
+  settings, add the lists of your servers' CAs, or give each its own settings
+  (GHSA-g559-mvc8-295g).
+- C++: one of FIX's own exceptions that a session does not expect, from the engine or from a
+  callback, no longer ends the process. The session's log says "Unexpected error" with the reason,
+  the connection is ended and the message is not counted, so the counterparty is asked for it
+  again. If your program relied on ending there, look for that line, or end it in the callback
+  yourself. Other exceptions from a C++ callback still end the process, and so does whatever a
+  Python, Ruby or Java callback lets out (#360, #364).
+- An initiator gives up an attempt to connect after LogonTimeout seconds, 10 by default. It used to
+  wait until the kernel gave up on a host that did not answer, more than two minutes on Linux, and
+  tried no other host before that. If connections of yours take longer than LogonTimeout to be
+  made, raise it. The log says "Timed out waiting for the connection" (#370).
+- A CertificateVerifyLevel other than 0, 1 or 2, an HttpAcceptPort outside 1 to 65535 and a
+  TimestampPrecision outside 0 to 9 are refused at the start. They were taken without a word: such
+  a level left an acceptor asking no client for a certificate, as 0 does, the control panel
+  listened on the port modulo 65536, and the precision was ignored (#367).
+- A session whose StartTime equals its EndTime resets its sequence numbers at that time. It did so
+  at 00:00 whatever the time was. For a reset at 00:00 set both to 00:00:00 (#371).
+- A message received moves the number expected on only if it is the one expected. A number that an
+  application sets in a callback with setNextTargetMsgSeqNum() therefore stays what it set. Until
+  now the message that the callback was for was added to it, so a program that allowed for that has
+  to stop doing so (#384).
+
+Fixed, in the engine:
+
+- A stored message that is lost or damaged no longer leaves a ResendRequest unanswered. The
+  messages that can be read are resent, the numbers of the others are filled as a gap, and the
+  event log names them. A power loss can leave a FileStore like that without FileStoreSync=Y
+  (#317).
+- A resend asked for from 0 is answered like one from 1. With a FileStore or PersistMessages=N, the
+  answer was a gap fill with a missing or wrong MsgSeqNum (#349).
+- SocketAcceptor and SSLSocketAcceptor handle a message that arrives in one read with the Logon at
+  once. It waited until the counterparty sent something else (#304).
+- When an acceptor drops a new connection because of its first message, the log now always says
+  why, with the message. SocketAcceptor and SSLSocketAcceptor say so in the session's log when the
+  message is not a Logon (#307), and ThreadedSocketAcceptor and ThreadedSSLSocketAcceptor in the
+  acceptor's log when the session it names belongs to another port or transport (#325).
+- With PreserveMessageFieldsOrder=Y, the fields of a message type that the data dictionary does not
+  define are sorted by tag, and a session whose dictionary lacks BusinessMessageReject now sends
+  it.
+- A FIX 4.0 session with UseDataDictionary=Y no longer rejects a message whose AdvId, AdvRefID,
+  ExecID, ExecRefID, IOIid, IOIRefID, AllocID or RefAllocID is above 2,147,483,647. FIX40.xml calls
+  these fields CHAR now, as FIX41.xml does, so letters pass too. If you use your own copy of
+  FIX40.xml, change these eight there (#346).
+- A database log that cannot write its rows says so on stderr, with the server's reason: the first
+  at once, then at most one line a minute with the number lost, and one line when it writes again.
+  Such rows were lost without a word, for instance when a PostgreSQL role lacked the grant on the
+  sequences (#321).
+- PostgreSQL and ODBC stores and logs: a query that the server refuses no longer costs a new
+  connection, 5 to 8 ms each on the thread that logs or stores. The connection is remade only when
+  it is lost. A program that uses OdbcQuery or PostgreSQLQuery itself has to be built again to get
+  this (#322).
+- MySQL, PostgreSQL and ODBC stores: a reset that fails keeps the stored messages as well as the
+  numbers. It could lose the messages and keep the numbers (#324).
+- An initiator with HostSelectionPolicy=PRIORITY fails over from a host that does not answer
+  (#369). It returned to its first host whenever HostSelectionPolicyPriorityStartOverInterval (120
+  s by default) had passed since its last attempt to connect, even if that attempt had failed. A
+  silent host takes longer than that, so the session never tried its second host. The same happened
+  if ReconnectInterval or LogonTimeout was not shorter than the interval. An attempt that leads to
+  no logon is now followed by one at the next host, and the interval decides only after a logon, or
+  after a time without attempts.
+- The HTTP control panel's pages arrive whole. A page that did not fit the socket's buffer was cut
+  short without a word, for instance after 274 of 1,500 sessions with a LAN's packet size. Each
+  reply now states its Content-Length, and a request over 2,048 bytes gets one 400 reply, no longer
+  two (#345).
+- The examples tradeclient and ordermatch no longer flood their output after the end of stdin, or
+  tradeclient after a word typed for a number (#320).
+- MySQLConnection.h and PostgreSQLConnection.h can each be included first in a program (#350).
+- TimeRange::isInRange() and isInSameRange() are right for a LocalTimeStamp when the range is in
+  UTC (#371).
+- A Logout or a Reject that arrives while messages before it are missing no longer takes the place
+  of the first of them. That message was never asked for again, or was dropped as a duplicate when
+  it was resent, and the application never got it (#384).
+- A session that is reset in a callback, by reset() or by disconnect() with ResetOnDisconnect=Y,
+  expects 1 next. It counted the message that the callback was for on top of the reset, and on a
+  threaded transport it refused the counterparty's next Logon (#381).
+- SocketInitiator and SSLSocketInitiator: a Logon that arrives behind a garbled message no longer
+  logs the session on over the connection that was dropped for it (#351).
+- LogoutTimeout ends a logout that is not answered whatever the heartbeat interval is. With
+  HeartBtInt=0, or an interval shorter than LogoutTimeout, such a session stayed logged on until
+  the end of its time. A session sends no heartbeats of its own after its Logout (#352).
+- A session that its application disconnects while its Logout is being sent no longer loses its
+  next connection too, after LogoutTimeout. This happened on the threaded transports (#376).
+- The build works with ccache: it no longer scans the sources for C++ modules, of which there are
+  none (#389).
+
+Fixed, in the Python, Ruby and Java bindings:
+
+- Ruby: a message whose callback could not run is not counted. Its session disconnects, and gets
+  the message again at the next logon. A Logon that fromAdmin was not asked about is refused
+  (#323).
+- Ruby: a script that makes its first transport while Ruby is ending its threads exits. It used to
+  hang (#334).
+
+Fixed, in the documentation:
+
+- Log.h, MessageStore.h and application.html say that a session calls its log and its message store
+  with its locks held, and what a log or store of your own must therefore not do (#327).
+
 dudleylane-quickfix 5.1.0
 -------------------------
 
