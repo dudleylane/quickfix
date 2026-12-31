@@ -237,6 +237,13 @@ void SSLSocketInitiator::onInitialize(const SessionSettings &s) EXCEPT(RuntimeEr
         throw RuntimeError(errStr);
     }
 
+    loadCRLInfo(m_ctx, s, getLog(), errStr);
+    if (!errStr.empty())
+    {
+        ssl_term();
+        throw RuntimeError(errStr);
+    }
+
     m_sslInit = true;
 }
 

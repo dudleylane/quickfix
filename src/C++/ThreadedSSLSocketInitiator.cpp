@@ -239,6 +239,13 @@ void ThreadedSSLSocketInitiator::onInitialize(const SessionSettings &s) EXCEPT(R
         throw RuntimeError(errStr);
     }
 
+    loadCRLInfo(m_ctx, m_settings, getLog(), errStr);
+    if (!errStr.empty())
+    {
+        ssl_term();
+        throw RuntimeError(errStr);
+    }
+
     m_sslInit = true;
 }
 

@@ -1826,6 +1826,30 @@ AppDataDictionary.FIX.4.4=FIX44.xml
 
           <td></td>
         </tr>
+        <tr align="left" valign="middle">
+          <td><b>CertificateRevocationListFile</b></td>
+
+          <td>A file with the Certificate Revocation Lists (CRL) of the Certification
+          Authorities (CAs) of your counterparties, in PEM format. An acceptor refuses a client, and an
+          initiator a server, whose certificate its CA's list names. Once this or
+          CertificateRevocationListDirectory is set, a list is needed, and must not have expired, from every CA of
+          a counterparty's chain: without one, the counterparty is refused. The file is read at start.</td>
+
+          <td></td>
+
+          <td></td>
+        </tr>
+        <tr align="left" valign="middle">
+          <td><b>CertificateRevocationListDirectory</b></td>
+
+          <td>A directory with these lists, each in a file named as <code>openssl rehash</code>
+          names it, by the hash of its CA's name. They are read when they are needed, and a newer list is used as
+          soon as it is there.</td>
+
+          <td></td>
+
+          <td></td>
+        </tr>
          <tr align="center" valign="middle">
           <td colspan="4" bgcolor="#BBBBBB"><h3>ACCEPTOR</h3></td>
         </tr>
@@ -1863,27 +1887,6 @@ AppDataDictionary.FIX.4.4=FIX44.xml
           value is an error at start.</td>
 
           <td>0 1 2</td>
-
-          <td></td>
-        </tr>
-        <tr align="left" valign="middle">
-          <td><b>CertificateRevocationListFile</b></td>
-
-          <td>This directive sets the all-in-one file where you can assemble the
-          Certificate Revocation Lists (CRL) of Certification Authorities (CA) whose
-          clients you deal with.</td>
-
-          <td></td>
-
-          <td></td>
-        </tr>
-        <tr align="left" valign="middle">
-          <td><b>CertificateRevocationListDirectory</b></td>
-
-          <td>This directive sets the directory where you keep the Certificate Revocation
-          Lists (CRL) of Certification Authorities (CAs) whose clients you deal with.</td>
-
-          <td></td>
 
           <td></td>
         </tr>
