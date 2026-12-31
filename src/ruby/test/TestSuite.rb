@@ -1,37 +1,46 @@
 require 'test/unit'
-require 'test/TestPortsTestCase'
-require 'test/DataDictionaryTestCase'
-require 'test/DictionaryTestCase'
-require 'test/FieldBaseTestCase'
-require 'test/MessageStoreTestCase'
-require 'test/MessageTestCase'
-require 'test/SessionSettingsTestCase'
-require 'test/SessionIDTestCase'
-require 'test/ViewTestCase'
-require 'test/EndedViewTestCase'
-require 'test/CallbackViewTestCase'
-require 'test/TransportViewTestCase'
-require 'test/SignalTrapTestCase'
-require 'test/ExceptionTestCase'
-require 'test/ExceptionLeakTestCase'
-require 'test/TransportTestCase'
-require 'test/ExitTestCase'
-require 'test/ForkTestCase'
-require 'test/StopTestCase'
-require 'test/StartStopTestCase'
-require 'test/CloseTestCase'
-require 'test/GvlSkipTestCase'
-require 'test/HeldMutexTestCase'
-require 'test/DispatchedCallTestCase'
-require 'test/CallbackThreadTestCase'
-require 'test/SkippedCallbackTestCase'
-require 'test/CallbackErrorTestCase'
-require 'test/ReentrantCallbackTestCase'
-require 'test/KillTestCase'
-require 'test/TransportGcTestCase'
-require 'test/RunningTestCase'
-require 'test/AppGcTestCase'
-require 'test/SynchronizedApplicationTestCase'
-require 'test/ScriptLogFactoryTestCase'
-require 'test/RubyLogFactoryDeleteTestCase'
-require 'test/MnThreadsTestCase'
+
+# With SHARE=2/3 every third of these files, from the second on: test/lanes.sh divides the suite that way (#392).
+share, shares = ENV.fetch('SHARE', '1/1').split('/').map { |number| Integer(number) }
+raise "no such share: #{ENV['SHARE']}" unless share.between?(1, shares)
+
+%w[
+  TestPortsTestCase
+  DataDictionaryTestCase
+  DictionaryTestCase
+  FieldBaseTestCase
+  MessageStoreTestCase
+  MessageTestCase
+  SessionSettingsTestCase
+  SessionIDTestCase
+  ViewTestCase
+  EndedViewTestCase
+  CallbackViewTestCase
+  TransportViewTestCase
+  SignalTrapTestCase
+  ExceptionTestCase
+  ExceptionLeakTestCase
+  TransportTestCase
+  ExitTestCase
+  ForkTestCase
+  StopTestCase
+  StartStopTestCase
+  CloseTestCase
+  GvlSkipTestCase
+  HeldMutexTestCase
+  DispatchedCallTestCase
+  CallbackThreadTestCase
+  SkippedCallbackTestCase
+  CallbackErrorTestCase
+  ReentrantCallbackTestCase
+  KillTestCase
+  TransportGcTestCase
+  RunningTestCase
+  AppGcTestCase
+  SynchronizedApplicationTestCase
+  ScriptLogFactoryTestCase
+  RubyLogFactoryDeleteTestCase
+  MnThreadsTestCase
+].each_with_index do |name, i|
+  require "test/#{name}" if i % shares == share - 1
+end

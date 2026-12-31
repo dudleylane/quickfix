@@ -467,23 +467,23 @@ jobs:
         run: test/ccache.sh report
 
       - name: Run the suites side by side
-        # Every suite the builds above made, each in a lane of its own
-        # (test/lanes.sh, #297). They mostly wait -- on timers, heartbeats,
-        # reconnect intervals and the acceptance harness -- rather than compute,
-        # so side by side they take about as long as the longest of them, where
-        # one after another they took about 67 of Debug's 80 minutes. Every lane
+        # Every suite the builds above made, each in a lane of its own, or in
+        # several (test/lanes.sh, #297, #392). They mostly wait -- on timers,
+        # heartbeats, reconnect intervals and the acceptance harness -- rather
+        # than compute: in run 52839296056, before the long ones were divided,
+        # Debug's lanes took 15.5 minutes and 9.5 of processor time. Every lane
         # but the database runs through isolate.sh, with its own loopback and
         # process table: the jobs and their lanes run side by side, the tests
         # bind fixed ports -- ut 5000 and up, acceptance 54321 -- and runat.sh
-        # begins with killall. Each ut runs from a directory of its own and
-        # fails on a skipped test. A lane has 40 minutes: one that runs out is a
-        # hang to find, like a job cancelled at its limit.
+        # begins with killall. ut and the acceptance runs have a directory for
+        # each lane, and ut fails on a skipped test. A lane has 40 minutes: one
+        # that runs out is a hang to find, like a job cancelled at its limit.
         #
-        # Debug: ut; the three bindings' suites; ut against the databases; the
-        # acceptance suite, then the client definitions, then a subset of the
-        # suite through the Python and Ruby bindings, which share test/'s files;
-        # the examples; ut without SSL. Release: ut; the Python suite; the
-        # acceptance suite, then the client definitions; ut on the TBB
+        # Debug: ut; the three bindings' suites; ut with the database backends,
+        # its database cases against the servers; the acceptance suite, the
+        # client definitions, and a subset of the suite through the Python and
+        # Ruby bindings; the examples; ut without SSL. Release: ut; the Python
+        # suite; the acceptance suite and the client definitions; ut on the TBB
         # allocator. The lanes run if the main build succeeded, whatever became
         # of the builds since: a lane that needs a failed one fails by name, and
         # the others still run.
@@ -492,9 +492,14 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.configuration }}" = Debug ]; then
-            test/lanes.sh ut ruby python java database acceptance+clients+bindings-acceptance examples ut-nossl
+            test/lanes.sh ut:7 ruby:3 python java ut-db:7 database acceptance clients bindings-acceptance examples \
+              ut-nossl:7
+          elif [ "${{ github.event_name }}" = push ]; then
+            test/lanes.sh ut:7 python acceptance clients ut-tbb:7
           else
-            test/lanes.sh ut python acceptance+clients ut-tbb
+            # In one process, which alone sees what a test case leaves behind for
+            # a distant one. That takes 12 minutes, so not on every push.
+            test/lanes.sh ut python acceptance clients ut-tbb:7
           fi
 
       - name: Stop the MySQL server
@@ -599,17 +604,17 @@ jobs:
         # As in the build job (test/lanes.sh, #297): ut; under ASan + UBSan the
         # three bindings' suites, with the sanitizer runtime preloaded into
         # their interpreters (#116); and the acceptance suite on the reactor
-        # transport, then on the threaded one, which share test/'s files. TSan
-        # builds no bindings: in an uninstrumented interpreter it would report
-        # the interpreter's own synchronization.
+        # and on the threaded transport. TSan builds no bindings: in an
+        # uninstrumented interpreter it would report the interpreter's own
+        # synchronization.
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 50
         shell: bash
         run: |
           if [ "${{ matrix.bindings }}" = ON ]; then
-            test/lanes.sh ut bindings-asan acceptance+acceptance-threaded
+            test/lanes.sh ut:7 ruby-asan:3 python-asan java-asan acceptance acceptance-threaded
           else
-            test/lanes.sh ut acceptance+acceptance-threaded
+            test/lanes.sh ut:7 acceptance acceptance-threaded
           fi
 
   pt:

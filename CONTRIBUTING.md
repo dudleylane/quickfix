@@ -269,11 +269,12 @@ share the machine; QuantLib's benchmarks, and its builds outside those runners, 
 Such a run can wait for hours, and logs once a minute what it is waiting for; a day without an
 idle machine fails it. Its jobs then run side by
 side, one per registered runner, and each job runs its suites side by side too, once its builds are
-done one after another (`test/lanes.sh`, #297): the suites mostly wait on timers and the acceptance
-harness rather than compute. Every suite that binds a port runs through `test/isolate.sh`, in
-its own user, network and PID namespaces, so the fixed ports and `runat.sh`'s `killall` belong to
-one lane each. That needs unprivileged user namespaces, which the stock kernel allows. The database
-lane needs the host's servers, so it takes a lock in `~/.cache/quickfix-ci/` instead. The `pt`
+done one after another (`test/lanes.sh`, #297), the long ones divided among several processes
+(#392): they mostly wait on timers and the acceptance harness rather than compute. Every suite that
+binds a port runs through `test/isolate.sh`, in its own user, network and PID namespaces, so the
+fixed ports and `runat.sh`'s `killall` belong to one lane each. That needs unprivileged user
+namespaces, which the stock kernel allows. The database lane needs the host's servers, so it takes a
+lock in `~/.cache/quickfix-ci/` instead. The `pt`
 gate is a job of its own that runs after the others and waits for an idle machine again,
 waiving nothing, QuantLib's CI included: a timing is what load spoils. The jobs
 that run the suites have time limits with room for a run beside QuantLib's CI, where builds have
@@ -349,7 +350,7 @@ into its own build directory and then checks `ldd` really reports `libmariadb`, 
 That is a second full build (~2m15s). It also restores `src/C++/config.h`, which `configure_file`
 rewrites — that file is tracked.
 
-A lane then runs `ut` in that configuration, so the stores are exercised rather than just
+Lanes then run `ut` in that configuration, so the stores are exercised rather than just
 linked. The PostgreSQL cases run against the runner's server, and the ODBC ones reach the same
 server through psqlODBC.
 

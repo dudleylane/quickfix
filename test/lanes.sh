@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs a CI job's suites side by side, each in a lane of its own (#297).
 #
-#   test/lanes.sh <lane>...
+#   test/lanes.sh <part>[:<shares>]...
 #
 # The job's builds come first, in its own steps, one after another: every configure rewrites the tracked
 # src/C++/config.h and include/quickfix/config.h, so none may run beside anything else. The suites then mostly wait --
@@ -10,26 +10,30 @@
 #
 # Each lane runs in the background under a time limit of its own, with its output going to a log of its own. As each
 # lane ends, its log is printed in a group with its status and time, and a lane that failed or ran out of time is
-# named in an error annotation. A lane written a+b+c runs those parts one after another, each even after an earlier
-# one failed: the runs that share test/'s files go in one lane, since runat.sh regenerates cfg/at.cfg and the
-# acceptance and client runs write test/store and test/log. Exits 1 if any lane failed. The parts:
+# named in an error annotation. Exits 1 if any lane failed. ut:7 is seven lanes, ut.1of7 to ut.7of7, each with a
+# seventh of ut's test cases (#392): one process goes through them one after another, and waits in each. What the
+# shares of a suite add up to is printed at the end. The parts; those with a * can be divided:
 #
-#   ut, ut-nossl, ut-tbb    ut from lib/, build-nossl/out/ or build-tbb/out/
-#   database                ut with the database backends (build-db/out/), against the host's servers
-#   ruby, python, java      the bindings' suites
-#   bindings-asan           the three suites, the ASan runtime preloaded into their interpreters
-#   acceptance              the acceptance suite on the reactor transport
-#   acceptance-threaded     the acceptance suite on the threaded transport
-#   clients                 the client definitions, on both transports
-#   bindings-acceptance     a subset of the acceptance suite through the Python and Ruby bindings
-#   examples                the example applications
+#   ut, ut-nossl, ut-tbb *   ut from lib/, build-nossl/out/ or build-tbb/out/
+#   ut-db *                  ut with the database backends (build-db/out/), but for the database cases
+#   database                 the database cases, against the host's servers
+#   ruby *, python, java     the bindings' suites
+#   ruby-asan *, python-asan, java-asan
+#                            the same, the ASan runtime preloaded into their interpreters
+#   acceptance               the acceptance suite on the reactor transport
+#   acceptance-threaded      the acceptance suite on the threaded transport
+#   clients                  the client definitions, on both transports
+#   bindings-acceptance      a subset of the acceptance suite through the Python and Ruby bindings
+#   examples                 the example applications
 #
 # Every part but the database runs through isolate.sh, in network and PID namespaces of its own, so the fixed ports
 # and runat.sh's killall are its own. isolate.sh does not separate files: /tmp, RUNNER_TEMP and the checkout are
-# shared, which is why each ut runs from a directory of its own. RUNNER_TEMP, CI's or any directory, holds the logs,
-# those directories and ut's reports; its lanes/ must not exist yet.
+# shared. So ut and the acceptance runs, which write where they run, have a directory for each lane, and every lane
+# has a TMPDIR of its own: each ut has the same process ID in its namespace, and two tests had named a file after it
+# (#395). RUNNER_TEMP, CI's or any directory, holds the logs, those directories and ut's reports; its lanes/ must not
+# exist yet.
 #
-#   test/lanes.sh --part <part>     runs one part in the foreground, as each lane does
+#   test/lanes.sh --lane <part>[.<share>of<shares>]     runs one lane in the foreground
 set -u
 self=$(realpath "$0")
 root=$(cd "$(dirname "$self")/.." && pwd)
@@ -37,34 +41,52 @@ root=$(cd "$(dirname "$self")/.." && pwd)
 # beside QuantLib's CI, plus this stay under the job's limit: a lane that hangs is named here, not cancelled with
 # the job.
 limit_minutes=40
-parts="ut ut-nossl ut-tbb database ruby python java bindings-asan acceptance acceptance-threaded clients
-bindings-acceptance examples"
+parts="ut ut-nossl ut-tbb ut-db database ruby python java ruby-asan python-asan java-asan acceptance
+acceptance-threaded clients bindings-acceptance examples"
+divisible="ut ut-nossl ut-tbb ut-db ruby ruby-asan"
 
-# ut from a directory of its own, with a copy of test/cfg that the lanes' start made. ut writes log/ and store/ where
-# it runs, some of it under FIX.4.2-TW-ISLD, which the client definitions use too and remove. Its console report
-# goes to a file as well: ut exits 0 when a test skips, and noskips.py fails the part unless the totals there say
-# every test passed.
-ut_in() { # part binary report [isolated]
-    local wrap=()
-    if [ "${4:-}" = isolated ]; then
+# ut from a directory of the lane's own, with a copy of test/cfg: it writes log/ and store/ where it runs. Its console
+# report goes to a file as well: ut exits 0 when a test skips, and noskips.py fails the lane unless the totals there
+# say every test passed.
+ut_in() { # binary isolated|host [test names...]
+    local binary=$1 report=$RUNNER_TEMP/$lane.txt wrap=()
+    if [ "$2" = isolated ]; then
         wrap=("$root/test/isolate.sh")
     fi
-    cd "$RUNNER_TEMP/lanes/$1/test"
-    "${wrap[@]}" "$2" --quickfix-config-file cfg/ut.cfg --quickfix-spec-path "$root/spec" \
-        -r console -r "console::out=$RUNNER_TEMP/$3"
-    "$root/test/noskips.py" "$RUNNER_TEMP/$3"
+    shift 2
+    mkdir -p "$RUNNER_TEMP/lanes/$lane/test"
+    cp -r "$root/test/cfg" "$RUNNER_TEMP/lanes/$lane/test/"
+    cd "$RUNNER_TEMP/lanes/$lane/test"
+    "${wrap[@]}" "$binary" "$@" --shard-count "$shares" --shard-index "$((share - 1))" \
+        --quickfix-config-file cfg/ut.cfg --quickfix-spec-path "$root/spec" \
+        -r console -r "console::out=$report"
+    "$root/test/noskips.py" "$report"
+}
+
+# Into a copy of test/ of the lane's own, beside what test/ has beside it: the acceptance and client runs write
+# cfg/at.cfg, store/ and log/ there.
+own_test() {
+    mkdir -p "$RUNNER_TEMP/lanes/$lane"
+    cp -a "$root/test" "$RUNNER_TEMP/lanes/$lane/"
+    ln -s "$root/spec" "$root/src" "$RUNNER_TEMP/lanes/$lane/"
+    cd "$RUNNER_TEMP/lanes/$lane/test"
 }
 
 run_part() {
-    case $1 in
+    case $part in
     ut)
-        ut_in ut "$root/lib/ut" ut.txt isolated
+        ut_in "$root/lib/ut" isolated
         ;;
     ut-nossl)
-        ut_in ut-nossl "$root/build-nossl/out/ut" ut-nossl.txt isolated
+        ut_in "$root/build-nossl/out/ut" isolated
         ;;
     ut-tbb)
-        ut_in ut-tbb "$root/build-tbb/out/ut" ut-tbb.txt isolated
+        ut_in "$root/build-tbb/out/ut" isolated
+        ;;
+    ut-db)
+        # The build with the database backends, but for the cases that need a server: isolate.sh would cut them off from
+        # it, so the part database runs those. Three arguments: joined by commas, these would select every case.
+        ut_in "$root/build-db/out/ut" isolated '~*MySQL*' '~*PostgreSQL*' '~*Odbc*'
         ;;
     database)
         # The stores and logs exercised, not just linked (#12, #82): the PostgreSQL cases and, through psqlODBC, the
@@ -84,11 +106,11 @@ run_part() {
         test/mysqlserver.sh start 9>&- \
             || { echo "::error::could not start the MySQL server -- see CONTRIBUTING"; exit 1; }
         # Without HAVE_MYSQL these cases compile to nothing and ut still passes.
-        (cd "$RUNNER_TEMP/lanes/database/test" && "$root/build-db/out/ut" --list-tests "*MySQL*" \
+        (cd test && "$root/build-db/out/ut" --list-tests "*MySQL*" \
             --quickfix-config-file cfg/ut.cfg --quickfix-spec-path "$root/spec") \
             | grep -q MySQLLogTests \
             || { echo "::error::ut has no MySQL cases in this configuration"; exit 1; }
-        ut_in database "$root/build-db/out/ut" ut-db.txt
+        ut_in "$root/build-db/out/ut" host '*MySQL*,*PostgreSQL*,*Odbc*'
         ;;
     ruby)
         # The suite runs on the module CMake built (-DHAVE_RUBY=ON, lib/ruby/), which test.sh puts first (#118),
@@ -96,7 +118,7 @@ run_part() {
         # autotools .libs directory for years before #23. Needs rubygem-test-unit on the runner -- Ruby 3.3 no longer
         # bundles test/unit.
         cd src/ruby
-        ../../test/isolate.sh ./test.sh
+        SHARE=$share/$shares ../../test/isolate.sh ./test.sh
         ;;
     python)
         # Compiling and linking the wrapper proves it builds, not that it works: a %ignore that removes something
@@ -120,7 +142,7 @@ run_part() {
         cd src/java
         ../../test/isolate.sh ./test-java.sh
         ;;
-    bindings-asan)
+    ruby-asan | python-asan | java-asan)
         # The bindings' own lifetime and threading code (the Ruby GVL handling, callback adapters and teardown;
         # Python's director mutex and argument keeping) was checked only by tests that happened to crash (#116). The
         # modules are built with the sanitizer flags; the interpreters are not, so the ASan runtime is preloaded into
@@ -134,30 +156,38 @@ run_part() {
         # Each suite in its own loopback and process table, with the preload set inside so that isolate.sh's own
         # tools run without it.
         local isolated="$root/test/isolate.sh env LD_PRELOAD=$asan"
-        (cd src/python && PYTHONPATH="$root/lib:$PWD" \
-            $isolated python3 -m unittest discover -s test -p '*TestCase.py')
-        (cd src/ruby && RUBYLIB="$root/lib/ruby:$PWD" $isolated ruby test/TestSuite.rb)
-        # The Java binding (#148): HotSpot runs under the same preload and options, and the suite's child JVMs inherit
-        # them; test-java.sh adds -Xcheck:jni. Leak detection stays off here too, and not only because the JVM keeps
-        # memory: LeakSanitizer does not report even native objects a Java program deliberately never frees (100
-        # Messages, tried), so on it would be a check that cannot fail.
-        (cd src/java && $isolated ./test-java.sh)
+        cd "src/${part%-asan}"
+        case $part in
+        ruby-asan)
+            SHARE=$share/$shares RUBYLIB="$root/lib/ruby:$PWD" $isolated ruby test/TestSuite.rb
+            ;;
+        python-asan)
+            PYTHONPATH="$root/lib:$PWD" $isolated python3 -m unittest discover -s test -p '*TestCase.py'
+            ;;
+        java-asan)
+            # HotSpot runs under the same preload and options, and the suite's child JVMs inherit them; test-java.sh
+            # adds -Xcheck:jni (#148). Leak detection stays off here too, and not only because the JVM keeps memory:
+            # LeakSanitizer does not report even native objects a Java program deliberately never frees (100
+            # Messages, tried), so on it would be a check that cannot fail.
+            $isolated ./test-java.sh
+            ;;
+        esac
         ;;
     acceptance)
         # The at-driven Ruby runner, about 3 minutes for the 478 definitions. Until 2026-11-22 it ran only on pull
         # requests and manual runs, which left most commits on master without it: changes land here as direct pushes.
         # Under the sanitizers, runat.sh fails if at exits non-zero -- a LeakSanitizer or ThreadSanitizer report (#84).
-        cd test
+        own_test
         ./isolate.sh ./runat.sh 54321
         ;;
     acceptance-threaded)
-        cd test
+        own_test
         ./isolate.sh ./runat.sh 54321 -t
         ;;
     clients)
         # The acceptance suite tests an acceptor. These test an initiator: the harness listens and at -i connects to
         # it, on both transports (#146). Seconds.
-        cd test
+        own_test
         ./isolate.sh ./runat_client.sh 54331
         ./isolate.sh ./runat_client.sh 54332 -t
         ;;
@@ -166,7 +196,7 @@ run_part() {
         # run through the bindings, the suite is also the strongest test the bindings get. A subset keeps it to about a
         # minute each: FIX 4.0 to 4.2, and FIXT 1.1 with FIX 5.0 SP2. Debug's lanes, where both modules are built. at.rb
         # loads make_ruby.sh's module, from src/ruby.
-        cd test
+        own_test
         export LD_LIBRARY_PATH="$root/lib:$LD_LIBRARY_PATH"
         export PYTHONPATH="$root/lib:$root/src/python"
         DEFINITIONS="definitions/server/fix40/*.def definitions/server/fix41/*.def"
@@ -182,7 +212,7 @@ run_part() {
         test/isolate.sh test/runexamples.sh
         ;;
     *)
-        echo "no part named '$1'" >&2
+        echo "no part named '$part'" >&2
         return 2
         ;;
     esac
@@ -192,50 +222,52 @@ elapsed() { # seconds
     printf '%d:%02d' $(($1 / 60)) $(($1 % 60))
 }
 
-# A part, in a process of its own: errexit at the top level, so the part's first failing command ends it, as a step's
+# A lane, in a process of its own: errexit at the top level, so its first failing command ends it, as a step's
 # `bash -e` does. Not inside an if, || or &&, where bash ignores errexit throughout.
-if [ "${1:-}" = --part ]; then
+if [ "${1:-}" = --lane ]; then
     set -eo pipefail
     cd "$root"
-    run_part "$2"
+    lane=$2 part=${2%%.*} share=1 shares=1
+    if [ "$lane" != "$part" ]; then
+        share=${lane#*.} shares=${lane##*of}
+        share=${share%of*}
+    fi
+    export TMPDIR="$RUNNER_TEMP/lanes/$lane.tmp"
+    mkdir "$TMPDIR"
+    run_part
     exit 0
 fi
 
-# A lane: its parts one after another, each even after an earlier one failed; it fails with the first failure.
-if [ "${1:-}" = --lane ]; then
-    IFS=+ read -ra lane_parts <<< "$2"
-    status=0
-    for part in "${lane_parts[@]}"; do
-        begun=$SECONDS
-        echo "=== $(date -u +%T) $part"
-        "$self" --part "$part"
-        part_status=$?
-        echo "=== $(date -u +%T) $part: exit $part_status after $(elapsed $((SECONDS - begun)))"
-        if [ "$status" -eq 0 ]; then
-            status=$part_status
-        fi
-    done
-    exit "$status"
-fi
-
+usage="usage: $0 <part>[:<shares>]..., with the parts $parts, of which $divisible can be divided"
 if [ $# -eq 0 ]; then
-    echo "usage: $0 <lane>... (a lane is a part, or parts joined by +): $parts" >&2
+    echo "$usage" >&2
     exit 2
 fi
+lanes=()
+for argument in "$@"; do
+    IFS=: read -r part shares <<< "$argument"
+    if ! [[ " ${parts//$'\n'/ } " == *" $part "* ]]; then
+        echo "::error::lanes.sh: no part named '$part'"
+        exit 2
+    fi
+    if [ "$argument" = "$part" ]; then
+        lanes+=("$part")
+    elif [[ " $divisible " == *" $part "* && $shares =~ ^[1-9][0-9]?$ ]]; then
+        for ((i = 1; i <= shares; i++)); do
+            lanes+=("$part.${i}of$shares")
+        done
+    else
+        echo "::error::lanes.sh: '$argument' cannot be divided so"
+        exit 2
+    fi
+done
 seen=" "
-for lane in "$@"; do
+for lane in "${lanes[@]}"; do
     if [[ $seen == *" $lane "* ]]; then
         echo "::error::lanes.sh: lane '$lane' named twice"
         exit 2
     fi
     seen+="$lane "
-    IFS=+ read -ra lane_parts <<< "$lane"
-    for part in "${lane_parts[@]}"; do
-        if ! [[ " ${parts//$'\n'/ } " == *" $part "* ]]; then
-            echo "::error::lanes.sh: no part named '$part' in lane '$lane'"
-            exit 2
-        fi
-    done
 done
 : "${RUNNER_TEMP:?names the directory for the logs and the working directories}"
 # acceptance and pt run what these links point at: the build of the job's own lib/, never another tree's.
@@ -249,17 +281,6 @@ for link in ut at pt; do
     fi
 done
 mkdir "$RUNNER_TEMP/lanes" || exit 1
-# Before any lane starts: the acceptance runs rewrite test/cfg as they go.
-for lane in "$@"; do
-    IFS=+ read -ra lane_parts <<< "$lane"
-    for part in "${lane_parts[@]}"; do
-        case $part in
-        ut | ut-nossl | ut-tbb | database)
-            mkdir -p "$RUNNER_TEMP/lanes/$part/test" && cp -r "$root/test/cfg" "$RUNNER_TEMP/lanes/$part/test/" || exit 1
-            ;;
-        esac
-    done
-done
 
 declare -A lane_of began
 # Stopped from outside -- a cancelled run, the step's limit -- or ending early: every lane still running is stopped
@@ -309,8 +330,8 @@ trap stop_lanes EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-echo "$(date -u +%T) $# lanes, at most $limit_minutes minutes each: $*"
-for lane in "$@"; do
+echo "$(date -u +%T) ${#lanes[@]} lanes, at most $limit_minutes minutes each: $*"
+for lane in "${lanes[@]}"; do
     timeout -k 30 $((limit_minutes * 60)) "$self" --lane "$lane" > "$RUNNER_TEMP/lanes/$lane.log" 2>&1 < /dev/null &
     lane_of[$!]=$lane
     began[$!]=$SECONDS
@@ -342,8 +363,17 @@ while [ ${#lane_of[@]} -gt 0 ]; do
         echo "::error::lane $lane $verdict"
         failed+=("$lane")
     fi
-    summary+=("$(printf '%-50s %-40s %s' "$lane" "$verdict" "$took")")
+    summary+=("$(printf '%-24s %-40s %s' "$lane" "$verdict" "$took")")
 done
 echo "$(date -u +%T) all lanes ended:"
 printf '  %s\n' "${summary[@]}"
+# A run is read by its totals. Those of a divided suite are what its shares add up to: Catch2's and test-unit's lines.
+for argument in "$@"; do
+    [[ $argument == *:* ]] || continue
+    sed -nE -e 's/^All tests passed \(([0-9]+) assertions? in ([0-9]+) test cases?\)$/\1 \2/p' \
+        -e 's/^([0-9]+) tests, ([0-9]+) assertions, 0 failures, 0 errors, .*/\2 \1/p' \
+        "$RUNNER_TEMP/lanes/${argument%:*}".*of"${argument#*:}".log \
+        | awk -v suite="$argument" '{ assertions += $1; tests += $2 }
+            END { printf "  %s: %d assertions in %d tests passed, in %d shares\n", suite, assertions, tests, NR }'
+done
 [ ${#failed[@]} -eq 0 ]
