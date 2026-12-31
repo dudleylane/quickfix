@@ -1938,14 +1938,15 @@ void Session::next(const Message &message, const UtcTimeStamp &now, bool queued)
     }
     catch (FieldNotFound &e)
     {
-        if (header.getField(FIELD::BeginString) >= FIX::BeginString_FIX42 && message.isApp())
+        if (message.isApp() && header.getField(FIELD::BeginString) >= FIX::BeginString_FIX42)
         {
             LOGEX(generateBusinessReject(message, BusinessRejectReason_CONDITIONALLY_REQUIRED_FIELD_MISSING, e.field));
         }
         else
         {
             LOGEX(generateReject(message, SessionRejectReason_REQUIRED_TAG_MISSING, e.field));
-            if (header.getField(FIELD::MsgType) == MsgType_Logon)
+            // Not asked of the header again: the MsgType may be the field that is missing (GHSA-xhr2-c7x2-r9r8).
+            if (isLogon)
             {
                 m_state.onEvent("Required field missing from logon");
                 disconnect();

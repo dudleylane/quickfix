@@ -4405,6 +4405,18 @@ TEST_CASE_METHOD(noDictionaryFixture, "LogonWithoutDictionaryTests")
         }
     }
 
+    SECTION("aLogonThatLacksAFieldEndsALiveSessionsConnectionToo")
+    {
+        createSession(0);
+        object->next(logonWith(FIELD::HeartBtInt, "30", false), now);
+        REQUIRE(object->isLoggedOn());
+        FIX42::Logon second = logonWith(FIELD::HeartBtInt, nullptr, false);
+        second.getHeader().setField(MsgSeqNum(2));
+        object->next(second, now);
+        CHECK(disconnected == 1);
+        CHECK(!object->isLoggedOn());
+    }
+
     SECTION("anInitiatorKeepsItsOwnIntervalWhateverAPlainAnswerSays")
     {
         createSession(30);
@@ -5025,4 +5037,50 @@ TEST_CASE("PreservedFieldsOrderResendTests")
         CHECK(sent() == Messages{"A 5", "4 1 to 2", "D 2", "U1 3", "4 4 to 6"});
         CHECK(session.isLoggedOn());
     }
+}
+
+// A message whose MsgType (35) is missing is garbled. With ValidateLengthAndChecksum=N, which leaves the order of the
+// first three fields unchecked, the session has to find that out by itself (GHSA-xhr2-c7x2-r9r8).
+TEST_CASE("MessageWithoutATypeTests")
+{
+    const UtcTimeStamp now = UtcTimeStamp::now();
+    const SessionID sessionID(BeginString("FIX.4.2"), SenderCompID("TW"), TargetCompID("ISLD"));
+    const TimeRange always(UtcTimeOnly(0, 0, 0), UtcTimeOnly(0, 0, 0));
+    NullApplication application;
+    MemoryStoreFactory stores;
+    RecordingLogs logs;
+    RecordingResponder responder;
+    Session session([&now] { return now; }, application, stores, sessionID, DataDictionaryProvider(), always, 0, &logs,
+                    true);
+    session.setResponder(&responder);
+    session.next(createLogon("ISLD", "TW", 1), now);
+    REQUIRE(session.isLoggedOn());
+    responder.sent.clear();
+
+    Message withoutType = createTestRequest("ISLD", "TW", 2, "ONE");
+    withoutType.getHeader().removeField(FIELD::MsgType);
+    const std::string text = withoutType.toString();
+    REQUIRE(text.find("\00135=") == std::string::npos);
+
+    SECTION("isRefusedByTheCheck")
+    {
+        CHECK_THROWS_AS(session.next(text, now), InvalidMessage);
+        CHECK(logs.holds("FIX.4.2:TW->ISLD event Invalid message: Header fields out of order"));
+    }
+
+    SECTION("isIgnoredWithoutTheCheck")
+    {
+        session.setValidateLengthAndChecksum(false);
+        CHECK_NOTHROW(session.next(text, now));
+        CHECK(logs.holds("FIX.4.2:TW->ISLD event Field not found: 35"));
+    }
+
+    // Neither answered nor counted, and the session goes on.
+    CHECK(session.isLoggedOn());
+    CHECK(responder.wire().empty());
+    CHECK(session.getExpectedTargetNum() == 2);
+    session.next(createTestRequest("ISLD", "TW", 2, "TWO").toString(), now);
+    REQUIRE(responder.wire().size() == 1);
+    CHECK(responder.wire()[0].find("\001112=TWO\001") != std::string::npos);
+    CHECK(session.getExpectedTargetNum() == 3);
 }
