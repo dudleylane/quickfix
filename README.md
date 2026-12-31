@@ -735,7 +735,7 @@ These recipes are how changes are checked under ThreadSanitizer and AddressSanit
 them for anything touching locking, object lifetime, or the repeating-group arena.
 
 CI runs them too (#92): the `sanitizers` job builds with the ASan + UBSan recipe below and with
-TSan on the default allocator, and on every push and pull request runs `ut` and the acceptance
+TSan on the default allocator, and for every change runs `ut` and the acceptance
 suite in both transports, which fails on a leak or a TSan report because `runat.sh` fails when `at`
 exits non-zero. The concurrent-churn run below stays a local check.
 
@@ -755,7 +755,7 @@ unaffected and everything else remains visible to ASan.)
 As of `74fe9320` (2026-09-25), when `ut` ran 56 test cases / 2034 assertions, it passed and
 **exited 0 under every sanitizer** — ASan + UBSan with no leak record and no report, and
 ThreadSanitizer with no warning — and it has stayed clean as it grew: 103 test cases on 2026-10-12,
-which CI's sanitizer job runs on every push (#141). That is the baseline to diff against — anything a run reports is
+which CI's sanitizer job runs for every change (#141). That is the baseline to diff against — anything a run reports is
 yours. Re-verified at that commit rather than carried forward: `26aa506c` and `74fe9320` changed the
 parse path, and `26aa506c` in particular added hand-written indexing over the message buffer on a
 malformed-input path, which is exactly what ASan is for.
