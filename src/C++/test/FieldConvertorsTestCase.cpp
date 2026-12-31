@@ -20,7 +20,11 @@
 #include "config.h"
 
 #include <Field.h>
+#include <cmath>
+#include <limits>
+#include <random>
 #include <string>
+#include <vector>
 
 #include "catch_amalgamated.hpp"
 
@@ -631,10 +635,66 @@ TEST_CASE("FieldConvertorsTests")
     {
         CHECK(DoubleConvertor::convert(DoubleConvertor::convert(-0.00011, 0, 120)) == -0.00011);
         CHECK(DoubleConvertor::convert(DoubleConvertor::convert(-0.00001, 0, 60)) == -0.00001);
-        const std::string large = DoubleConvertor::convert(-1e300, 0, 120);
-        CHECK(large.starts_with("-1.00000000000000005250476"));
-        CHECK(large.ends_with("e300"));
+        CHECK(DoubleConvertor::convert(-1e300, 0, 120) == "-1" + std::string(300, '0'));
         CHECK(DoubleConvertor::convert(0.00001, 0, 0) == "0");
+        CHECK(DoubleConvertor::convert(-0.00001, 0, 0) == "-0");
+    }
+
+    SECTION("aLargeNumberIsWrittenWithAllItsDigits")
+    {
+        CHECK(DoubleConvertor::convert(1234567890123456.0) == "1234567890123456");
+        CHECK(DoubleConvertor::convert(-9007199254740992.0) == "-9007199254740992");
+        CHECK(DoubleConvertor::convert(1e15, 2) == "1000000000000000.00");
+        CHECK(DoubleConvertor::convert(-std::numeric_limits<double>::max()) ==
+              "-17976931348623157" + std::string(292, '0'));
+        // It is below 10^15, but not with 15 digits.
+        CHECK(DoubleConvertor::convert(999999999999999.875) == "999999999999999.9");
+        // More digits in front of the point than it is asked for.
+        CHECK(DoubleConvertor::convert(12345678.0, 0, 5) == "12345678");
+
+        std::vector<std::string> wrong;
+        for (std::size_t zeros = 15; zeros <= 308; ++zeros)
+        {
+            for (const std::string &text : {"1" + std::string(zeros, '0'), "-123" + std::string(zeros - 2, '0')})
+            {
+                if (DoubleConvertor::convert(DoubleConvertor::convert(text)) != text)
+                {
+                    wrong.push_back(text);
+                }
+            }
+        }
+        CHECK(wrong == std::vector<std::string>());
+
+        // Numbers of 53 random bits and any size read back as they were.
+        std::vector<double> changed;
+        std::mt19937_64 random(1);
+        for (int i = 0; i < 20000; ++i)
+        {
+            const double number = std::ldexp(static_cast<double>(random() >> 11), static_cast<int>(random() % 971));
+            if (number >= 1e15 && DoubleConvertor::convert(DoubleConvertor::convert(number)) != number)
+            {
+                changed.push_back(number);
+            }
+        }
+        CHECK(changed == std::vector<double>());
+    }
+
+    SECTION("aSmallNumberIsPaddedToAsManyPlacesAsAskedFor")
+    {
+        CHECK(DoubleConvertor::convert(0.00001, 18) == "0.00001" + std::string(13, '0'));
+        CHECK(DoubleConvertor::convert(-0.00001, 7) == "-0.0000100");
+        CHECK(DoubleConvertor::convert(0.00001, 2) == "0.00001");
+    }
+
+    SECTION("whatIsNotANumberIsRefused")
+    {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double infinity = std::numeric_limits<double>::infinity();
+        CHECK_THROWS_AS(DoubleConvertor::convert(nan), FieldConvertError);
+        CHECK_THROWS_AS(DoubleConvertor::convert(nan, 2), FieldConvertError);
+        CHECK_THROWS_AS(DoubleConvertor::convert(infinity), FieldConvertError);
+        CHECK_THROWS_AS(DoubleConvertor::convert(-infinity), FieldConvertError);
+        CHECK_THROWS_AS(DoubleField(FIELD::Price, nan), FieldConvertError);
     }
 
     // GHSA-6q76-xjpp-6m8g too: the first digit of a year with five of them was written in front of the buffer.
@@ -671,8 +731,8 @@ TEST_CASE("FieldConvertorsTests")
         // corner cases
         CHECK("-0.000000000000001" == DoubleConvertor::convert(-1e-15));
         CHECK("100000000000000" == DoubleConvertor::convert(1e14));
-        CHECK("1e15" == DoubleConvertor::convert(1e15));
-        CHECK("1.23456e15" == DoubleConvertor::convert(1.23456e15));
+        CHECK("1000000000000000" == DoubleConvertor::convert(1e15));
+        CHECK("1234560000000000" == DoubleConvertor::convert(1.23456e15));
         CHECK("0." == DoubleConvertor::convert(1e-16));
 
         CHECK("1.500" == DoubleConvertor::convert(1.5, 3));
@@ -684,6 +744,7 @@ TEST_CASE("FieldConvertorsTests")
         CHECK("0.0" == DoubleConvertor::convert(0.0, 1));
 
         CHECK("" == DoubleConvertor::convert(0.01, 0, -1));
+        CHECK("" == DoubleConvertor::convert(0.01, 2, -1));
     }
 
     SECTION("doubleConvertFrom")
