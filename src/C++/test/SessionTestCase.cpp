@@ -4913,3 +4913,116 @@ TEST_CASE_METHOD(acceptorT11Fixture, "LogonExpectingZeroTests")
     CHECK(answered.ignored == std::vector<SEQNUM>{});
     CHECK(answered.expected == 5);
 }
+
+// GHSA-8c8f-5pv2-84fc: with PreserveMessageFieldsOrder=Y a resend looks up the order of every stored message's fields.
+// The dictionary asked did not have one for each, and the exception that said so ended the process.
+TEST_CASE("PreservedFieldsOrderResendTests")
+{
+    // Without a dictionary for the application's messages, a FIXT session's own has none of theirs.
+    const auto version = GENERATE(as<std::string>{}, "FIX44", "FIX50", "FIXT11 alone");
+    INFO(version);
+    const bool fixt = version != "FIX44";
+    const SessionID sessionID(BeginString(fixt ? "FIXT.1.1" : "FIX.4.4"), SenderCompID("TW"), TargetCompID("ISLD"));
+    DataDictionaryProvider provider;
+    provider.addTransportDataDictionary(
+        sessionID.getBeginString(),
+        std::make_shared<DataDictionary>(FIX::TestSettings::pathForSpec(fixt ? "FIXT11" : "FIX44"), true));
+    if (version == "FIX50")
+    {
+        provider.addApplicationDataDictionary(
+            ApplVerID(ApplVerID_FIX50),
+            std::make_shared<DataDictionary>(FIX::TestSettings::pathForSpec("FIX50"), true));
+    }
+
+    NullApplication application;
+    MemoryStoreFactory stores;
+    RecordingResponder responder;
+    const UtcTimeStamp now = UtcTimeStamp::now();
+    const TimeRange always(UtcTimeOnly(0, 0, 0), UtcTimeOnly(0, 0, 0));
+    Session session([now] { return now; }, application, stores, sessionID, provider, always, 0, nullptr, true);
+    session.setResponder(&responder);
+
+    // The counterparty's messages.
+    const auto from = [&](Message message, SEQNUM number)
+    {
+        message.getHeader().setField(sessionID.getBeginString());
+        message.getHeader().setField(SenderCompID("ISLD"));
+        message.getHeader().setField(TargetCompID("TW"));
+        message.getHeader().setField(MsgSeqNum(number));
+        message.getHeader().setField(SendingTime(now));
+        CHECK_NOTHROW(session.next(message.toString(), now));
+    };
+    const auto logon = [&](SEQNUM number, SEQNUM expected)
+    {
+        Message message;
+        message.getHeader().setField(MsgType(MsgType_Logon));
+        message.setField(EncryptMethod(0));
+        message.setField(HeartBtInt(30));
+        if (expected)
+        {
+            message.setField(NextExpectedMsgSeqNum(expected));
+        }
+        if (fixt)
+        {
+            message.setField(DefaultApplVerID(ApplVerID_FIX50));
+        }
+        from(message, number);
+    };
+    // What was sent since, each message as its type and number, a gap fill with the number after it.
+    const auto sent = [&]
+    {
+        std::vector<std::string> messages;
+        for (const std::string &text : std::exchange(responder.sent, {}))
+        {
+            const Message message(text, false);
+            const Header &header = message.getHeader();
+            messages.push_back(header.getField(FIELD::MsgType) + ' ' + header.getField(FIELD::MsgSeqNum) +
+                               (message.isSetField(FIELD::NewSeqNo) ? " to " + message.getField(FIELD::NewSeqNo) : ""));
+        }
+        return messages;
+    };
+    // An order, a type that no dictionary defines, and the answer to a TestRequest: numbers 2 to 4.
+    const auto sendThree = [&](SEQNUM number)
+    {
+        for (const char *type : {"D", "U1"})
+        {
+            Message message;
+            message.getHeader().setField(sessionID.getBeginString());
+            message.getHeader().setField(MsgType(type));
+            message.setField(ClOrdID("O"));
+            CHECK(session.send(message));
+        }
+        Message testRequest;
+        testRequest.getHeader().setField(MsgType(MsgType_TestRequest));
+        testRequest.setField(TestReqID("T"));
+        from(testRequest, number);
+    };
+    using Messages = std::vector<std::string>;
+
+    SECTION("askedForByAResendRequest")
+    {
+        logon(1, 0);
+        sendThree(2);
+        CHECK(sent() == Messages{"A 1", "D 2", "U1 3", "0 4"});
+        Message resendRequest;
+        resendRequest.getHeader().setField(MsgType(MsgType_ResendRequest));
+        resendRequest.setField(BeginSeqNo(1));
+        resendRequest.setField(EndSeqNo(0));
+        from(resendRequest, 3);
+        CHECK(sent() == Messages{"4 1 to 2", "D 2", "U1 3", "4 4 to 5"});
+        CHECK(session.getExpectedTargetNum() == 4);
+        CHECK(session.isLoggedOn());
+    }
+
+    SECTION("askedForByALogon")
+    {
+        logon(1, 1);
+        sendThree(2);
+        CHECK(sent() == Messages{"A 1", "D 2", "U1 3", "0 4"});
+        session.disconnect();
+        session.setResponder(&responder);
+        logon(3, 1);
+        CHECK(sent() == Messages{"A 5", "4 1 to 2", "D 2", "U1 3", "4 4 to 6"});
+        CHECK(session.isLoggedOn());
+    }
+}

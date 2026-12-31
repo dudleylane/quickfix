@@ -590,7 +590,8 @@ void Session::nextResendRequest(const Message &resendRequest, const UtcTimeStamp
 namespace
 {
 // The order that PreserveMessageFieldsOrder=Y gives the body of a message of this type. A type that the dictionary has
-// no order for, such as one of the application's own, is sorted as every type is without that setting.
+// no order for, such as one of the application's own, is sorted as every type is without that setting. The dictionary
+// throws for such a type, and out of a resend that ended the process (GHSA-8c8f-5pv2-84fc).
 message_order bodyOrder(const DataDictionary &dictionary, const std::string &msgType)
 {
     try
