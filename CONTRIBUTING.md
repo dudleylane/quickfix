@@ -215,7 +215,7 @@ cd test
 ./ut "SessionTestCase" -c "lookupSession" --quickfix-config-file cfg/ut.cfg --quickfix-spec-path ../spec
 ./ut --list-tests
 
-# Acceptance tests: 478 definitions, ~3 min, needs ruby. Regenerates cfg/at.cfg,
+# Acceptance tests: 486 definitions, ~3 min, needs ruby. Regenerates cfg/at.cfg,
 # starts `at`, and drives it with the Ruby reflector.
 ./runat.sh 54321
 
@@ -229,7 +229,7 @@ cd test
 with a message if it exits or misses that deadline; a sanitizer build of `at` can take two minutes
 to start. The definitions of one session run one after another, and those of different FIX versions
 at the same time, so each failure is printed with its definition's name. Then comes the verdict:
-`478 tests passed`, or `FAILED n out of 478 tests`. Last, `runat.sh` stops `at` with SIGTERM, which
+`486 tests passed`, or `FAILED n out of 486 tests`. Last, `runat.sh` stops `at` with SIGTERM, which
 fails the run too if `at` exits non-zero or takes more than 30 seconds,
 printing `FAILED: at exited with status n at shutdown`; under AddressSanitizer that is how a
 leak report surfaces. Arguments after the port go to `at`: `./runat.sh 54321 -l` logs session

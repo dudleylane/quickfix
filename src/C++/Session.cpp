@@ -1852,6 +1852,22 @@ void Session::next(const Message &message, const UtcTimeStamp &now, bool queued)
             return;
         }
 
+        // Without its number a message can be neither counted nor rejected, since a Reject has to name it, and the gap
+        // it may leave is never filled. FIX asks for a Logout, which nobody is sent before their Logon (#394).
+        SEQNUM number = 0;
+        const bool hasNumber = header.isSetField(FIELD::MsgSeqNum);
+        if (!hasNumber || !SEQNUM_CONVERTOR::convert(header.getField(FIELD::MsgSeqNum), number))
+        {
+            const std::string reason = hasNumber ? "MsgSeqNum is not a number" : "MsgSeqNum missing";
+            m_state.onEvent(reason);
+            if (m_state.receivedLogon())
+            {
+                generateLogout(reason);
+            }
+            disconnect();
+            return;
+        }
+
         const std::string &beginString = FIELD_GET_REF(header, BeginString);
         // make sure these fields are present
         FIELD_THROW_IF_NOT_FOUND(header, SenderCompID);
