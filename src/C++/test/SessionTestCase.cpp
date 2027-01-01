@@ -4351,14 +4351,19 @@ TEST_CASE_METHOD(noDictionaryFixture, "LogonWithoutDictionaryTests")
     {
         int field;
         const char *text;
-    } const unreadable[] = {{FIELD::HeartBtInt, "abc"},           {FIELD::HeartBtInt, "2147483648"},
-                            {FIELD::HeartBtInt, "1.5"},           {FIELD::HeartBtInt, ""},
-                            {FIELD::HeartBtInt, nullptr},         {FIELD::NextExpectedMsgSeqNum, "abc"},
-                            {FIELD::NextExpectedMsgSeqNum, "-1"}, {FIELD::NextExpectedMsgSeqNum, ""}};
+    } const unusable[] = {{FIELD::HeartBtInt, "-1"},
+                          {FIELD::HeartBtInt, "abc"},
+                          {FIELD::HeartBtInt, "2147483648"},
+                          {FIELD::HeartBtInt, "1.5"},
+                          {FIELD::HeartBtInt, ""},
+                          {FIELD::HeartBtInt, nullptr},
+                          {FIELD::NextExpectedMsgSeqNum, "abc"},
+                          {FIELD::NextExpectedMsgSeqNum, "-1"},
+                          {FIELD::NextExpectedMsgSeqNum, ""}};
 
-    SECTION("anAcceptorRefusesALogonItCannotRead")
+    SECTION("anAcceptorRefusesALogonItCannotUse")
     {
-        for (const auto &[field, text] : unreadable)
+        for (const auto &[field, text] : unusable)
         {
             for (const bool reset : {false, true})
             {
@@ -4377,7 +4382,7 @@ TEST_CASE_METHOD(noDictionaryFixture, "LogonWithoutDictionaryTests")
                 now += 1;
                 CHECK_NOTHROW(object->next(now));
 
-                // The next connection's Logon can be read.
+                // The next connection's Logon can be used.
                 object->setResponder(this);
                 object->next(logonWith(FIELD::HeartBtInt, "30", reset), now);
                 CHECK(object->isLoggedOn());
@@ -4386,9 +4391,9 @@ TEST_CASE_METHOD(noDictionaryFixture, "LogonWithoutDictionaryTests")
         }
     }
 
-    SECTION("anInitiatorRefusesAnUnaskedResetItCannotRead")
+    SECTION("anInitiatorRefusesAnUnaskedResetItCannotUse")
     {
-        for (const auto &[field, text] : unreadable)
+        for (const auto &[field, text] : unusable)
         {
             INFO("field " << field << (text ? std::string(" = ") + text : " is missing"));
             createSession(30);
@@ -4402,7 +4407,24 @@ TEST_CASE_METHOD(noDictionaryFixture, "LogonWithoutDictionaryTests")
             CHECK(object->getExpectedSenderNum() == 2);
             now += 1;
             CHECK_NOTHROW(object->next(now));
+
+            // It kept its own interval: the next connection stays logged on (#361).
+            object->setResponder(this);
+            object->next(now);
+            object->next(logonWith(FIELD::HeartBtInt, "30", false), now);
+            CHECK(object->isLoggedOn());
+            CHECK(disconnected == 1);
         }
+    }
+
+    SECTION("anAcceptorTakesZeroForNoHeartbeats")
+    {
+        createSession(0);
+        object->next(logonWith(FIELD::HeartBtInt, "0", false), now);
+        now += 1;
+        object->next(now);
+        CHECK(object->isLoggedOn());
+        CHECK(toHeartbeat == 0);
     }
 
     SECTION("aLogonThatLacksAFieldEndsALiveSessionsConnectionToo")
