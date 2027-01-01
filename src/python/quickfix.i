@@ -349,6 +349,15 @@ QUICKFIX_PYTHON_KEEPS_OWNER(FIX::FieldMap::getGroupRef)
 QUICKFIX_PYTHON_KEEPS_OWNER(FIX::FieldMap::getGroupPtr)
 QUICKFIX_PYTHON_KEEPS_OWNER(FIX::SessionSettings::get)
 %feature("pythonappend") FIX::FieldMap::getField %{if len(args) == 1 and isinstance(args[0], FieldBase): val = args[0]%}
+// C++'s += returns nothing, so Python would put None into the variable. SWIG also has such a call take the object from
+// Python, for the pointer that it expects back, and nobody would free it then (#373).
+%define QUICKFIX_PLUS(TYPE)
+%nodelobject FIX::TYPE::operator+=;
+%feature("pythonappend") FIX::TYPE::operator+= %{val = self%}
+%enddef
+QUICKFIX_PLUS(DateTime)
+QUICKFIX_PLUS(UtcTimeOnly)
+QUICKFIX_PLUS(LocalTimeOnly)
 %feature("pythonappend") FIX::FieldMap::getGroup %{val = group%}
 %feature("pythonappend") FIX::Message::getGroup %{val = group%}
 %feature("pythonappend") FIX::Header::getGroup %{val = group%}

@@ -20,6 +20,7 @@
 #include "config.h"
 
 #include <FieldTypes.h>
+#include <TimeRange.h>
 
 #include "catch_amalgamated.hpp"
 
@@ -59,5 +60,32 @@ TEST_CASE("UtcTimeOnlyTests")
         CHECK(object <= object);
         CHECK(object >= object);
         CHECK(object == object);
+    }
+
+    SECTION("secondsAddedPastMidnight")
+    {
+        UtcTimeOnly object(23, 59, 59);
+        object += 2;
+        CHECK(object == UtcTimeOnly(0, 0, 1));
+        object += -2;
+        CHECK(object == UtcTimeOnly(23, 59, 59));
+        object += 3 * 86400;
+        CHECK(object == UtcTimeOnly(23, 59, 59));
+
+        LocalTimeOnly local(23, 59, 59);
+        local += 2;
+        CHECK(local == LocalTimeOnly(0, 0, 1));
+        local += -2;
+        CHECK(local == LocalTimeOnly(23, 59, 59));
+    }
+
+    SECTION("aRangeWithACalculatedEndRunsPastMidnight")
+    {
+        const UtcTimeOnly start(20, 0, 0);
+        UtcTimeOnly end(start);
+        end += 8 * 3600;
+        TimeRange range(start, end);
+        CHECK(range.isInRange(UtcTimeStamp(3, 0, 0, 30, 12, 2026)));
+        CHECK(!range.isInRange(UtcTimeStamp(5, 0, 0, 30, 12, 2026)));
     }
 }

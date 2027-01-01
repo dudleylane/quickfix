@@ -777,7 +777,11 @@ class DateTime(object):
         return _quickfix.DateTime_set(self, *args)
 
     def __iadd__(self, seconds):
-        return _quickfix.DateTime___iadd__(self, seconds)
+        val = _quickfix.DateTime___iadd__(self, seconds)
+        val = self
+
+        return val
+
 
     @staticmethod
     def convertToNanos(fraction, precision):
@@ -861,6 +865,13 @@ class UtcTimeOnly(DateTime):
 
     def setCurrent(self):
         return _quickfix.UtcTimeOnly_setCurrent(self)
+
+    def __iadd__(self, seconds):
+        val = _quickfix.UtcTimeOnly___iadd__(self, seconds)
+        val = self
+
+        return val
+
     __swig_destroy__ = _quickfix.delete_UtcTimeOnly
 
 # Register UtcTimeOnly in _quickfix:
@@ -874,6 +885,13 @@ class LocalTimeOnly(DateTime):
 
     def setCurrent(self):
         return _quickfix.LocalTimeOnly_setCurrent(self)
+
+    def __iadd__(self, seconds):
+        val = _quickfix.LocalTimeOnly___iadd__(self, seconds)
+        val = self
+
+        return val
+
     __swig_destroy__ = _quickfix.delete_LocalTimeOnly
 
 # Register LocalTimeOnly in _quickfix:
