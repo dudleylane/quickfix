@@ -602,6 +602,26 @@ typedef FIX::SessionSettings SessionSettings;
 #endif
 }
 
+#ifdef SWIGPYTHON
+// Equal and in order by value, as the engine compares, whose operators stand outside the class, where SWIG does not wrap
+// them (#375). The hash follows the value, so a time that is used as a key must not be changed. Python makes > and >= of
+// < and <=. Ruby's are in quickfix_ruby.rb, Java's in java/quickfix.i.
+%extend FIX::DateTime {
+  bool operator==(const FIX::DateTime &other) const {
+    return *self == other;
+  }
+  bool operator<(const FIX::DateTime &other) const {
+    return *self < other;
+  }
+  bool operator<=(const FIX::DateTime &other) const {
+    return *self <= other;
+  }
+  size_t __hash__() const {
+    return std::hash<int64_t>()(self->m_time) + static_cast<size_t>(self->m_date);
+  }
+}
+#endif
+
 // A SessionID handed to Python or Ruby is its own copy, freed with its proxy (QuickfixBinding::handOver). Python's
 // onCreate also tells the transport views which session the script is told of (QuickfixTransportViews::told in
 // python/quickfix.i), before the script is: $symname is the director method's name here. Ruby's RubyApplication does

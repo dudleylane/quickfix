@@ -7277,6 +7277,18 @@ SWIGINTERNINLINE PyObject*
   return PyInt_FromSize_t((size_t) value);
 }
 
+SWIGINTERN bool FIX_DateTime_operator_Se__Se_(FIX::DateTime const *self,FIX::DateTime const &other){
+    return *self == other;
+  }
+SWIGINTERN bool FIX_DateTime_operator_Sl_(FIX::DateTime const *self,FIX::DateTime const &other){
+    return *self < other;
+  }
+SWIGINTERN bool FIX_DateTime_operator_Sl__Se_(FIX::DateTime const *self,FIX::DateTime const &other){
+    return *self <= other;
+  }
+SWIGINTERN size_t FIX_DateTime___hash__(FIX::DateTime const *self){
+    return std::hash<int64_t>()(self->m_time) + static_cast<size_t>(self->m_date);
+  }
 SWIGINTERN PyObject *FIX_UtcTimeStamp_getDateTime(FIX::UtcTimeStamp *self){
       int y, m, d, h, mi, s, fs;
       self->getYMD(y, m, d);
@@ -25221,6 +25233,223 @@ SWIGINTERN PyObject *_wrap_DateTime_julianDate(PyObject *self, PyObject *args) {
     }
   }
   resultobj = SWIG_From_int(static_cast< int >(result));
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
+SWIGINTERN PyObject *_wrap_DateTime___eq__(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  FIX::DateTime *arg1 = (FIX::DateTime *) 0 ;
+  FIX::DateTime *arg2 = 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  void *argp2 = 0 ;
+  int res2 = 0 ;
+  PyObject *swig_obj[2] ;
+  bool result;
+  
+  (void)self;
+  if (!SWIG_Python_UnpackTuple(args, "DateTime___eq__", 2, 2, swig_obj)) SWIG_fail;
+  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_FIX__DateTime, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "DateTime___eq__" "', argument " "1"" of type '" "FIX::DateTime const *""'");
+  }
+  if (!argp1 && swig_obj[0] != Py_None) {
+    PyErr_SetString(PyExc_ReferenceError, "in method 'DateTime___eq__', argument 1: what it refers to was destroyed");
+    SWIG_fail;
+  }
+  arg1 = reinterpret_cast< FIX::DateTime * >(argp1);
+  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_FIX__DateTime,  0  | 0);
+  if (!SWIG_IsOK(res2)) {
+    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "DateTime___eq__" "', argument " "2"" of type '" "FIX::DateTime const &""'"); 
+  }
+  if (!argp2) {
+    SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "DateTime___eq__" "', argument " "2"" of type '" "FIX::DateTime const &""'"); 
+  }
+  arg2 = reinterpret_cast< FIX::DateTime * >(argp2);
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      {
+        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
+            result = (bool)FIX_DateTime_operator_Se__Se_((FIX::DateTime const *)arg1,(FIX::DateTime const &)*arg2);
+            SWIG_PYTHON_THREAD_END_ALLOW;
+          }
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_bool(static_cast< bool >(result));
+  return resultobj;
+fail:
+  if (PyErr_Occurred() && !PyErr_ExceptionMatches(PyExc_TypeError)) {
+    return NULL;
+  }
+  PyErr_Clear();
+  SWIG_Py_INCREF(Py_NotImplemented);
+  return Py_NotImplemented;
+}
+
+
+SWIGINTERN PyObject *_wrap_DateTime___lt__(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  FIX::DateTime *arg1 = (FIX::DateTime *) 0 ;
+  FIX::DateTime *arg2 = 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  void *argp2 = 0 ;
+  int res2 = 0 ;
+  PyObject *swig_obj[2] ;
+  bool result;
+  
+  (void)self;
+  if (!SWIG_Python_UnpackTuple(args, "DateTime___lt__", 2, 2, swig_obj)) SWIG_fail;
+  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_FIX__DateTime, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "DateTime___lt__" "', argument " "1"" of type '" "FIX::DateTime const *""'");
+  }
+  if (!argp1 && swig_obj[0] != Py_None) {
+    PyErr_SetString(PyExc_ReferenceError, "in method 'DateTime___lt__', argument 1: what it refers to was destroyed");
+    SWIG_fail;
+  }
+  arg1 = reinterpret_cast< FIX::DateTime * >(argp1);
+  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_FIX__DateTime,  0  | 0);
+  if (!SWIG_IsOK(res2)) {
+    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "DateTime___lt__" "', argument " "2"" of type '" "FIX::DateTime const &""'"); 
+  }
+  if (!argp2) {
+    SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "DateTime___lt__" "', argument " "2"" of type '" "FIX::DateTime const &""'"); 
+  }
+  arg2 = reinterpret_cast< FIX::DateTime * >(argp2);
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      {
+        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
+            result = (bool)FIX_DateTime_operator_Sl_((FIX::DateTime const *)arg1,(FIX::DateTime const &)*arg2);
+            SWIG_PYTHON_THREAD_END_ALLOW;
+          }
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_bool(static_cast< bool >(result));
+  return resultobj;
+fail:
+  if (PyErr_Occurred() && !PyErr_ExceptionMatches(PyExc_TypeError)) {
+    return NULL;
+  }
+  PyErr_Clear();
+  SWIG_Py_INCREF(Py_NotImplemented);
+  return Py_NotImplemented;
+}
+
+
+SWIGINTERN PyObject *_wrap_DateTime___le__(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  FIX::DateTime *arg1 = (FIX::DateTime *) 0 ;
+  FIX::DateTime *arg2 = 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  void *argp2 = 0 ;
+  int res2 = 0 ;
+  PyObject *swig_obj[2] ;
+  bool result;
+  
+  (void)self;
+  if (!SWIG_Python_UnpackTuple(args, "DateTime___le__", 2, 2, swig_obj)) SWIG_fail;
+  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_FIX__DateTime, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "DateTime___le__" "', argument " "1"" of type '" "FIX::DateTime const *""'");
+  }
+  if (!argp1 && swig_obj[0] != Py_None) {
+    PyErr_SetString(PyExc_ReferenceError, "in method 'DateTime___le__', argument 1: what it refers to was destroyed");
+    SWIG_fail;
+  }
+  arg1 = reinterpret_cast< FIX::DateTime * >(argp1);
+  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_FIX__DateTime,  0  | 0);
+  if (!SWIG_IsOK(res2)) {
+    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "DateTime___le__" "', argument " "2"" of type '" "FIX::DateTime const &""'"); 
+  }
+  if (!argp2) {
+    SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "DateTime___le__" "', argument " "2"" of type '" "FIX::DateTime const &""'"); 
+  }
+  arg2 = reinterpret_cast< FIX::DateTime * >(argp2);
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      {
+        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
+            result = (bool)FIX_DateTime_operator_Sl__Se_((FIX::DateTime const *)arg1,(FIX::DateTime const &)*arg2);
+            SWIG_PYTHON_THREAD_END_ALLOW;
+          }
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_bool(static_cast< bool >(result));
+  return resultobj;
+fail:
+  if (PyErr_Occurred() && !PyErr_ExceptionMatches(PyExc_TypeError)) {
+    return NULL;
+  }
+  PyErr_Clear();
+  SWIG_Py_INCREF(Py_NotImplemented);
+  return Py_NotImplemented;
+}
+
+
+SWIGINTERN PyObject *_wrap_DateTime___hash__(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  FIX::DateTime *arg1 = (FIX::DateTime *) 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  PyObject *swig_obj[1] ;
+  size_t result;
+  
+  (void)self;
+  if (!args) SWIG_fail;
+  swig_obj[0] = args;
+  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_FIX__DateTime, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "DateTime___hash__" "', argument " "1"" of type '" "FIX::DateTime const *""'");
+  }
+  if (!argp1 && swig_obj[0] != Py_None) {
+    PyErr_SetString(PyExc_ReferenceError, "in method 'DateTime___hash__', argument 1: what it refers to was destroyed");
+    SWIG_fail;
+  }
+  arg1 = reinterpret_cast< FIX::DateTime * >(argp1);
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      {
+        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
+            result = FIX_DateTime___hash__((FIX::DateTime const *)arg1);
+            SWIG_PYTHON_THREAD_END_ALLOW;
+          }
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_size_t(static_cast< size_t >(result));
   return resultobj;
 fail:
   return NULL;
@@ -168712,6 +168941,10 @@ static PyMethodDef SwigMethods[] = {
 	 { "DateTime_fromLocalTimeT", _wrap_DateTime_fromLocalTimeT, METH_VARARGS, NULL},
 	 { "DateTime_fromTm", _wrap_DateTime_fromTm, METH_VARARGS, NULL},
 	 { "DateTime_julianDate", _wrap_DateTime_julianDate, METH_VARARGS, NULL},
+	 { "DateTime___eq__", _wrap_DateTime___eq__, METH_VARARGS, NULL},
+	 { "DateTime___lt__", _wrap_DateTime___lt__, METH_VARARGS, NULL},
+	 { "DateTime___le__", _wrap_DateTime___le__, METH_VARARGS, NULL},
+	 { "DateTime___hash__", _wrap_DateTime___hash__, METH_O, NULL},
 	 { "DateTime_swigregister", DateTime_swigregister, METH_O, NULL},
 	 { "DateTime_swiginit", DateTime_swiginit, METH_VARARGS, NULL},
 	 { "__sub__", _wrap___sub__, METH_VARARGS, NULL},

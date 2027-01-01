@@ -8,7 +8,7 @@
 
 package com.dudleylane.quickfix;
 
-public class DateTime {
+public class DateTime implements Comparable<DateTime> {
   private transient long swigCPtr;
   protected transient boolean swigCMemOwn;
 
@@ -46,6 +46,23 @@ public class DateTime {
       }
       swigCPtr = 0;
     }
+  }
+
+  /** Whether both are the same moment, or the same time of day. A time that is used as a key must not be changed. */
+  @Override
+  public boolean equals(Object obj) {
+    return obj instanceof DateTime other && compareTo(other) == 0;
+  }
+
+  @Override
+  public int hashCode() {
+    return 31 * getM_date() + Long.hashCode(getM_time());
+  }
+
+  @Override
+  public int compareTo(DateTime other) {
+    int days = Integer.compare(getM_date(), other.getM_date());
+    return days != 0 ? days : Long.compare(getM_time(), other.getM_time());
   }
 
   public void setM_date(int value) {

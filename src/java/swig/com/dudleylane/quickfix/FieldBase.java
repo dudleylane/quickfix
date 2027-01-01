@@ -48,6 +48,17 @@ public class FieldBase {
     }
   }
 
+  /** Whether both have the same tag and the same text. A field that is used as a key must not be changed. */
+  @Override
+  public boolean equals(Object obj) {
+    return obj instanceof FieldBase other && getTag() == other.getTag() && getString().equals(other.getString());
+  }
+
+  @Override
+  public int hashCode() {
+    return 31 * getTag() + getString().hashCode();
+  }
+
   public FieldBase(int tag, String string) {
     this(quickfixJNI.new_FieldBase__SWIG_0(tag, string), true);
   }

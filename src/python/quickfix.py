@@ -815,6 +815,18 @@ class DateTime(object):
     def julianDate(year, month, day):
         return _quickfix.DateTime_julianDate(year, month, day)
 
+    def __eq__(self, other):
+        return _quickfix.DateTime___eq__(self, other)
+
+    def __lt__(self, other):
+        return _quickfix.DateTime___lt__(self, other)
+
+    def __le__(self, other):
+        return _quickfix.DateTime___le__(self, other)
+
+    def __hash__(self):
+        return _quickfix.DateTime___hash__(self)
+
 # Register DateTime in _quickfix:
 _quickfix.DateTime_swigregister(DateTime)
 cvar = _quickfix.cvar
