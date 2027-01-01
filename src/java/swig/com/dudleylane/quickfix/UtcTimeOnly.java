@@ -68,16 +68,16 @@ public class UtcTimeOnly extends DateTime {
     this(quickfixJNI.new_UtcTimeOnly__SWIG_4(hour, minute, second, fraction, precision), true);
   }
 
-  public UtcTimeOnly(SWIGTYPE_p_time_t time, int millisecond) {
-    this(quickfixJNI.new_UtcTimeOnly__SWIG_5(SWIGTYPE_p_time_t.getCPtr(time), millisecond), true);
+  public UtcTimeOnly(long time, int millisecond) {
+    this(quickfixJNI.new_UtcTimeOnly__SWIG_5(time, millisecond), true);
   }
 
-  public UtcTimeOnly(SWIGTYPE_p_time_t time) {
-    this(quickfixJNI.new_UtcTimeOnly__SWIG_6(SWIGTYPE_p_time_t.getCPtr(time)), true);
+  public UtcTimeOnly(long time) {
+    this(quickfixJNI.new_UtcTimeOnly__SWIG_6(time), true);
   }
 
-  public UtcTimeOnly(SWIGTYPE_p_time_t time, int fraction, int precision) {
-    this(quickfixJNI.new_UtcTimeOnly__SWIG_7(SWIGTYPE_p_time_t.getCPtr(time), fraction, precision), true);
+  public UtcTimeOnly(long time, int fraction, int precision) {
+    this(quickfixJNI.new_UtcTimeOnly__SWIG_7(time, fraction, precision), true);
   }
 
   public UtcTimeOnly(SWIGTYPE_p_tm time, int millisecond) {

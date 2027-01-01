@@ -295,14 +295,6 @@ public class Message extends FieldMap {
     return quickfixJNI.Message_isAdminMsgType(msgType);
   }
 
-  public static SWIGTYPE_p_ApplVerID toApplVerID(String value) {
-    return new SWIGTYPE_p_ApplVerID(quickfixJNI.Message_toApplVerID(value), true);
-  }
-
-  public static SWIGTYPE_p_BeginString toBeginString(SWIGTYPE_p_ApplVerID applVerID) {
-    return new SWIGTYPE_p_BeginString(quickfixJNI.Message_toBeginString(SWIGTYPE_p_ApplVerID.getCPtr(applVerID)), true);
-  }
-
   public static boolean isHeaderField(int field) {
     return quickfixJNI.Message_isHeaderField__SWIG_0(field);
   }
@@ -373,6 +365,14 @@ public class Message extends FieldMap {
 
   public String __str__() {
     return quickfixJNI.Message___str__(swigCPtr, this);
+  }
+
+  public static String toApplVerID(String beginString) {
+    return quickfixJNI.Message_toApplVerID(beginString);
+  }
+
+  public static String toBeginString(String applVerID) {
+    return quickfixJNI.Message_toBeginString(applVerID);
   }
 
 }

@@ -91,4 +91,20 @@ public class MessageTests {
         Check.isTrue(java.util.Arrays.equals(data, parsed.getFieldBytes(96)), "the parse kept every byte");
         Check.isTrue(java.util.Arrays.equals(wire, parsed.toBytes()), "and the message round-trips as bytes");
     }
+
+    /** Each of these gave an object that Java could not read (#374). */
+    public void testTypeAndVersionAsText() {
+        Check.equal("D", quickfix.identifyType(wire()), "the type of a raw message");
+        Check.raises(MessageParseError.class, () -> quickfix.identifyType("8=FIX.4.2"));
+        Check.equal("4", Message.toApplVerID("FIX.4.2"), "the ApplVerID of FIX.4.2");
+        Check.equal("FIX.4.2", Message.toBeginString("4"), "and back");
+    }
+
+    public void testSecondsSince1970() {
+        Check.equal(1798632000L, new UtcTimeStamp(12, 0, 0, 30, 12, 2026).getTimeT(), "a time's seconds");
+        Check.equal(1798632000L, new UtcTimeStamp(1798632000L).getTimeT(), "and back");
+        Check.equal(250, DateTime.fromUtcTimeT(1798632000L, 250000, 6).getMillisecond(), "with microseconds");
+        Check.equal(2100, new UtcTimeStamp(4102444800L).getYear(), "after 2038");
+        Check.equal(30, new UtcTimeStamp(12, 30, 15).getMinute(), "three ints are an hour, a minute and a second");
+    }
 }

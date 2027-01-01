@@ -76,16 +76,16 @@ public class LocalTimeStamp extends DateTime {
     this(quickfixJNI.new_LocalTimeStamp__SWIG_6(hour, minute, second, fraction, date, month, year, precision), true);
   }
 
-  public LocalTimeStamp(SWIGTYPE_p_time_t time, int millisecond) {
-    this(quickfixJNI.new_LocalTimeStamp__SWIG_7(SWIGTYPE_p_time_t.getCPtr(time), millisecond), true);
+  public LocalTimeStamp(long time, int millisecond) {
+    this(quickfixJNI.new_LocalTimeStamp__SWIG_7(time, millisecond), true);
   }
 
-  public LocalTimeStamp(SWIGTYPE_p_time_t time) {
-    this(quickfixJNI.new_LocalTimeStamp__SWIG_8(SWIGTYPE_p_time_t.getCPtr(time)), true);
+  public LocalTimeStamp(long time) {
+    this(quickfixJNI.new_LocalTimeStamp__SWIG_8(time), true);
   }
 
-  public LocalTimeStamp(SWIGTYPE_p_time_t time, int fraction, int precision) {
-    this(quickfixJNI.new_LocalTimeStamp__SWIG_9(SWIGTYPE_p_time_t.getCPtr(time), fraction, precision), true);
+  public LocalTimeStamp(long time, int fraction, int precision) {
+    this(quickfixJNI.new_LocalTimeStamp__SWIG_9(time, fraction, precision), true);
   }
 
   public LocalTimeStamp(SWIGTYPE_p_tm time, int millisecond) {

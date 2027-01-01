@@ -1984,6 +1984,9 @@ SWIGINTERN std::string FIX_FieldBase___str__(FIX::FieldBase *self){
   }
 SWIGINTERN QuickfixBytes FIX_FieldMap_getFieldBytes(FIX::FieldMap const *self,int tag){ return self->getField(tag); }
 SWIGINTERN void FIX_FieldMap_setFieldBytes(FIX::FieldMap *self,int tag,QuickfixBytes const &value){ self->setField(tag, value); }
+
+std::string quickfixIdentifyType(const std::string &message) { return FIX::identifyType(message).getValue(); }
+
 SWIGINTERN QuickfixBytes FIX_Message_toBytes(FIX::Message const *self){ return self->toString(); }
 SWIGINTERN void FIX_Message_setBytes__SWIG_0(FIX::Message *self,QuickfixBytes const &message,bool validate=true){ self->setString(message, validate); }
 SWIGINTERN void FIX_Message_setBytes__SWIG_2(FIX::Message *self,QuickfixBytes const &message,bool validate,FIX::DataDictionary const *dictionary){
@@ -1993,6 +1996,12 @@ SWIGINTERN std::string FIX_Message_getHeaderField(FIX::Message const *self,int t
 SWIGINTERN void FIX_Message_setHeaderField(FIX::Message *self,int tag,std::string const &value){ self->getHeader().setField(tag, value); }
 SWIGINTERN std::string FIX_Message___str__(FIX::Message *self){
     return self->toString();
+  }
+SWIGINTERN std::string FIX_Message_applVerIDText(std::string const &beginString){
+    return FIX::Message::toApplVerID(beginString).getValue();
+  }
+SWIGINTERN std::string FIX_Message_beginStringText(std::string const &applVerID){
+    return FIX::Message::toBeginString(FIX::ApplVerID(applVerID)).getValue();
   }
 SWIGINTERN std::string FIX_SessionID___str__(FIX::SessionID *self){
     return self->toString();
@@ -5937,7 +5946,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1getT
       return 0;
     }
   }
-  *(time_t **)&jresult = new time_t(result); 
+  jresult = (jlong)result; 
   return jresult;
 }
 
@@ -6666,17 +6675,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1from
   jlong jresult = 0 ;
   time_t arg1 ;
   int arg2 ;
-  time_t *argp1 ;
   FIX::DateTime result;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   arg2 = (int)jarg2; 
   {
     try
@@ -6707,17 +6710,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1from
 SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1fromUtcTimeT_1_1SWIG_11(JNIEnv *jenv, jclass jcls, jlong jarg1) {
   jlong jresult = 0 ;
   time_t arg1 ;
-  time_t *argp1 ;
   FIX::DateTime result;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   {
     try
     {
@@ -6748,17 +6745,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1from
   jlong jresult = 0 ;
   time_t arg1 ;
   int arg2 ;
-  time_t *argp1 ;
   FIX::DateTime result;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   arg2 = (int)jarg2; 
   {
     try
@@ -6789,17 +6780,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1from
 SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1fromLocalTimeT_1_1SWIG_11(JNIEnv *jenv, jclass jcls, jlong jarg1) {
   jlong jresult = 0 ;
   time_t arg1 ;
-  time_t *argp1 ;
   FIX::DateTime result;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   {
     try
     {
@@ -6831,17 +6816,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1from
   time_t arg1 ;
   int arg2 ;
   int arg3 ;
-  time_t *argp1 ;
   FIX::DateTime result;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   arg2 = (int)jarg2; 
   arg3 = (int)jarg3; 
   {
@@ -6875,17 +6854,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1from
   time_t arg1 ;
   int arg2 ;
   int arg3 ;
-  time_t *argp1 ;
   FIX::DateTime result;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   arg2 = (int)jarg2; 
   arg3 = (int)jarg3; 
   {
@@ -7439,17 +7412,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeSt
   jlong jresult = 0 ;
   time_t arg1 ;
   int arg2 ;
-  time_t *argp1 ;
   FIX::UtcTimeStamp *result = 0 ;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   arg2 = (int)jarg2; 
   {
     try
@@ -7480,17 +7447,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeSt
 SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeStamp_1_1SWIG_19(JNIEnv *jenv, jclass jcls, jlong jarg1) {
   jlong jresult = 0 ;
   time_t arg1 ;
-  time_t *argp1 ;
   FIX::UtcTimeStamp *result = 0 ;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   {
     try
     {
@@ -7522,17 +7483,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeSt
   time_t arg1 ;
   int arg2 ;
   int arg3 ;
-  time_t *argp1 ;
   FIX::UtcTimeStamp *result = 0 ;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   arg2 = (int)jarg2; 
   arg3 = (int)jarg3; 
   {
@@ -8032,17 +7987,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
   jlong jresult = 0 ;
   time_t arg1 ;
   int arg2 ;
-  time_t *argp1 ;
   FIX::LocalTimeStamp *result = 0 ;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   arg2 = (int)jarg2; 
   {
     try
@@ -8073,17 +8022,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
 SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeStamp_1_1SWIG_18(JNIEnv *jenv, jclass jcls, jlong jarg1) {
   jlong jresult = 0 ;
   time_t arg1 ;
-  time_t *argp1 ;
   FIX::LocalTimeStamp *result = 0 ;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   {
     try
     {
@@ -8115,17 +8058,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
   time_t arg1 ;
   int arg2 ;
   int arg3 ;
-  time_t *argp1 ;
   FIX::LocalTimeStamp *result = 0 ;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   arg2 = (int)jarg2; 
   arg3 = (int)jarg3; 
   {
@@ -8526,17 +8463,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOn
   jlong jresult = 0 ;
   time_t arg1 ;
   int arg2 ;
-  time_t *argp1 ;
   FIX::UtcTimeOnly *result = 0 ;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   arg2 = (int)jarg2; 
   {
     try
@@ -8567,17 +8498,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOn
 SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOnly_1_1SWIG_16(JNIEnv *jenv, jclass jcls, jlong jarg1) {
   jlong jresult = 0 ;
   time_t arg1 ;
-  time_t *argp1 ;
   FIX::UtcTimeOnly *result = 0 ;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   {
     try
     {
@@ -8609,17 +8534,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOn
   time_t arg1 ;
   int arg2 ;
   int arg3 ;
-  time_t *argp1 ;
   FIX::UtcTimeOnly *result = 0 ;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   arg2 = (int)jarg2; 
   arg3 = (int)jarg3; 
   {
@@ -9020,17 +8939,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
   jlong jresult = 0 ;
   time_t arg1 ;
   int arg2 ;
-  time_t *argp1 ;
   FIX::LocalTimeOnly *result = 0 ;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   arg2 = (int)jarg2; 
   {
     try
@@ -9061,17 +8974,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
 SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeOnly_1_1SWIG_16(JNIEnv *jenv, jclass jcls, jlong jarg1) {
   jlong jresult = 0 ;
   time_t arg1 ;
-  time_t *argp1 ;
   FIX::LocalTimeOnly *result = 0 ;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   {
     try
     {
@@ -9103,17 +9010,11 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
   time_t arg1 ;
   int arg2 ;
   int arg3 ;
-  time_t *argp1 ;
   FIX::LocalTimeOnly *result = 0 ;
   
   (void)jenv;
   (void)jcls;
-  argp1 = *(time_t **)&jarg1; 
-  if (!argp1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Attempt to dereference null time_t");
-    return 0;
-  }
-  arg1 = *argp1; 
+  arg1 = (time_t)jarg1; 
   arg2 = (int)jarg2; 
   arg3 = (int)jarg3; 
   {
@@ -15081,6 +14982,48 @@ SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_FieldMap_1setFi
 }
 
 
+SWIGEXPORT jstring JNICALL Java_com_dudleylane_quickfix_quickfixJNI_identifyType(JNIEnv *jenv, jclass jcls, jstring jarg1) {
+  jstring jresult = 0 ;
+  std::string *arg1 = 0 ;
+  std::string result;
+  
+  (void)jenv;
+  (void)jcls;
+  if(!jarg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "null string");
+    return 0;
+  }
+  const char *arg1_pstr = (const char *)jenv->GetStringUTFChars(jarg1, 0); 
+  if (!arg1_pstr) return 0;
+  std::string arg1_str(arg1_pstr);
+  arg1 = &arg1_str;
+  jenv->ReleaseStringUTFChars(jarg1, arg1_pstr); 
+  {
+    try
+    {
+      result = quickfixIdentifyType((std::string const &)*arg1);
+    }
+    catch (const FIX::Exception &e)
+    {
+      QuickfixJava::throwToJava(jenv, e);
+      return 0;
+    }
+    catch (const std::exception &e)
+    {
+      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
+      return 0;
+    }
+    catch (...)
+    {
+      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
+      return 0;
+    }
+  }
+  jresult = jenv->NewStringUTF((&result)->c_str()); 
+  return jresult;
+}
+
+
 SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1Header_1_1SWIG_10(JNIEnv *jenv, jclass jcls) {
   jlong jresult = 0 ;
   FIX::Header *result = 0 ;
@@ -18503,86 +18446,6 @@ SWIGEXPORT jboolean JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Message_1is
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Message_1toApplVerID(JNIEnv *jenv, jclass jcls, jstring jarg1) {
-  jlong jresult = 0 ;
-  std::string *arg1 = 0 ;
-  ApplVerID result;
-  
-  (void)jenv;
-  (void)jcls;
-  if(!jarg1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "null string");
-    return 0;
-  }
-  const char *arg1_pstr = (const char *)jenv->GetStringUTFChars(jarg1, 0); 
-  if (!arg1_pstr) return 0;
-  std::string arg1_str(arg1_pstr);
-  arg1 = &arg1_str;
-  jenv->ReleaseStringUTFChars(jarg1, arg1_pstr); 
-  {
-    try
-    {
-      result = FIX::Message::toApplVerID((std::string const &)*arg1);
-    }
-    catch (const FIX::Exception &e)
-    {
-      QuickfixJava::throwToJava(jenv, e);
-      return 0;
-    }
-    catch (const std::exception &e)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
-      return 0;
-    }
-    catch (...)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
-      return 0;
-    }
-  }
-  *(ApplVerID **)&jresult = new ApplVerID(result); 
-  return jresult;
-}
-
-
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Message_1toBeginString(JNIEnv *jenv, jclass jcls, jlong jarg1) {
-  jlong jresult = 0 ;
-  ApplVerID *arg1 = 0 ;
-  BeginString result;
-  
-  (void)jenv;
-  (void)jcls;
-  arg1 = *(ApplVerID **)&jarg1;
-  if (!arg1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "ApplVerID const & is null");
-    return 0;
-  } 
-  {
-    try
-    {
-      result = FIX::Message::toBeginString((ApplVerID const &)*arg1);
-    }
-    catch (const FIX::Exception &e)
-    {
-      QuickfixJava::throwToJava(jenv, e);
-      return 0;
-    }
-    catch (const std::exception &e)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
-      return 0;
-    }
-    catch (...)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
-      return 0;
-    }
-  }
-  *(BeginString **)&jresult = new BeginString(result); 
-  return jresult;
-}
-
-
 SWIGEXPORT jboolean JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Message_1isHeaderField_1_1SWIG_10(JNIEnv *jenv, jclass jcls, jint jarg1) {
   jboolean jresult = 0 ;
   int arg1 ;
@@ -19339,10 +19202,10 @@ SWIGEXPORT jstring JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Message_1_1_
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_identifyType(JNIEnv *jenv, jclass jcls, jstring jarg1) {
-  jlong jresult = 0 ;
+SWIGEXPORT jstring JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Message_1toApplVerID(JNIEnv *jenv, jclass jcls, jstring jarg1) {
+  jstring jresult = 0 ;
   std::string *arg1 = 0 ;
-  MsgType result;
+  std::string result;
   
   (void)jenv;
   (void)jcls;
@@ -19358,7 +19221,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_identifyType(J
   {
     try
     {
-      result = FIX::identifyType((std::string const &)*arg1);
+      result = FIX_Message_applVerIDText((std::string const &)*arg1);
     }
     catch (const FIX::Exception &e)
     {
@@ -19376,7 +19239,49 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_identifyType(J
       return 0;
     }
   }
-  *(MsgType **)&jresult = new MsgType(result); 
+  jresult = jenv->NewStringUTF((&result)->c_str()); 
+  return jresult;
+}
+
+
+SWIGEXPORT jstring JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Message_1toBeginString(JNIEnv *jenv, jclass jcls, jstring jarg1) {
+  jstring jresult = 0 ;
+  std::string *arg1 = 0 ;
+  std::string result;
+  
+  (void)jenv;
+  (void)jcls;
+  if(!jarg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "null string");
+    return 0;
+  }
+  const char *arg1_pstr = (const char *)jenv->GetStringUTFChars(jarg1, 0); 
+  if (!arg1_pstr) return 0;
+  std::string arg1_str(arg1_pstr);
+  arg1 = &arg1_str;
+  jenv->ReleaseStringUTFChars(jarg1, arg1_pstr); 
+  {
+    try
+    {
+      result = FIX_Message_beginStringText((std::string const &)*arg1);
+    }
+    catch (const FIX::Exception &e)
+    {
+      QuickfixJava::throwToJava(jenv, e);
+      return 0;
+    }
+    catch (const std::exception &e)
+    {
+      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
+      return 0;
+    }
+    catch (...)
+    {
+      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
+      return 0;
+    }
+  }
+  jresult = jenv->NewStringUTF((&result)->c_str()); 
   return jresult;
 }
 

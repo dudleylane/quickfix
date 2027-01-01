@@ -23,5 +23,16 @@ class TimeTestCase(unittest.TestCase):
 				self.assertEqual((time.getHour(), time.getMinute(), time.getSecond()), (0, 0, 1))
 				self.assertEqual(time.getJulianDate(), 0)
 
+	# A time_t was an object that Python could not read, and no number was taken for one (#374).
+	def test_secondsSince1970(self):
+		self.assertEqual(fix.UtcTimeStamp(12, 0, 0, 30, 12, 2026).getTimeT(), 1798632000)
+		self.assertEqual(fix.UtcTimeStamp(1798632000).getTimeT(), 1798632000)
+		self.assertEqual(fix.UtcTimeStamp(1798632000, 250).getMillisecond(), 250)
+		self.assertEqual(fix.DateTime.fromUtcTimeT(1798632000, 250000, 6).getMillisecond(), 250)
+		self.assertEqual(fix.UtcTimeOnly(1798632000).getHour(), 12)
+		self.assertEqual(fix.UtcTimeStamp(4102444800).getYear(), 2100)
+		# Three numbers are an hour, a minute and a second.
+		self.assertEqual(fix.UtcTimeStamp(12, 30, 15).getMinute(), 30)
+
 if __name__ == '__main__':
 	unittest.main()

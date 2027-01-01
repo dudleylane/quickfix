@@ -280,5 +280,30 @@ class MessageTestCase(unittest.TestCase):
         self.object.getGroup( 3, group )
         self.assertEqual( "C", group.getField(clOrdID).getString() )
 
+    # Each of these gave an object that Python could not read, or refused the right argument (#374).
+    def test_sessionID(self):
+        self.object.getHeader().setField( fix.BeginString("FIX.4.2") )
+        self.object.getHeader().setField( fix.SenderCompID("SENDER") )
+        self.object.getHeader().setField( fix.TargetCompID("TARGET") )
+        self.assertEqual( fix.SessionID("FIX.4.2", "SENDER", "TARGET"), self.object.getSessionID() )
+        self.assertEqual( "FIX.4.2:SENDER->TARGET:Q", self.object.getSessionID("Q").toString() )
+        self.object.setSessionID( fix.SessionID("FIX.4.4", "A", "B") )
+        self.assertEqual( "FIX.4.4:A->B", self.object.getSessionID().toString() )
+
+    def test_headerAndTrailerFieldsOfADictionary(self):
+        dictionary = fix.DataDictionary()
+        dictionary.addHeaderField( 9999, False )
+        dictionary.addTrailerField( 9998, False )
+        self.assertTrue( fix.Message.isHeaderField( 9999, dictionary ) )
+        self.assertFalse( fix.Message.isHeaderField( 9998, dictionary ) )
+        self.assertTrue( fix.Message.isTrailerField( 9998, dictionary ) )
+        self.assertFalse( fix.Message.isTrailerField( 9999, dictionary ) )
+
+    def test_typeAndVersionAsText(self):
+        self.assertEqual( "D", fix.identifyType("8=FIX.4.2\0019=5\00135=D\00110=181\001") )
+        self.assertRaises( fix.MessageParseError, fix.identifyType, "8=FIX.4.2" )
+        self.assertEqual( "4", fix.Message.toApplVerID("FIX.4.2") )
+        self.assertEqual( "FIX.4.2", fix.Message.toBeginString("4") )
+
 if __name__ == '__main__':
     unittest.main()

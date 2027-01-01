@@ -18,8 +18,8 @@ public class quickfix {
     quickfixJNI.swap(FieldBase.getCPtr(lhs), lhs, FieldBase.getCPtr(rhs), rhs);
   }
 
-  public static SWIGTYPE_p_MsgType identifyType(String message) {
-    return new SWIGTYPE_p_MsgType(quickfixJNI.identifyType(message), true);
+  public static String identifyType(String message) {
+    return quickfixJNI.identifyType(message);
   }
 
   public static String getBeginString_FIXT11() {

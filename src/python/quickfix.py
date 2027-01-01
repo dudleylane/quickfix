@@ -1395,6 +1395,9 @@ class FieldMap(object):
 
 # Register FieldMap in _quickfix:
 _quickfix.FieldMap_swigregister(FieldMap)
+
+def identifyType(message):
+    return _quickfix.identifyType(message)
 class Header(FieldMap):
     thisown = property(lambda x: x.this.own(), lambda x, v: x.this.own(v), doc="The membership flag")
     __repr__ = _swig_repr
@@ -1548,14 +1551,6 @@ class Message(FieldMap):
         return _quickfix.Message_isAdminMsgType(msgType)
 
     @staticmethod
-    def toApplVerID(value):
-        return _quickfix.Message_toApplVerID(value)
-
-    @staticmethod
-    def toBeginString(applVerID):
-        return _quickfix.Message_toBeginString(applVerID)
-
-    @staticmethod
     def isHeaderField(*args):
         return _quickfix.Message_isHeaderField(*args)
 
@@ -1572,11 +1567,16 @@ class Message(FieldMap):
     def __str__(self):
         return _quickfix.Message___str__(self)
 
+    @staticmethod
+    def toApplVerID(beginString):
+        return _quickfix.Message_toApplVerID(beginString)
+
+    @staticmethod
+    def toBeginString(applVerID):
+        return _quickfix.Message_toBeginString(applVerID)
+
 # Register Message in _quickfix:
 _quickfix.Message_swigregister(Message)
-
-def identifyType(message):
-    return _quickfix.identifyType(message)
 class Group(FieldMap):
     thisown = property(lambda x: x.this.own(), lambda x, v: x.this.own(v), doc="The membership flag")
     __repr__ = _swig_repr
