@@ -327,6 +327,10 @@ void Session::nextLogon(const Message &logon, const UtcTimeStamp &now)
     if (!m_state.initiate() || resetRequested)
     {
         heartBtInt = logon.getField<HeartBtInt>().getValue();
+        if (heartBtInt < 0) // by which the counterparty would always be late, on this connection and the next (#361)
+        {
+            throw IncorrectTagValue(FIELD::HeartBtInt);
+        }
     }
     std::optional<SEQNUM> nextExpectedMsgSeqNum;
     if (logon.isSetField(FIELD::NextExpectedMsgSeqNum))
