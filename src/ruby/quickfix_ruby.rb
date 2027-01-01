@@ -56,6 +56,24 @@ module Quickfix
 		end
 	end
 
+	# Equal and in order by value, as the engine compares (#375). A time that is
+	# used as a Hash key must not be changed.
+	class DateTime
+		include Comparable
+
+		def <=>( other )
+			[m_date, m_time] <=> [other.m_date, other.m_time] if other.is_a?( DateTime )
+		end
+
+		def eql?( other )
+			other.is_a?( DateTime ) && self == other
+		end
+
+		def hash
+			[m_date, m_time].hash
+		end
+	end
+
 	# The thread start() runs block() on. It is the transport's @quickfixThread
 	# before block() can run: one whose record raised never runs block(), and the
 	# raise is start()'s. The outcome is handed to the thread from an ensure that

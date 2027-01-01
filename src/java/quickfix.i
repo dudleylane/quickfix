@@ -487,6 +487,39 @@ inline FIX::SessionID *share(const FIX::SessionID &sessionID)
   }
 %}
 
+// Equal and in order by value, as the engine compares (#375).
+%typemap(javainterfaces) FIX::DateTime "Comparable<DateTime>"
+%typemap(javacode) FIX::DateTime %{
+  /** Whether both are the same moment, or the same time of day. A time that is used as a key must not be changed. */
+  @Override
+  public boolean equals(Object obj) {
+    return obj instanceof DateTime other && compareTo(other) == 0;
+  }
+
+  @Override
+  public int hashCode() {
+    return 31 * getM_date() + Long.hashCode(getM_time());
+  }
+
+  @Override
+  public int compareTo(DateTime other) {
+    int days = Integer.compare(getM_date(), other.getM_date());
+    return days != 0 ? days : Long.compare(getM_time(), other.getM_time());
+  }
+%}
+%typemap(javacode) FIX::FieldBase %{
+  /** Whether both have the same tag and the same text. A field that is used as a key must not be changed. */
+  @Override
+  public boolean equals(Object obj) {
+    return obj instanceof FieldBase other && getTag() == other.getTag() && getString().equals(other.getString());
+  }
+
+  @Override
+  public int hashCode() {
+    return 31 * getTag() + getString().hashCode();
+  }
+%}
+
 %typemap(javaclassmodifiers) FIX::Application %{
 /**
  * FIX::Application: the engine calls these on its own threads -- a reactor's, or a threaded transport's

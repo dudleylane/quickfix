@@ -12,6 +12,7 @@ raise "no such share: #{ENV['SHARE']}" unless share.between?(1, shares)
   FieldBaseTestCase
   MessageStoreTestCase
   MessageTestCase
+  TimeTestCase
   SessionSettingsTestCase
   SessionIDTestCase
   ViewTestCase
