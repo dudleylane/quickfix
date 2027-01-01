@@ -8,9 +8,9 @@
 # The base is built in a temporary worktree, Release, into its own output
 # directory. The two are then run alternately -- base, head, base, head --
 # pinned to three cores, each run starting once the load has settled or after
-# ten minutes regardless, and ptcompare.py judges the four runs. Three, not
-# two: pt's busy-polled round trip spins three threads, and skips itself with
-# fewer CPUs (#175).
+# five minutes regardless, and ptcompare.py judges the runs: two pairs of them,
+# and more only if it asks for another. Three cores, not two: pt's busy-polled
+# round trip spins three threads, and skips itself with fewer CPUs (#175).
 
 BASE=$1
 COUNT=${2:-500000}
@@ -56,8 +56,9 @@ cmake -S "$WORK/base" -B "$WORK/base/build" -G Ninja -DCMAKE_BUILD_TYPE=Release 
     echo "FAILED: could not configure $BASE"
     exit 1
 }
-# Quiet unless it fails: Ninja reports a failed compile on stdout, not stderr (#178).
-cmake --build "$WORK/base/build" --target pt -j"$(nproc)" > "$WORK/base-build.txt" 2>&1 || {
+# Quiet unless it fails: Ninja reports a failed compile on stdout, not stderr (#178). Through CI's compiler cache
+# (ccache.sh), the base's paths count as relative to its own worktree, whose name is another one in each run.
+CCACHE_BASEDIR="$WORK/base" cmake --build "$WORK/base/build" --target pt -j"$(nproc)" > "$WORK/base-build.txt" 2>&1 || {
     cat "$WORK/base-build.txt"
     echo "FAILED: could not build pt at $BASE"
     exit 1
@@ -66,7 +67,7 @@ cmake --build "$WORK/base/build" --target pt -j"$(nproc)" > "$WORK/base-build.tx
 settle()
 {
     waited=0
-    while [ "$(awk '{ print ($1 < 2.0) }' /proc/loadavg)" != 1 ] && [ "$waited" -lt 600 ]; do
+    while [ "$(awk '{ print ($1 < 2.0) }' /proc/loadavg)" != 1 ] && [ "$waited" -lt 300 ]; do
         sleep 10
         waited=$((waited + 10))
     done
@@ -84,9 +85,25 @@ run()
     }
 }
 
-for i in 1 2; do
-    run base $i "$WORK/base/test" "$WORK/base/out/pt" 54323
-    run head $i "$TEST" "$TEST/pt" 54324
+# ptcompare.py's status 3 asks for another pair: a third where the first two
+# disagree about a benchmark, or more where other programs ran beside those of
+# whole sessions. Five pairs take about as long as two did before #406.
+PAIRS=5
+set --
+pair=1
+status=3
+while [ "$status" = 3 ] && [ "$pair" -le "$PAIRS" ]; do
+    run base "$pair" "$WORK/base/test" "$WORK/base/out/pt" 54323
+    run head "$pair" "$TEST" "$TEST/pt" 54324
+    set -- "$@" "$WORK/base-$pair.txt" "$WORK/head-$pair.txt"
+    if [ "$pair" -gt 1 ]; then
+        python3 "$TEST/ptcompare.py" "$@"
+        status=$?
+    fi
+    pair=$((pair + 1))
 done
-
-python3 "$TEST/ptcompare.py" "$WORK/base-1.txt" "$WORK/head-1.txt" "$WORK/base-2.txt" "$WORK/head-2.txt"
+if [ "$status" = 3 ]; then
+    echo "INCONCLUSIVE: other programs ran beside too many of the $PAIRS pairs -- re-run when the machine is quiet"
+    status=1
+fi
+exit "$status"

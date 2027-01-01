@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
 """Compares pt runs of two builds and fails on a regression (#93).
 
-    ptcompare.py BASE1 HEAD1 BASE2 HEAD2
+    ptcompare.py BASE1 HEAD1 BASE2 HEAD2 [BASE3 HEAD3 ...]
 
 Each argument is one pt run's output. The two builds are run alternately --
 base, head, base, head -- so that drift in the machine's load lands on both
-sides. A benchmark regresses when the head's median is slower than the base's
-by more than THRESHOLD in both pairs, which keeps one disturbed run from
-failing the comparison. Benchmarks faster than MIN_US are reported but never
-fail it: at a few nanoseconds per operation the run-to-run variation on this
-runner reaches 10%, more than any regression worth gating on.
+sides. Two pairs of runs that agree decide a benchmark: it regressed if the
+head's median was slower than the base's by more than THRESHOLD in both, and
+did not if it was in neither. So one disturbed run neither fails the comparison
+nor hides a regression: where the first two pairs disagree, a third decides
+(#406), and the exit status 3 asks for it. Benchmarks faster than MIN_US are
+reported but never fail it: at a few nanoseconds per operation the run-to-run
+variation on this runner reaches 10%, more than any regression worth gating on.
 
-A benchmark for which all four runs give its cost in cycles is judged by that,
-the others by time. The processor's clock drops as other cores are busy, and
-one build's runs can so take 15% longer than the other's for the same work, in
-as many cycles (#318).
+A benchmark for which all runs give its cost in cycles is judged by that, the
+others by time. The processor's clock drops as other cores are busy, and one
+build's runs can so take 15% longer than the other's for the same work, in as
+many cycles (#318).
 
 The benchmarks of whole sessions have no such figure, only the number of CPUs
 that other programs kept busy meanwhile. A pair of runs counts for one of them
-only if that stayed under QUIET in both. Without a pair that counts and shows
-it no slower, or two that count, it is not judged, and the comparison is
-inconclusive at best.
+only if that stayed under QUIET in both.
 
-When the two pairs disagree by more than NOISE on more than NOISY_SHARE of
-the benchmarks, the machine was too busy for either verdict, and the run is
-reported inconclusive -- still a failure, but one that asks for a re-run on a
-quiet machine rather than for a fix (#115).
+When the pairs disagree by more than NOISE on more than NOISY_SHARE of the
+benchmarks, the machine was too busy for any verdict, and the run is reported
+inconclusive -- still a failure, but one that asks for a re-run on a quiet
+machine rather than for a fix (#115).
 """
 
 import re
@@ -55,54 +55,55 @@ def medians(path):
 
 
 def main(argv):
-    if len(argv) != 5:
+    if len(argv) < 5 or len(argv) % 2 == 0:
         print(__doc__.strip().splitlines()[2].strip(), file=sys.stderr)
         return 2
-    base1, head1, base2, head2 = (medians(p) for p in argv[1:])
-    if not base1 or not head1:
+    runs = [medians(path) for path in argv[1:]]
+    if not all(runs):
         print('FAILED: a pt run printed no benchmarks', file=sys.stderr)
         return 1
+    pairs = list(zip(runs[::2], runs[1::2]))
 
-    regressions, unjudged = [], []
+    regressions, undecided = [], []
     noisy = compared = 0
-    print(f"{'benchmark':72} {'base us':>9} {'head us':>9} {'pair 1':>7} {'pair 2':>7}  judged by")
-    for name, b1 in base1.items():
-        if name not in head1 or name not in base2 or name not in head2:
+    titles = ' '.join(f'pair {number}'.rjust(7) for number in range(1, len(pairs) + 1))
+    print(f"{'benchmark':72} {'base us':>9} {'head us':>9} {titles}  judged by")
+    for name in runs[0]:
+        if not all(name in run for run in runs):
             print(f'{name[:72]:72} only in one build')
             continue
-        h1, b2, h2 = head1[name], base2[name], head2[name]
-        by = 'cycles' if all(run['cycles'] for run in (b1, h1, b2, h2)) else 'time'
+        by = 'cycles' if all(run[name]['cycles'] for run in runs) else 'time'
         # Per pair: how much slower the head was, and whether that counts.
-        pairs = [(h[by] / b[by] - 1, by == 'cycles' or max(b['others'], h['others']) < QUIET)
-                 for b, h in ((b1, h1), (b2, h2))]
-        d1, d2 = pairs[0][0], pairs[1][0]
+        slower = [head[name][by] / base[name][by] - 1 for base, head in pairs]
+        counts = [by == 'cycles' or max(base[name]['others'], head[name]['others']) < QUIET for base, head in pairs]
         compared += 1
-        if abs(d1 - d2) > NOISE:
+        if max(slower) - min(slower) > NOISE:
             noisy += 1
-        base = min(b1['time'], b2['time'])
-        head = min(h1['time'], h2['time'])
+        base_us = min(base[name]['time'] for base, _ in pairs)
+        head_us = min(head[name]['time'] for _, head in pairs)
         flag = ''
-        if base >= MIN_US and all(slower > THRESHOLD or not counts for slower, counts in pairs):
-            if all(counts for _, counts in pairs):
+        if base_us >= MIN_US:
+            votes = [ratio > THRESHOLD for ratio, count in zip(slower, counts) if count]
+            if votes.count(True) >= 2:
                 flag = '  REGRESSION'
                 regressions.append(name)
-            else:
-                flag = '  not judged: other programs ran'
-                unjudged.append(name)
-        print(f'{name[:72]:72} {base:9.4f} {head:9.4f} {d1:+7.1%} {d2:+7.1%}  {by}{flag}')
+            elif votes.count(False) < 2:
+                flag = '  undecided' if all(counts) else '  undecided: other programs ran'
+                undecided.append(name)
+        ratios = ' '.join(f'{ratio:+7.1%}' for ratio in slower)
+        print(f'{name[:72]:72} {base_us:9.4f} {head_us:9.4f} {ratios}  {by}{flag}')
 
     if compared and noisy > NOISY_SHARE * compared:
-        print(f'INCONCLUSIVE: the two pairs disagree by more than {NOISE:.0%} on {noisy} of {compared} '
-              'benchmarks; the machine was too busy to judge -- re-run when it is quiet')
+        print(f'INCONCLUSIVE: the pairs disagree by more than {NOISE:.0%} on {noisy} of {compared} benchmarks; '
+              'the machine was too busy to judge -- re-run when it is quiet')
         return 1
     if regressions:
-        print(f'FAILED: {len(regressions)} benchmark(s) slower by more than {THRESHOLD:.0%} in both pairs')
+        print(f'FAILED: {len(regressions)} benchmark(s) slower by more than {THRESHOLD:.0%} in two pairs')
         return 1
-    if unjudged:
-        print(f'INCONCLUSIVE: {len(unjudged)} benchmark(s) of whole sessions shared the machine with other programs, '
-              f'which kept {QUIET} CPUs or more busy -- re-run when it is quiet')
-        return 1
-    print(f'No benchmark of {MIN_US} us or more is slower by more than {THRESHOLD:.0%} in both pairs')
+    if undecided:
+        print(f'{len(undecided)} benchmark(s) need another pair of runs')
+        return 3
+    print(f'No benchmark of {MIN_US} us or more is slower by more than {THRESHOLD:.0%} in two pairs')
     return 0
 
 

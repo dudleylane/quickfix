@@ -131,16 +131,18 @@ This fork applies the following fixes and improvements over [quickfix/quickfix](
 #### Benchmark baseline
 
 To compare a change against its base, run `./ptgate.sh <base commit>` from `test/` after a Release
-build: it builds the base's `pt` in a temporary worktree, runs the two alternately twice, pinned,
-and `ptcompare.py` fails if a benchmark of 0.2 µs or more is over 10% slower in both pairs. CI runs
-it on pull requests and manual runs (#93). A benchmark that one thread runs is judged by its cost in
+build: it builds the base's `pt` in a temporary worktree, runs the two alternately, pinned, and
+`ptcompare.py` fails if a benchmark of 0.2 µs or more is over 10% slower in two pairs of runs. Two
+pairs that agree decide, and a third is run only where the first two disagree (#406). CI runs it on
+pull requests and manual runs (#93). A benchmark that one thread runs is judged by its cost in
 cycles, which `pt` prints beside its time where the kernel lets it count them
 (`perf_event_paranoid` 2 or below): the processor's clock drops as other cores are busy, and the same
 code then takes longer, 9% with two of them busy on the machine it was measured on and 15% with three
 (#318). The benchmarks of whole sessions are judged by time, and only between runs that had the
 machine to themselves: `pt` prints how many CPUs other programs kept busy (`others`), and where that
-is half of one or more the comparison ends as inconclusive. So it still needs a quiet machine, also
-because a program on the other half of `pt`'s own core doubles the cycles too.
+is half of one or more the pair doesn't count for them. Another is run instead, and if five pairs are
+not enough, the comparison ends as inconclusive. So it still needs a quiet machine, also because a
+program on the other half of `pt`'s own core doubles the cycles too.
 
 `pt` sends from one thread. `ptsenders`, built beside it, measures several threads sending on one
 session (#184). It is open loop: each sender follows its own schedule, and a message's delay counts
@@ -193,7 +195,10 @@ Both kinds now run non-stop sessions (`NonStopSession=Y`). They were daily sessi
 00:00 UTC and drop the message in hand, so a `pt` running then waited for ever (#186). A daily
 session also checks the time on every message it receives, about 42 ns by a probe here, so these
 rows read about 1.5% faster than the captures above (one message received per streamed order) and
-the round trips about 0.2% (two per trip).
+the round trips about 0.2% (two per trip). And all passes of such a row now share one connection;
+each used to make its own (#406). With `SocketNodelay=N` a connection's first burst waits once for a
+delayed acknowledgement, about 40 ms, which every pass of a streaming row included: at `-c 100000`
+those two rows read about 0.4 μs less than the captures above.
 
 **Before `c658c6f2` and `c150d178` the Store and streaming rows measured `pt`, not the engine.** The
 streaming benchmarks polled for the last message every 100 ms and stopped the clock at the poll, so
@@ -721,11 +726,11 @@ benchmark baseline's threaded round trip with `SocketBusyPoll=Y` added. Like tha
 `MemoryStoreFactory`, no log, no data dictionary and `PersistMessages=N`, and its sending thread spins
 for the echo. It is pinned by `taskset` rather than `SocketThreadAffinity`, since a benchmark cannot
 know which CPUs a machine has. It spins three threads, so it skips itself where the process may use
-fewer than three CPUs (`ptgate` pins three), and it runs at most 20,000 round trips, because on a
-machine short of cores a trip takes milliseconds. Quiet and pinned to CPUs 1–3 on the benchmark
-baseline's machine, three runs of `./pt -p <port> -c 100000 -r 9` measured 20.7–21.3 μs per round
-trip (p50 19.6–19.9 μs, p99 42–43 μs), against 34.3–35.2 μs (p99 about 60 μs) for the blocking-read
-row beside it.
+fewer than three CPUs (`ptgate` pins three), and like the other two it runs at most 20,000 round
+trips, because on a machine short of cores a trip takes milliseconds. Quiet and pinned to CPUs 1–3
+on the benchmark baseline's machine, three runs of `./pt -p <port> -c 100000 -r 9` measured
+20.7–21.3 μs per round trip (p50 19.6–19.9 μs, p99 42–43 μs), against 34.3–35.2 μs (p99 about 60 μs)
+for the blocking-read row beside it.
 
 One sleep remains. While another thread's `send()` holds a connection's socket, the connection
 thread's spinning read waits in the kernel for the socket's lock, so with one order in flight, as in
