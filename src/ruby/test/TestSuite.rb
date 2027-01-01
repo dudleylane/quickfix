@@ -6,6 +6,7 @@ raise "no such share: #{ENV['SHARE']}" unless share.between?(1, shares)
 
 %w[
   TestPortsTestCase
+  HiddenNamesTestCase
   DataDictionaryTestCase
   DictionaryTestCase
   FieldBaseTestCase

@@ -114,6 +114,36 @@ class CloseTestCase < Test::Unit::TestCase
 		assert(status.success?, "exit status #{status.inspect}\n#{output}")
 	end
 
+	# An exception of Ruby's own ended start's thread, not one of FIX's (#386).
+	def test_close_deletes_a_transport_whose_start_the_script_ended
+		lines, status, output = runChild('raised_into_start')
+		assert_equal('IOError', lines['start_ended_with'], output)
+		assert_equal('IOError', lines['close'], output)
+		assert_equal('ObjectPreviouslyDeleted', lines['method_after_close'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	def test_the_exit_hook_deletes_a_transport_whose_start_the_script_ended
+		lines, status, output = runChild('raised_into_start_at_exit')
+		assert_equal('true', lines['deleted_by_the_hook'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	def test_a_timeout_ends_a_close_that_waits
+		lines, status, output = runChild('timeout_in_close')
+		assert_equal('Timeout::Error', lines['close'], output)
+		assert_equal('true', lines['at_once'], output)
+		assert_equal('closed', lines['second_close'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
+	def test_start_returns_when_a_close_deletes_its_transport
+		lines, status, output = runChild('closed_during_start')
+		assert_equal('Thread', lines['acceptor_start'], output)
+		assert_equal('Thread', lines['initiator_start'], output)
+		assert(status.success?, "exit status #{status.inspect}\n#{output}")
+	end
+
 	def test_close_does_not_free_a_transport_inside_a_poll_delivered_callback
 		lines, status, output = runChild('poll_race')
 		# poll() is registered while it runs, so close() from another thread reported the transport still
