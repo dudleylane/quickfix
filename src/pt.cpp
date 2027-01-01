@@ -46,6 +46,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <linux/perf_event.h>
@@ -88,9 +89,12 @@ long testCreateNewOrderSingleWithParties50SP2(int);
 long testSerializeNewOrderSingleWithParties50SP2(int);
 long testDeserializeNewOrderSingleWithParties50SP2(int);
 long testDeserializeAndValidateNewOrderSingleWithParties50SP2(int);
-long testSendOnSocket(int, short);
-long testSendOnThreadedSocket(int, short);
-template <typename Acceptor, typename Initiator> long testRoundTrip(int, short, bool busyPoll = false);
+// The passes of a benchmark of whole sessions: each call makes one of that many messages and returns what it took.
+using Passes = std::move_only_function<long(int)>;
+Passes sendOnSocket(short port);
+Passes sendOnThreadedSocket(short port);
+Passes roundTripOnSocket(short port);
+Passes roundTripOnThreadedSocket(short port, bool busyPoll);
 
 #ifndef _MSC_VER
 #include <ctime>
@@ -453,10 +457,11 @@ const bool DONT_VALIDATE = false;
 
 // The busy-polled round trip spins three threads -- the one that sends and waits for the echo, and both
 // connection threads -- so it runs only where the process may use three CPUs: with two, one of the three waits
-// out another's time slice on every trip, and the row would time the scheduler. Its round trips are capped for
-// the same reason: on a machine short of cores a trip takes milliseconds (a 6 ms median at load 27, #175), and
-// -c 500000 would then run for hours.
-static constexpr int BUSY_POLL_ROUND_TRIPS = 20000;
+// out another's time slice on every trip, and the row would time the scheduler. The round trips of all three rows
+// are capped for the same reason: on a machine short of cores a trip takes milliseconds (a 6 ms median at load 27,
+// #175), and -c 500000 would then run for hours. Nor do more of them make a row surer: two of the rows used to make
+// 500,000 trips, and differed as much from run to run as the capped one (#406).
+static constexpr int ROUND_TRIPS = 20000;
 
 // How long a session benchmark waits with nothing arriving before it fails. A message the sessions drop would
 // otherwise be waited for for ever: when they were daily sessions, a run crossing 00:00 UTC lost one to the
@@ -599,30 +604,22 @@ int main(int argc, char **argv)
             "Deserializing and validating FIX 5.0 SP2 NewOrderSingle messages with 3 parties",
             [&](int n) { return testDeserializeAndValidateNewOrderSingleWithParties50SP2(n); }, count);
 
-        run(
-            "Sending/Receiving NewOrderSingle/ExecutionReports on Socket",
-            [&](int n) { return testSendOnSocket(n, port); }, count, Threads::Several);
+        run("Sending/Receiving NewOrderSingle/ExecutionReports on Socket", sendOnSocket(port), count, Threads::Several);
 
-        run(
-            "Sending/Receiving NewOrderSingle/ExecutionReports on ThreadedSocket",
-            [&](int n) { return testSendOnThreadedSocket(n, port); }, count, Threads::Several);
+        run("Sending/Receiving NewOrderSingle/ExecutionReports on ThreadedSocket", sendOnThreadedSocket(port), count,
+            Threads::Several);
 
-        run(
-            "Round trip NewOrderSingle, one in flight, on Socket", [&](int n)
-            { return testRoundTrip<FIX::SocketAcceptor, FIX::SocketInitiator>(n, port); }, count, Threads::Several);
+        const int trips = std::min(count, ROUND_TRIPS);
 
-        run(
-            "Round trip NewOrderSingle, one in flight, on ThreadedSocket",
-            [&](int n) { return testRoundTrip<FIX::ThreadedSocketAcceptor, FIX::ThreadedSocketInitiator>(n, port); },
-            count, Threads::Several);
+        run("Round trip NewOrderSingle, one in flight, on Socket", roundTripOnSocket(port), trips, Threads::Several);
+
+        run("Round trip NewOrderSingle, one in flight, on ThreadedSocket", roundTripOnThreadedSocket(port, false),
+            trips, Threads::Several);
 
         const char *busyPolled = "Round trip NewOrderSingle, one in flight, on ThreadedSocket, busy-polled";
         if (availableCpus() >= 3)
         {
-            run(
-                busyPolled, [&](int n)
-                { return testRoundTrip<FIX::ThreadedSocketAcceptor, FIX::ThreadedSocketInitiator>(n, port, true); },
-                std::min(count, BUSY_POLL_ROUND_TRIPS), Threads::Several);
+            run(busyPolled, roundTripOnThreadedSocket(port, true), trips, Threads::Several);
         }
         else
         {
@@ -1194,11 +1191,18 @@ public:
         }
     }
 
-    int getCount() { return m_count; }
+    int getCount() const { return m_count; }
 
-    /// Records the tick at which the target-th message arrives, so a benchmark's clock stops then, not when
-    /// its waiting loop next looks. It looked every 100 ms, which added up to that much to each run.
-    void expect(int target) { m_target.store(target); }
+    /// Expects that many messages more, and records the tick at which the last of them arrives, so a benchmark's clock
+    /// stops then, not when its waiting loop next looks. It looked every 100 ms, which added up to that much to each
+    /// run.
+    void expect(int messages)
+    {
+        m_doneAt.store(messages > 0 ? 0 : GetTickCount());
+        m_target.store(m_count + messages);
+    }
+
+    /// That tick, or 0 until they have all arrived.
     long doneAt() const { return m_doneAt.load(); }
 
 private:
@@ -1239,14 +1243,15 @@ std::string stalled(long arrived, long expected)
            std::to_string(expected) + " messages in";
 }
 
-// Waits for the target-th message, and returns false once none has arrived for STALL_SECONDS.
-bool waitForMessages(TestApplication &application, int target)
+// Waits for the messages that the application expects, and returns false once none has arrived for STALL_SECONDS.
+bool waitForMessages(const TestApplication &application)
 {
     int seen = -1;
     auto lastArrival = std::chrono::steady_clock::now();
-    for (int arrived = application.getCount(); arrived < target; arrived = application.getCount())
+    while (application.doneAt() == 0)
     {
         const auto now = std::chrono::steady_clock::now();
+        const int arrived = application.getCount();
         if (arrived != seen)
         {
             seen = arrived;
@@ -1350,219 +1355,158 @@ long testDeserializeAndValidateNewOrderSingleWithParties50SP2(int count)
                       [&] { message.setString(string, VALIDATE, s_fixtDictionary.get(), s_fix50sp2Dictionary.get()); });
 }
 
-long testSendOnSocket(int count, short port)
+// The two ends of a session, logged on to each other in this process. All passes of a session benchmark use one such
+// pair: each pass used to make its own, and starting and stopping the transports took longer than a short pass (#406).
+// With Nagle's algorithm, a connection's first burst also waits once for a delayed acknowledgement, about 40 ms: that
+// belongs to the warm-up now.
+template <typename Acceptor, typename Initiator, typename Application> class SessionPair
 {
-    std::stringstream stream;
-    stream << "[DEFAULT]" << std::endl
-           << "SocketConnectHost=localhost" << std::endl
-           << "SocketConnectPort=" << (unsigned short)port << std::endl
-           << "SocketAcceptPort=" << (unsigned short)port << std::endl
-           << "SocketReuseAddress=Y"
-           << std::endl
-           // Non-stop: a daily session resets at 00:00 UTC, dropping the message in hand (see STALL_SECONDS).
-           << "NonStopSession=Y" << std::endl
-           << "UseDataDictionary=N" << std::endl
-           << "BeginString=FIX.4.2" << std::endl
-           << "PersistMessages=N"
-           << std::endl
-           // These send every message before waiting for any: a streaming throughput benchmark, which
-           // Nagle's algorithm helps by packing a burst into few segments. Pinned to N so the figure
-           // stays comparable across releases; SocketNodelay defaults to Y since #150, and the
-           // one-at-a-time round trip below measures what that is for.
-           << "SocketNodelay=N" << std::endl
-           << "[SESSION]" << std::endl
-           << "ConnectionType=acceptor" << std::endl
-           << "SenderCompID=SERVER" << std::endl
-           << "TargetCompID=CLIENT" << std::endl
-           << "[SESSION]" << std::endl
-           << "ConnectionType=initiator" << std::endl
-           << "SenderCompID=CLIENT" << std::endl
-           << "TargetCompID=SERVER" << std::endl
-           << "HeartBtInt=30" << std::endl;
-
-    FIX::ClOrdID clOrdID("ORDERID");
-    FIX::HandlInst handlInst('1');
-    FIX::Symbol symbol("LNUX");
-    FIX::Side side(FIX::Side_BUY);
-    FIX::TransactTime transactTime = FIX::TransactTime::now();
-    FIX::OrdType ordType(FIX::OrdType_MARKET);
-    FIX42::NewOrderSingle message(clOrdID, handlInst, symbol, side, transactTime, ordType);
-
-    FIX::SessionID sessionID("FIX.4.2", "CLIENT", "SERVER");
-
-    TestApplication application;
-    FIX::MemoryStoreFactory factory;
-    FIX::SessionSettings settings(stream);
-    FIX::ScreenLogFactory logFactory(settings);
-
-    FIX::SocketAcceptor acceptor(application, factory, settings);
-    acceptor.start();
-
-    FIX::SocketInitiator initiator(application, factory, settings);
-    initiator.start();
-
-    waitForLogon(sessionID, initiator, acceptor);
-
-    application.expect(count);
-    long start = GetTickCount();
-
-    for (int i = 0; i <= count; ++i)
+public:
+    SessionPair(short port, const std::string &setting)
+        : m_settings(settingsWith(port, setting)), m_acceptor(m_application, m_factory, m_settings),
+          m_initiator(m_application, m_factory, m_settings)
     {
-        FIX::Session::sendToTarget(message, sessionID);
+        m_acceptor.start();
+        m_initiator.start();
+        m_client = &waitForLogon(m_clientID, m_initiator, m_acceptor);
     }
 
-    const bool arrived = waitForMessages(application, count);
-    long ticks = application.doneAt() - start;
-
-    initiator.stop();
-    acceptor.stop();
-
-    if (!arrived)
+    ~SessionPair()
     {
-        throw std::runtime_error(stalled(application.getCount(), count));
+        m_initiator.stop();
+        m_acceptor.stop();
     }
-    return ticks;
-}
 
-long testSendOnThreadedSocket(int count, short port)
+protected:
+    const FIX::SessionID m_clientID{"FIX.4.2", "CLIENT", "SERVER"};
+    FIX42::NewOrderSingle m_order{FIX::ClOrdID("ORDERID"),  FIX::HandlInst('1'),
+                                  FIX::Symbol("LNUX"),      FIX::Side(FIX::Side_BUY),
+                                  FIX::TransactTime::now(), FIX::OrdType(FIX::OrdType_MARKET)};
+    Application m_application;
+    FIX::Session *m_client = nullptr;
+
+private:
+    static FIX::SessionSettings settingsWith(short port, const std::string &setting)
+    {
+        std::stringstream stream;
+        stream << "[DEFAULT]" << std::endl
+               << "SocketConnectHost=localhost" << std::endl
+               << "SocketConnectPort=" << (unsigned short)port << std::endl
+               << "SocketAcceptPort=" << (unsigned short)port << std::endl
+               << "SocketReuseAddress=Y" << std::endl
+               << setting
+               << std::endl
+               // Non-stop: a daily session resets at 00:00 UTC, dropping the message in hand (see STALL_SECONDS).
+               << "NonStopSession=Y" << std::endl
+               << "UseDataDictionary=N" << std::endl
+               << "BeginString=FIX.4.2" << std::endl
+               << "PersistMessages=N" << std::endl
+               << "[SESSION]" << std::endl
+               << "ConnectionType=acceptor" << std::endl
+               << "SenderCompID=SERVER" << std::endl
+               << "TargetCompID=CLIENT" << std::endl
+               << "[SESSION]" << std::endl
+               << "ConnectionType=initiator" << std::endl
+               << "SenderCompID=CLIENT" << std::endl
+               << "TargetCompID=SERVER" << std::endl
+               << "HeartBtInt=30" << std::endl;
+        return FIX::SessionSettings(stream);
+    }
+
+    FIX::MemoryStoreFactory m_factory;
+    FIX::SessionSettings m_settings;
+    Acceptor m_acceptor;
+    Initiator m_initiator;
+};
+
+// Sends every message before waiting for any: a streaming throughput benchmark, which Nagle's algorithm helps by
+// packing a burst into few segments. Pinned to SocketNodelay=N so the figure stays comparable across releases;
+// SocketNodelay defaults to Y since #150, and the one-at-a-time round trip below measures what that is for.
+template <typename Acceptor, typename Initiator>
+class Streaming : private SessionPair<Acceptor, Initiator, TestApplication>
 {
-    std::stringstream stream;
-    stream << "[DEFAULT]" << std::endl
-           << "SocketConnectHost=localhost" << std::endl
-           << "SocketConnectPort=" << (unsigned short)port << std::endl
-           << "SocketAcceptPort=" << (unsigned short)port << std::endl
-           << "SocketReuseAddress=Y"
-           << std::endl
-           // Non-stop: a daily session resets at 00:00 UTC, dropping the message in hand (see STALL_SECONDS).
-           << "NonStopSession=Y" << std::endl
-           << "UseDataDictionary=N" << std::endl
-           << "BeginString=FIX.4.2" << std::endl
-           << "PersistMessages=N"
-           << std::endl
-           // These send every message before waiting for any: a streaming throughput benchmark, which
-           // Nagle's algorithm helps by packing a burst into few segments. Pinned to N so the figure
-           // stays comparable across releases; SocketNodelay defaults to Y since #150, and the
-           // one-at-a-time round trip below measures what that is for.
-           << "SocketNodelay=N" << std::endl
-           << "[SESSION]" << std::endl
-           << "ConnectionType=acceptor" << std::endl
-           << "SenderCompID=SERVER" << std::endl
-           << "TargetCompID=CLIENT" << std::endl
-           << "[SESSION]" << std::endl
-           << "ConnectionType=initiator" << std::endl
-           << "SenderCompID=CLIENT" << std::endl
-           << "TargetCompID=SERVER" << std::endl
-           << "HeartBtInt=30" << std::endl;
+public:
+    explicit Streaming(short port) : SessionPair<Acceptor, Initiator, TestApplication>(port, "SocketNodelay=N") {}
 
-    FIX::ClOrdID clOrdID("ORDERID");
-    FIX::HandlInst handlInst('1');
-    FIX::Symbol symbol("LNUX");
-    FIX::Side side(FIX::Side_BUY);
-    FIX::TransactTime transactTime = FIX::TransactTime::now();
-    FIX::OrdType ordType(FIX::OrdType_MARKET);
-    FIX42::NewOrderSingle message(clOrdID, handlInst, symbol, side, transactTime, ordType);
-
-    FIX::SessionID sessionID("FIX.4.2", "CLIENT", "SERVER");
-
-    TestApplication application;
-    FIX::MemoryStoreFactory factory;
-    FIX::SessionSettings settings(stream);
-
-    FIX::ThreadedSocketAcceptor acceptor(application, factory, settings);
-    acceptor.start();
-
-    FIX::ThreadedSocketInitiator initiator(application, factory, settings);
-    initiator.start();
-
-    waitForLogon(sessionID, initiator, acceptor);
-
-    application.expect(count);
-    long start = GetTickCount();
-
-    for (int i = 0; i <= count; ++i)
+    long pass(int count)
     {
-        FIX::Session::sendToTarget(message, sessionID);
+        TestApplication &application = this->m_application;
+        const int before = application.getCount();
+        const long start = GetTickCount();
+        application.expect(count);
+        for (int i = 0; i < count; ++i)
+        {
+            FIX::Session::sendToTarget(this->m_order, this->m_clientID);
+        }
+        if (!waitForMessages(application))
+        {
+            throw std::runtime_error(stalled(application.getCount() - before, count));
+        }
+        return application.doneAt() - start;
     }
-
-    const bool arrived = waitForMessages(application, count);
-    long ticks = application.doneAt() - start;
-
-    initiator.stop();
-    acceptor.stop();
-
-    if (!arrived)
-    {
-        throw std::runtime_error(stalled(application.getCount(), count));
-    }
-    return ticks;
-}
+};
 
 // One NewOrderSingle in flight at a time: send it, wait for the server's echo, send the next. This is the
 // latency a single order sees end to end, with SocketNodelay at its default, Y. The client sends through
 // a cached Session*, as README's low-latency notes advise.
-template <typename Acceptor, typename Initiator> long testRoundTrip(int count, short port, bool busyPoll)
+template <typename Acceptor, typename Initiator>
+class RoundTrip : private SessionPair<Acceptor, Initiator, EchoApplication>
 {
-    std::stringstream stream;
-    stream << "[DEFAULT]" << std::endl
-           << "SocketConnectHost=localhost" << std::endl
-           << "SocketConnectPort=" << (unsigned short)port << std::endl
-           << "SocketAcceptPort=" << (unsigned short)port << std::endl
-           << "SocketReuseAddress=Y" << std::endl
-           << "SocketBusyPoll=" << (busyPoll ? "Y" : "N")
-           << std::endl
-           // Non-stop: a daily session resets at 00:00 UTC, dropping the message in hand (see STALL_SECONDS).
-           << "NonStopSession=Y" << std::endl
-           << "UseDataDictionary=N" << std::endl
-           << "BeginString=FIX.4.2" << std::endl
-           << "PersistMessages=N" << std::endl
-           << "[SESSION]" << std::endl
-           << "ConnectionType=acceptor" << std::endl
-           << "SenderCompID=SERVER" << std::endl
-           << "TargetCompID=CLIENT" << std::endl
-           << "[SESSION]" << std::endl
-           << "ConnectionType=initiator" << std::endl
-           << "SenderCompID=CLIENT" << std::endl
-           << "TargetCompID=SERVER" << std::endl
-           << "HeartBtInt=30" << std::endl;
-
-    FIX::ClOrdID clOrdID("ORDERID");
-    FIX::HandlInst handlInst('1');
-    FIX::Symbol symbol("LNUX");
-    FIX::Side side(FIX::Side_BUY);
-    FIX::TransactTime transactTime = FIX::TransactTime::now();
-    FIX::OrdType ordType(FIX::OrdType_MARKET);
-    FIX42::NewOrderSingle message(clOrdID, handlInst, symbol, side, transactTime, ordType);
-
-    EchoApplication application;
-    FIX::MemoryStoreFactory factory;
-    FIX::SessionSettings settings(stream);
-
-    Acceptor acceptor(application, factory, settings);
-    acceptor.start();
-    Initiator initiator(application, factory, settings);
-    initiator.start();
-
-    FIX::Session &client = waitForLogon(FIX::SessionID("FIX.4.2", "CLIENT", "SERVER"), initiator, acceptor);
-
-    long expected = application.echoes();
-    bool lost = false;
-    const long ticks = sampleLoop(count,
-                                  [&]
-                                  {
-                                      if (lost)
-                                      {
-                                          return;
-                                      }
-                                      client.send(message);
-                                      ++expected;
-                                      lost = !waitForEcho(application, expected);
-                                  });
-
-    initiator.stop();
-    acceptor.stop();
-    if (lost)
+public:
+    explicit RoundTrip(short port, bool busyPoll = false)
+        : SessionPair<Acceptor, Initiator, EchoApplication>(port, busyPoll ? "SocketBusyPoll=Y" : "SocketBusyPoll=N")
     {
-        throw std::runtime_error(stalled(application.echoes(), count + 1));
     }
-    return ticks;
+
+    long pass(int count)
+    {
+        EchoApplication &application = this->m_application;
+        const long before = application.echoes();
+        long expected = before;
+        bool lost = false;
+        const long ticks = sampleLoop(count,
+                                      [&]
+                                      {
+                                          if (lost)
+                                          {
+                                              return;
+                                          }
+                                          this->m_client->send(this->m_order);
+                                          ++expected;
+                                          lost = !waitForEcho(application, expected);
+                                      });
+        if (lost)
+        {
+            throw std::runtime_error(stalled(application.echoes() - before, count + 1));
+        }
+        return ticks;
+    }
+};
+
+// A session benchmark's passes. The first one makes the sessions, so that a failure to connect is reported against
+// this benchmark, and run() stops them as it ends.
+template <typename Benchmark, typename... Arguments> Passes passesOf(Arguments... arguments)
+{
+    return [=, benchmark = std::unique_ptr<Benchmark>()](int count) mutable
+    {
+        if (!benchmark)
+        {
+            benchmark = std::make_unique<Benchmark>(arguments...);
+        }
+        return benchmark->pass(count);
+    };
+}
+
+Passes sendOnSocket(short port) { return passesOf<Streaming<FIX::SocketAcceptor, FIX::SocketInitiator>>(port); }
+
+Passes sendOnThreadedSocket(short port)
+{
+    return passesOf<Streaming<FIX::ThreadedSocketAcceptor, FIX::ThreadedSocketInitiator>>(port);
+}
+
+Passes roundTripOnSocket(short port) { return passesOf<RoundTrip<FIX::SocketAcceptor, FIX::SocketInitiator>>(port); }
+
+Passes roundTripOnThreadedSocket(short port, bool busyPoll)
+{
+    return passesOf<RoundTrip<FIX::ThreadedSocketAcceptor, FIX::ThreadedSocketInitiator>>(port, busyPoll);
 }

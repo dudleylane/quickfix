@@ -547,7 +547,7 @@ jobs:
         if: matrix.configuration == 'Release' && github.event_name == 'push'
         working-directory: ./test
         # A hang would hold this runner, and every job queued for it, until
-        # GitHub's 6-hour job limit; the step takes 3 to 14 minutes.
+        # GitHub's 6-hour job limit; the step takes a minute or two.
         timeout-minutes: 45
         # -r 1: a smoke test does not need the repetition harness's default of
         # 5 runs per benchmark.
@@ -644,8 +644,8 @@ jobs:
   pt:
     # The regression gate (#93): the base's pt and this one, run alternately
     # and pinned, judged by ptcompare.py -- a benchmark of 0.2 us or more that
-    # is 10% slower in both pairs fails the job. The one job a push does not
-    # run: 13 to 35 minutes after a wait of its own for an idle machine, and a
+    # is over 10% slower in two pairs fails the job. The one job a push does not
+    # run: 13 to 20 minutes after a wait of its own for an idle machine, and a
     # push has only the previous commit as its base. The base is the pull
     # request's target, or the pt_base input -- the previous release, for a
     # release's manual run -- or the previous commit.
@@ -675,6 +675,13 @@ jobs:
         timeout-minutes: 1440
         run: test/waitidle.sh
 
+      - name: Keep what is compiled for the next runs
+        # As in the build job (test/ccache.sh, #389), for the base's build too.
+        shell: bash
+        env:
+          PULL_REQUEST_FROM: ${{ github.event.pull_request.head.repo.full_name }}
+        run: test/ccache.sh env >> "$GITHUB_ENV"
+
       - name: Build pt
         # pt_target builds pt and links test/pt to it, which ptgate.sh runs.
         shell: bash
@@ -685,9 +692,10 @@ jobs:
       - name: Compare pt with the base commit
         working-directory: ./test
         shell: bash
-        # 13 to 35 minutes when it passes, 71 at the most so far: up to four
-        # settle() waits of 10 minutes each come on top of the runs. A hang
-        # would otherwise hold the runner until the 6-hour job limit.
+        # Four runs of three minutes, and up to ten if two pairs don't decide.
+        # On a busy machine each waits up to 5 minutes for the load to settle
+        # first. A hang would otherwise hold the runner until the 6-hour job
+        # limit.
         timeout-minutes: 120
         # Through the environment, not interpolated into the script: an input
         # is text, and must not become shell.
@@ -701,3 +709,8 @@ jobs:
             || { echo "::error::pt_base '$PT_BASE' is not a commit"; exit 1; }
           # In its own loopback, like the tests: two runs can still overlap.
           ./isolate.sh ./ptgate.sh "$base"
+
+      - name: Show how much was compiled
+        # Last, since the comparison builds the base.
+        if: ${{ !cancelled() }}
+        run: test/ccache.sh report
