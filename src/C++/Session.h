@@ -365,6 +365,9 @@ private:
     std::atomic<bool> m_validateLengthAndChecksum;
     std::atomic<bool> m_sendNextExpectedMsgSeqNum;
     std::atomic<bool> m_isNonStopSession;
+    // The interval that an initiator was given, with which each of its connections begins (#404). It takes four bytes
+    // that were unused, so the class layout is as it was.
+    const int m_ownHeartBtInt;
     std::set<std::string> m_allowedRemoteAddresses;
 
     SessionState m_state;
