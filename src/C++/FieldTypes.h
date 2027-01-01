@@ -684,6 +684,13 @@ public:
         DateTime d = nowUtc();
         m_time = d.m_time;
     }
+
+    /// Add a number of seconds to this. 00:00 follows on 23:59:59: a time of day has no date to carry into (#373).
+    void operator+=(int seconds)
+    {
+        DateTime::operator+=(seconds);
+        clearDate();
+    }
 };
 
 /// Time only represented in local time.
@@ -724,6 +731,13 @@ public:
     {
         DateTime d = nowLocal();
         m_time = d.m_time;
+    }
+
+    /// Add a number of seconds to this. 00:00 follows on 23:59:59: a time of day has no date to carry into (#373).
+    void operator+=(int seconds)
+    {
+        DateTime::operator+=(seconds);
+        clearDate();
     }
 };
 

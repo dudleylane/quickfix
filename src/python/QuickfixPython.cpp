@@ -24358,7 +24358,7 @@ SWIGINTERN PyObject *_wrap_DateTime___iadd__(PyObject *self, PyObject *args) {
   
   (void)self;
   if (!SWIG_Python_UnpackTuple(args, "DateTime___iadd__", 2, 2, swig_obj)) SWIG_fail;
-  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_FIX__DateTime, SWIG_POINTER_DISOWN |  0 );
+  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_FIX__DateTime, 0 |  0 );
   if (!SWIG_IsOK(res1)) {
     SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "DateTime___iadd__" "', argument " "1"" of type '" "FIX::DateTime *""'");
   }
@@ -29017,6 +29017,55 @@ fail:
 }
 
 
+SWIGINTERN PyObject *_wrap_UtcTimeOnly___iadd__(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  FIX::UtcTimeOnly *arg1 = (FIX::UtcTimeOnly *) 0 ;
+  int arg2 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  PyObject *swig_obj[2] ;
+  
+  (void)self;
+  if (!SWIG_Python_UnpackTuple(args, "UtcTimeOnly___iadd__", 2, 2, swig_obj)) SWIG_fail;
+  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_FIX__UtcTimeOnly, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "UtcTimeOnly___iadd__" "', argument " "1"" of type '" "FIX::UtcTimeOnly *""'");
+  }
+  if (!argp1 && swig_obj[0] != Py_None) {
+    PyErr_SetString(PyExc_ReferenceError, "in method 'UtcTimeOnly___iadd__', argument 1: what it refers to was destroyed");
+    SWIG_fail;
+  }
+  arg1 = reinterpret_cast< FIX::UtcTimeOnly * >(argp1);
+  ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "UtcTimeOnly___iadd__" "', argument " "2"" of type '" "int""'");
+  } 
+  arg2 = static_cast< int >(val2);
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      {
+        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
+            (arg1)->operator +=(arg2);
+            SWIG_PYTHON_THREAD_END_ALLOW;
+          }
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_Py_Void();
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
 SWIGINTERN PyObject *_wrap_delete_UtcTimeOnly(PyObject *self, PyObject *args) {
   PyObject *resultobj = 0;
   FIX::UtcTimeOnly *arg1 = (FIX::UtcTimeOnly *) 0 ;
@@ -29862,6 +29911,55 @@ SWIGINTERN PyObject *_wrap_LocalTimeOnly_setCurrent(PyObject *self, PyObject *ar
       {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
             (arg1)->setCurrent();
+            SWIG_PYTHON_THREAD_END_ALLOW;
+          }
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_Py_Void();
+  return resultobj;
+fail:
+  return NULL;
+}
+
+
+SWIGINTERN PyObject *_wrap_LocalTimeOnly___iadd__(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  FIX::LocalTimeOnly *arg1 = (FIX::LocalTimeOnly *) 0 ;
+  int arg2 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  PyObject *swig_obj[2] ;
+  
+  (void)self;
+  if (!SWIG_Python_UnpackTuple(args, "LocalTimeOnly___iadd__", 2, 2, swig_obj)) SWIG_fail;
+  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_FIX__LocalTimeOnly, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "LocalTimeOnly___iadd__" "', argument " "1"" of type '" "FIX::LocalTimeOnly *""'");
+  }
+  if (!argp1 && swig_obj[0] != Py_None) {
+    PyErr_SetString(PyExc_ReferenceError, "in method 'LocalTimeOnly___iadd__', argument 1: what it refers to was destroyed");
+    SWIG_fail;
+  }
+  arg1 = reinterpret_cast< FIX::LocalTimeOnly * >(argp1);
+  ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "LocalTimeOnly___iadd__" "', argument " "2"" of type '" "int""'");
+  } 
+  arg2 = static_cast< int >(val2);
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      {
+        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
+            (arg1)->operator +=(arg2);
             SWIG_PYTHON_THREAD_END_ALLOW;
           }
           return true;
@@ -169020,11 +169118,13 @@ static PyMethodDef SwigMethods[] = {
 	 { "LocalTimeStamp_swiginit", LocalTimeStamp_swiginit, METH_VARARGS, NULL},
 	 { "new_UtcTimeOnly", _wrap_new_UtcTimeOnly, METH_VARARGS, NULL},
 	 { "UtcTimeOnly_setCurrent", _wrap_UtcTimeOnly_setCurrent, METH_O, NULL},
+	 { "UtcTimeOnly___iadd__", _wrap_UtcTimeOnly___iadd__, METH_VARARGS, NULL},
 	 { "delete_UtcTimeOnly", _wrap_delete_UtcTimeOnly, METH_O, NULL},
 	 { "UtcTimeOnly_swigregister", UtcTimeOnly_swigregister, METH_O, NULL},
 	 { "UtcTimeOnly_swiginit", UtcTimeOnly_swiginit, METH_VARARGS, NULL},
 	 { "new_LocalTimeOnly", _wrap_new_LocalTimeOnly, METH_VARARGS, NULL},
 	 { "LocalTimeOnly_setCurrent", _wrap_LocalTimeOnly_setCurrent, METH_O, NULL},
+	 { "LocalTimeOnly___iadd__", _wrap_LocalTimeOnly___iadd__, METH_VARARGS, NULL},
 	 { "delete_LocalTimeOnly", _wrap_delete_LocalTimeOnly, METH_O, NULL},
 	 { "LocalTimeOnly_swigregister", LocalTimeOnly_swigregister, METH_O, NULL},
 	 { "LocalTimeOnly_swiginit", LocalTimeOnly_swiginit, METH_VARARGS, NULL},
