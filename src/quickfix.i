@@ -1426,9 +1426,46 @@ size_t applicationCount()
 
 %include "../C++/Except.h"
 %include "../C++/Exceptions.h"
+#ifndef SWIGRUBY
+// A number of seconds. For Ruby SWIG makes it a Time.
+%apply long long { time_t };
+#endif
+#ifdef SWIGPYTHON
+// Python cannot tell these from an hour, a minute and a second. DateTime.fromUtcTimeT() and fromLocalTimeT() take the
+// same three numbers.
+%ignore FIX::UtcTimeStamp::UtcTimeStamp(time_t, int, int);
+%ignore FIX::LocalTimeStamp::LocalTimeStamp(time_t, int, int);
+%ignore FIX::UtcTimeOnly::UtcTimeOnly(time_t, int, int);
+%ignore FIX::LocalTimeOnly::LocalTimeOnly(time_t, int, int);
+#endif
 %include "../C++/FieldTypes.h"
 %include "../C++/Field.h"
 %include "../C++/FieldMap.h"
+// Message.h names these before their own headers are read. SWIG would take them for types that it does not know, and a
+// script could neither pass nor read one (#374).
+namespace FIX
+{
+class DataDictionary;
+class SessionID;
+} // namespace FIX
+// These give fields whose classes are not wrapped, so a script gets the text (#374).
+%ignore FIX::identifyType;
+%ignore FIX::Message::toApplVerID;
+%ignore FIX::Message::toBeginString;
+%rename(identifyType) quickfixIdentifyType;
+%rename(toApplVerID) FIX::Message::applVerIDText;
+%rename(toBeginString) FIX::Message::beginStringText;
+%extend FIX::Message {
+  static std::string applVerIDText(const std::string &beginString) {
+    return FIX::Message::toApplVerID(beginString).getValue();
+  }
+  static std::string beginStringText(const std::string &applVerID) {
+    return FIX::Message::toBeginString(FIX::ApplVerID(applVerID)).getValue();
+  }
+}
+%inline %{
+std::string quickfixIdentifyType(const std::string &message) { return FIX::identifyType(message).getValue(); }
+%}
 %include "../C++/Message.h"
 %include "../C++/Group.h"
 %include "../C++/Field.h"

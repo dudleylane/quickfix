@@ -330,6 +330,7 @@ public class quickfixJNI {
   public final static native long FieldMap_g_end__SWIG_0(long jarg1, FieldMap jarg1_);
   public final static native byte[] FieldMap_getFieldBytes(long jarg1, FieldMap jarg1_, int jarg2);
   public final static native void FieldMap_setFieldBytes(long jarg1, FieldMap jarg1_, int jarg2, byte[] jarg3);
+  public final static native String identifyType(String jarg1);
   public final static native long new_Header__SWIG_0();
   public final static native long new_Header__SWIG_1(long jarg1);
   public final static native void Header_addGroup(long jarg1, Header jarg1_, long jarg2, Group jarg2_);
@@ -405,8 +406,6 @@ public class quickfixJNI {
   public final static native boolean Message_isEmpty(long jarg1, Message jarg1_);
   public final static native void Message_clear(long jarg1, Message jarg1_);
   public final static native boolean Message_isAdminMsgType(String jarg1);
-  public final static native long Message_toApplVerID(String jarg1);
-  public final static native long Message_toBeginString(long jarg1);
   public final static native boolean Message_isHeaderField__SWIG_0(int jarg1);
   public final static native boolean Message_isHeaderField__SWIG_1(long jarg1, FieldBase jarg1_, long jarg2, DataDictionary jarg2_);
   public final static native boolean Message_isHeaderField__SWIG_2(long jarg1, FieldBase jarg1_);
@@ -425,7 +424,8 @@ public class quickfixJNI {
   public final static native String Message_getHeaderField(long jarg1, Message jarg1_, int jarg2);
   public final static native void Message_setHeaderField(long jarg1, Message jarg1_, int jarg2, String jarg3);
   public final static native String Message___str__(long jarg1, Message jarg1_);
-  public final static native long identifyType(String jarg1);
+  public final static native String Message_toApplVerID(String jarg1);
+  public final static native String Message_toBeginString(String jarg1);
   public final static native long new_Group__SWIG_0(int jarg1, int jarg2);
   public final static native long new_Group__SWIG_1(int jarg1, int jarg2, long jarg3);
   public final static native long new_Group__SWIG_2(int jarg1, int jarg2, long jarg3);

@@ -132,8 +132,8 @@ public class DateTime {
     return quickfixJNI.DateTime_getWeekDay(swigCPtr, this);
   }
 
-  public SWIGTYPE_p_time_t getTimeT() {
-    return new SWIGTYPE_p_time_t(quickfixJNI.DateTime_getTimeT(swigCPtr, this), true);
+  public long getTimeT() {
+    return quickfixJNI.DateTime_getTimeT(swigCPtr, this);
   }
 
   public SWIGTYPE_p_tm getTmUtc() {
@@ -212,28 +212,28 @@ public class DateTime {
     return new DateTime(quickfixJNI.DateTime_nowLocal(), true);
   }
 
-  public static DateTime fromUtcTimeT(SWIGTYPE_p_time_t t, int millis) {
-    return new DateTime(quickfixJNI.DateTime_fromUtcTimeT__SWIG_0(SWIGTYPE_p_time_t.getCPtr(t), millis), true);
+  public static DateTime fromUtcTimeT(long t, int millis) {
+    return new DateTime(quickfixJNI.DateTime_fromUtcTimeT__SWIG_0(t, millis), true);
   }
 
-  public static DateTime fromUtcTimeT(SWIGTYPE_p_time_t t) {
-    return new DateTime(quickfixJNI.DateTime_fromUtcTimeT__SWIG_1(SWIGTYPE_p_time_t.getCPtr(t)), true);
+  public static DateTime fromUtcTimeT(long t) {
+    return new DateTime(quickfixJNI.DateTime_fromUtcTimeT__SWIG_1(t), true);
   }
 
-  public static DateTime fromLocalTimeT(SWIGTYPE_p_time_t t, int millis) {
-    return new DateTime(quickfixJNI.DateTime_fromLocalTimeT__SWIG_0(SWIGTYPE_p_time_t.getCPtr(t), millis), true);
+  public static DateTime fromLocalTimeT(long t, int millis) {
+    return new DateTime(quickfixJNI.DateTime_fromLocalTimeT__SWIG_0(t, millis), true);
   }
 
-  public static DateTime fromLocalTimeT(SWIGTYPE_p_time_t t) {
-    return new DateTime(quickfixJNI.DateTime_fromLocalTimeT__SWIG_1(SWIGTYPE_p_time_t.getCPtr(t)), true);
+  public static DateTime fromLocalTimeT(long t) {
+    return new DateTime(quickfixJNI.DateTime_fromLocalTimeT__SWIG_1(t), true);
   }
 
-  public static DateTime fromUtcTimeT(SWIGTYPE_p_time_t t, int fraction, int precision) {
-    return new DateTime(quickfixJNI.DateTime_fromUtcTimeT__SWIG_2(SWIGTYPE_p_time_t.getCPtr(t), fraction, precision), true);
+  public static DateTime fromUtcTimeT(long t, int fraction, int precision) {
+    return new DateTime(quickfixJNI.DateTime_fromUtcTimeT__SWIG_2(t, fraction, precision), true);
   }
 
-  public static DateTime fromLocalTimeT(SWIGTYPE_p_time_t t, int fraction, int precision) {
-    return new DateTime(quickfixJNI.DateTime_fromLocalTimeT__SWIG_2(SWIGTYPE_p_time_t.getCPtr(t), fraction, precision), true);
+  public static DateTime fromLocalTimeT(long t, int fraction, int precision) {
+    return new DateTime(quickfixJNI.DateTime_fromLocalTimeT__SWIG_2(t, fraction, precision), true);
   }
 
   public static DateTime fromTm(SWIGTYPE_p_tm tm, int millis) {

@@ -3762,190 +3762,184 @@ namespace Swig {
 
 /* -------- TYPES TABLE (BEGIN) -------- */
 
-#define SWIGTYPE_p_ApplVerID swig_types[0]
-#define SWIGTYPE_p_BeginString swig_types[1]
-#define SWIGTYPE_p_DOMDocumentPtr swig_types[2]
-#define SWIGTYPE_p_Data swig_types[3]
-#define SWIGTYPE_p_DataDictionary swig_types[4]
-#define SWIGTYPE_p_DataDictionaryProvider swig_types[5]
-#define SWIGTYPE_p_Dictionaries swig_types[6]
-#define SWIGTYPE_p_DoubleField swig_types[7]
-#define SWIGTYPE_p_FIX__Acceptor swig_types[8]
-#define SWIGTYPE_p_FIX__Application swig_types[9]
-#define SWIGTYPE_p_FIX__BeginString swig_types[10]
-#define SWIGTYPE_p_FIX__BoolField swig_types[11]
-#define SWIGTYPE_p_FIX__BufferedFileLog swig_types[12]
-#define SWIGTYPE_p_FIX__CharField swig_types[13]
-#define SWIGTYPE_p_FIX__CheckSumField swig_types[14]
-#define SWIGTYPE_p_FIX__ConfigError swig_types[15]
-#define SWIGTYPE_p_FIX__DataDictionary swig_types[16]
-#define SWIGTYPE_p_FIX__DataDictionaryNotFound swig_types[17]
-#define SWIGTYPE_p_FIX__DatabaseConnectionID swig_types[18]
-#define SWIGTYPE_p_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t swig_types[19]
-#define SWIGTYPE_p_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t swig_types[20]
-#define SWIGTYPE_p_FIX__DateTime swig_types[21]
-#define SWIGTYPE_p_FIX__Dictionary swig_types[22]
-#define SWIGTYPE_p_FIX__DoNotSend swig_types[23]
-#define SWIGTYPE_p_FIX__DoubleField swig_types[24]
-#define SWIGTYPE_p_FIX__DuplicateFieldNumber swig_types[25]
-#define SWIGTYPE_p_FIX__EmbeddedSOH swig_types[26]
-#define SWIGTYPE_p_FIX__Exception swig_types[27]
-#define SWIGTYPE_p_FIX__FieldBase swig_types[28]
-#define SWIGTYPE_p_FIX__FieldConvertError swig_types[29]
-#define SWIGTYPE_p_FIX__FieldMap swig_types[30]
-#define SWIGTYPE_p_FIX__FieldNotFound swig_types[31]
-#define SWIGTYPE_p_FIX__FileLog swig_types[32]
-#define SWIGTYPE_p_FIX__FileLogFactory swig_types[33]
-#define SWIGTYPE_p_FIX__FileStore swig_types[34]
-#define SWIGTYPE_p_FIX__FileStoreFactory swig_types[35]
-#define SWIGTYPE_p_FIX__Group swig_types[36]
-#define SWIGTYPE_p_FIX__Header swig_types[37]
-#define SWIGTYPE_p_FIX__IOException swig_types[38]
-#define SWIGTYPE_p_FIX__IncorrectDataFormat swig_types[39]
-#define SWIGTYPE_p_FIX__IncorrectMessageStructure swig_types[40]
-#define SWIGTYPE_p_FIX__IncorrectTagValue swig_types[41]
-#define SWIGTYPE_p_FIX__Initiator swig_types[42]
-#define SWIGTYPE_p_FIX__Int64Field swig_types[43]
-#define SWIGTYPE_p_FIX__IntField swig_types[44]
-#define SWIGTYPE_p_FIX__InvalidMessage swig_types[45]
-#define SWIGTYPE_p_FIX__InvalidMessageType swig_types[46]
-#define SWIGTYPE_p_FIX__InvalidTagNumber swig_types[47]
-#define SWIGTYPE_p_FIX__LocalDate swig_types[48]
-#define SWIGTYPE_p_FIX__LocalTimeOnly swig_types[49]
-#define SWIGTYPE_p_FIX__LocalTimeStamp swig_types[50]
-#define SWIGTYPE_p_FIX__Log swig_types[51]
-#define SWIGTYPE_p_FIX__LogFactory swig_types[52]
-#define SWIGTYPE_p_FIX__MemoryStore swig_types[53]
-#define SWIGTYPE_p_FIX__MemoryStoreFactory swig_types[54]
-#define SWIGTYPE_p_FIX__Message swig_types[55]
-#define SWIGTYPE_p_FIX__MessageParseError swig_types[56]
-#define SWIGTYPE_p_FIX__MessageStore swig_types[57]
-#define SWIGTYPE_p_FIX__MessageStoreExceptionWrapper swig_types[58]
-#define SWIGTYPE_p_FIX__MessageStoreFactory swig_types[59]
-#define SWIGTYPE_p_FIX__MessageStoreFactoryExceptionWrapper swig_types[60]
-#define SWIGTYPE_p_FIX__MySQLConnection swig_types[61]
-#define SWIGTYPE_p_FIX__MySQLLog swig_types[62]
-#define SWIGTYPE_p_FIX__MySQLLogFactory swig_types[63]
-#define SWIGTYPE_p_FIX__MySQLQuery swig_types[64]
-#define SWIGTYPE_p_FIX__MySQLStore swig_types[65]
-#define SWIGTYPE_p_FIX__MySQLStoreFactory swig_types[66]
-#define SWIGTYPE_p_FIX__NoTagValue swig_types[67]
-#define SWIGTYPE_p_FIX__NullApplication swig_types[68]
-#define SWIGTYPE_p_FIX__NullLog swig_types[69]
-#define SWIGTYPE_p_FIX__NullStore swig_types[70]
-#define SWIGTYPE_p_FIX__NullStoreFactory swig_types[71]
-#define SWIGTYPE_p_FIX__OutOfOrderGroupMembers swig_types[72]
-#define SWIGTYPE_p_FIX__PostgreSQLConnection swig_types[73]
-#define SWIGTYPE_p_FIX__PostgreSQLLog swig_types[74]
-#define SWIGTYPE_p_FIX__PostgreSQLLogFactory swig_types[75]
-#define SWIGTYPE_p_FIX__PostgreSQLQuery swig_types[76]
-#define SWIGTYPE_p_FIX__PostgreSQLStore swig_types[77]
-#define SWIGTYPE_p_FIX__PostgreSQLStoreFactory swig_types[78]
-#define SWIGTYPE_p_FIX__RejectLogon swig_types[79]
-#define SWIGTYPE_p_FIX__RepeatedTag swig_types[80]
-#define SWIGTYPE_p_FIX__RepeatingGroupCountMismatch swig_types[81]
-#define SWIGTYPE_p_FIX__RequiredTagMissing swig_types[82]
-#define SWIGTYPE_p_FIX__RuntimeError swig_types[83]
-#define SWIGTYPE_p_FIX__SSLSocketAcceptor swig_types[84]
-#define SWIGTYPE_p_FIX__SSLSocketInitiator swig_types[85]
-#define SWIGTYPE_p_FIX__ScreenLog swig_types[86]
-#define SWIGTYPE_p_FIX__ScreenLogFactory swig_types[87]
-#define SWIGTYPE_p_FIX__SenderCompID swig_types[88]
-#define SWIGTYPE_p_FIX__Session swig_types[89]
-#define SWIGTYPE_p_FIX__SessionID swig_types[90]
-#define SWIGTYPE_p_FIX__SessionNotFound swig_types[91]
-#define SWIGTYPE_p_FIX__SessionSettings swig_types[92]
-#define SWIGTYPE_p_FIX__SocketAcceptor swig_types[93]
-#define SWIGTYPE_p_FIX__SocketCloseFailed swig_types[94]
-#define SWIGTYPE_p_FIX__SocketException swig_types[95]
-#define SWIGTYPE_p_FIX__SocketInitiator swig_types[96]
-#define SWIGTYPE_p_FIX__SocketRecvFailed swig_types[97]
-#define SWIGTYPE_p_FIX__SocketSendFailed swig_types[98]
-#define SWIGTYPE_p_FIX__StringField swig_types[99]
-#define SWIGTYPE_p_FIX__SyncFileStore swig_types[100]
-#define SWIGTYPE_p_FIX__SynchronizedApplication swig_types[101]
-#define SWIGTYPE_p_FIX__TYPE__Type swig_types[102]
-#define SWIGTYPE_p_FIX__TagNotDefinedForMessage swig_types[103]
-#define SWIGTYPE_p_FIX__TagOutOfOrder swig_types[104]
-#define SWIGTYPE_p_FIX__TargetCompID swig_types[105]
-#define SWIGTYPE_p_FIX__ThreadedSSLSocketAcceptor swig_types[106]
-#define SWIGTYPE_p_FIX__ThreadedSSLSocketInitiator swig_types[107]
-#define SWIGTYPE_p_FIX__ThreadedSocketAcceptor swig_types[108]
-#define SWIGTYPE_p_FIX__ThreadedSocketInitiator swig_types[109]
-#define SWIGTYPE_p_FIX__Trailer swig_types[110]
-#define SWIGTYPE_p_FIX__UInt64Field swig_types[111]
-#define SWIGTYPE_p_FIX__UnsupportedMessageType swig_types[112]
-#define SWIGTYPE_p_FIX__UnsupportedVersion swig_types[113]
-#define SWIGTYPE_p_FIX__UtcDate swig_types[114]
-#define SWIGTYPE_p_FIX__UtcDateField swig_types[115]
-#define SWIGTYPE_p_FIX__UtcTimeOnly swig_types[116]
-#define SWIGTYPE_p_FIX__UtcTimeOnlyField swig_types[117]
-#define SWIGTYPE_p_FIX__UtcTimeStamp swig_types[118]
-#define SWIGTYPE_p_FIX__UtcTimeStampField swig_types[119]
-#define SWIGTYPE_p_Fields swig_types[120]
-#define SWIGTYPE_p_Group swig_types[121]
-#define SWIGTYPE_p_Groups swig_types[122]
-#define SWIGTYPE_p_IntArray swig_types[123]
-#define SWIGTYPE_p_IntField swig_types[124]
-#define SWIGTYPE_p_MYSQL swig_types[125]
-#define SWIGTYPE_p_MsgType swig_types[126]
-#define SWIGTYPE_p_PGconn swig_types[127]
-#define SWIGTYPE_p_RSA swig_types[128]
-#define SWIGTYPE_p_Responder swig_types[129]
-#define SWIGTYPE_p_SessionID swig_types[130]
-#define SWIGTYPE_p_SessionToPort swig_types[131]
-#define SWIGTYPE_p_StringField swig_types[132]
-#define SWIGTYPE_p_TimeRange swig_types[133]
-#define SWIGTYPE_p_UtcDateField swig_types[134]
-#define SWIGTYPE_p_X509 swig_types[135]
-#define SWIGTYPE_p_allocator_type swig_types[136]
-#define SWIGTYPE_p_bool swig_types[137]
-#define SWIGTYPE_p_char swig_types[138]
-#define SWIGTYPE_p_const_iterator swig_types[139]
-#define SWIGTYPE_p_difference_type swig_types[140]
-#define SWIGTYPE_p_double swig_types[141]
-#define SWIGTYPE_p_g_const_iterator swig_types[142]
-#define SWIGTYPE_p_g_iterator swig_types[143]
-#define SWIGTYPE_p_g_value_type swig_types[144]
-#define SWIGTYPE_p_int swig_types[145]
-#define SWIGTYPE_p_iterator swig_types[146]
-#define SWIGTYPE_p_key_type swig_types[147]
-#define SWIGTYPE_p_long_long swig_types[148]
-#define SWIGTYPE_p_message_order swig_types[149]
-#define SWIGTYPE_p_p_FIX__DataDictionary swig_types[150]
-#define SWIGTYPE_p_p_PyObject swig_types[151]
-#define SWIGTYPE_p_short swig_types[152]
-#define SWIGTYPE_p_signed_char swig_types[153]
-#define SWIGTYPE_p_size_type swig_types[154]
-#define SWIGTYPE_p_ssize_t swig_types[155]
-#define SWIGTYPE_p_std__allocatorT_std__string_t swig_types[156]
-#define SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator swig_types[157]
-#define SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator swig_types[158]
-#define SWIGTYPE_p_std__invalid_argument swig_types[159]
-#define SWIGTYPE_p_std__istream swig_types[160]
-#define SWIGTYPE_p_std__lessT_FIX__SessionID_t swig_types[161]
-#define SWIGTYPE_p_std__logic_error swig_types[162]
-#define SWIGTYPE_p_std__mapT_std__string_std__string_t__const_iterator swig_types[163]
-#define SWIGTYPE_p_std__ostream swig_types[164]
-#define SWIGTYPE_p_std__setT_FIX__SessionID_t swig_types[165]
-#define SWIGTYPE_p_std__setT_std__string_std__lessT_std__string_t_std__allocatorT_std__string_t_t swig_types[166]
-#define SWIGTYPE_p_std__string swig_types[167]
-#define SWIGTYPE_p_std__string__size_type swig_types[168]
-#define SWIGTYPE_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t_t swig_types[169]
-#define SWIGTYPE_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t_t swig_types[170]
-#define SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator swig_types[171]
-#define SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator swig_types[172]
-#define SWIGTYPE_p_std__vectorT_std__string_t swig_types[173]
-#define SWIGTYPE_p_swig__SwigPyIterator swig_types[174]
-#define SWIGTYPE_p_time_t swig_types[175]
-#define SWIGTYPE_p_tm swig_types[176]
-#define SWIGTYPE_p_unsigned_char swig_types[177]
-#define SWIGTYPE_p_unsigned_int swig_types[178]
-#define SWIGTYPE_p_unsigned_long_long swig_types[179]
-#define SWIGTYPE_p_unsigned_short swig_types[180]
-#define SWIGTYPE_p_value_type swig_types[181]
-static swig_type_info *swig_types[183];
-static swig_module_info swig_module = {swig_types, 182, 0, 0, 0, 0};
+#define SWIGTYPE_p_DOMDocumentPtr swig_types[0]
+#define SWIGTYPE_p_Data swig_types[1]
+#define SWIGTYPE_p_DataDictionaryProvider swig_types[2]
+#define SWIGTYPE_p_Dictionaries swig_types[3]
+#define SWIGTYPE_p_DoubleField swig_types[4]
+#define SWIGTYPE_p_FIX__Acceptor swig_types[5]
+#define SWIGTYPE_p_FIX__Application swig_types[6]
+#define SWIGTYPE_p_FIX__BeginString swig_types[7]
+#define SWIGTYPE_p_FIX__BoolField swig_types[8]
+#define SWIGTYPE_p_FIX__BufferedFileLog swig_types[9]
+#define SWIGTYPE_p_FIX__CharField swig_types[10]
+#define SWIGTYPE_p_FIX__CheckSumField swig_types[11]
+#define SWIGTYPE_p_FIX__ConfigError swig_types[12]
+#define SWIGTYPE_p_FIX__DataDictionary swig_types[13]
+#define SWIGTYPE_p_FIX__DataDictionaryNotFound swig_types[14]
+#define SWIGTYPE_p_FIX__DatabaseConnectionID swig_types[15]
+#define SWIGTYPE_p_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t swig_types[16]
+#define SWIGTYPE_p_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t swig_types[17]
+#define SWIGTYPE_p_FIX__DateTime swig_types[18]
+#define SWIGTYPE_p_FIX__Dictionary swig_types[19]
+#define SWIGTYPE_p_FIX__DoNotSend swig_types[20]
+#define SWIGTYPE_p_FIX__DoubleField swig_types[21]
+#define SWIGTYPE_p_FIX__DuplicateFieldNumber swig_types[22]
+#define SWIGTYPE_p_FIX__EmbeddedSOH swig_types[23]
+#define SWIGTYPE_p_FIX__Exception swig_types[24]
+#define SWIGTYPE_p_FIX__FieldBase swig_types[25]
+#define SWIGTYPE_p_FIX__FieldConvertError swig_types[26]
+#define SWIGTYPE_p_FIX__FieldMap swig_types[27]
+#define SWIGTYPE_p_FIX__FieldNotFound swig_types[28]
+#define SWIGTYPE_p_FIX__FileLog swig_types[29]
+#define SWIGTYPE_p_FIX__FileLogFactory swig_types[30]
+#define SWIGTYPE_p_FIX__FileStore swig_types[31]
+#define SWIGTYPE_p_FIX__FileStoreFactory swig_types[32]
+#define SWIGTYPE_p_FIX__Group swig_types[33]
+#define SWIGTYPE_p_FIX__Header swig_types[34]
+#define SWIGTYPE_p_FIX__IOException swig_types[35]
+#define SWIGTYPE_p_FIX__IncorrectDataFormat swig_types[36]
+#define SWIGTYPE_p_FIX__IncorrectMessageStructure swig_types[37]
+#define SWIGTYPE_p_FIX__IncorrectTagValue swig_types[38]
+#define SWIGTYPE_p_FIX__Initiator swig_types[39]
+#define SWIGTYPE_p_FIX__Int64Field swig_types[40]
+#define SWIGTYPE_p_FIX__IntField swig_types[41]
+#define SWIGTYPE_p_FIX__InvalidMessage swig_types[42]
+#define SWIGTYPE_p_FIX__InvalidMessageType swig_types[43]
+#define SWIGTYPE_p_FIX__InvalidTagNumber swig_types[44]
+#define SWIGTYPE_p_FIX__LocalDate swig_types[45]
+#define SWIGTYPE_p_FIX__LocalTimeOnly swig_types[46]
+#define SWIGTYPE_p_FIX__LocalTimeStamp swig_types[47]
+#define SWIGTYPE_p_FIX__Log swig_types[48]
+#define SWIGTYPE_p_FIX__LogFactory swig_types[49]
+#define SWIGTYPE_p_FIX__MemoryStore swig_types[50]
+#define SWIGTYPE_p_FIX__MemoryStoreFactory swig_types[51]
+#define SWIGTYPE_p_FIX__Message swig_types[52]
+#define SWIGTYPE_p_FIX__MessageParseError swig_types[53]
+#define SWIGTYPE_p_FIX__MessageStore swig_types[54]
+#define SWIGTYPE_p_FIX__MessageStoreExceptionWrapper swig_types[55]
+#define SWIGTYPE_p_FIX__MessageStoreFactory swig_types[56]
+#define SWIGTYPE_p_FIX__MessageStoreFactoryExceptionWrapper swig_types[57]
+#define SWIGTYPE_p_FIX__MySQLConnection swig_types[58]
+#define SWIGTYPE_p_FIX__MySQLLog swig_types[59]
+#define SWIGTYPE_p_FIX__MySQLLogFactory swig_types[60]
+#define SWIGTYPE_p_FIX__MySQLQuery swig_types[61]
+#define SWIGTYPE_p_FIX__MySQLStore swig_types[62]
+#define SWIGTYPE_p_FIX__MySQLStoreFactory swig_types[63]
+#define SWIGTYPE_p_FIX__NoTagValue swig_types[64]
+#define SWIGTYPE_p_FIX__NullApplication swig_types[65]
+#define SWIGTYPE_p_FIX__NullLog swig_types[66]
+#define SWIGTYPE_p_FIX__NullStore swig_types[67]
+#define SWIGTYPE_p_FIX__NullStoreFactory swig_types[68]
+#define SWIGTYPE_p_FIX__OutOfOrderGroupMembers swig_types[69]
+#define SWIGTYPE_p_FIX__PostgreSQLConnection swig_types[70]
+#define SWIGTYPE_p_FIX__PostgreSQLLog swig_types[71]
+#define SWIGTYPE_p_FIX__PostgreSQLLogFactory swig_types[72]
+#define SWIGTYPE_p_FIX__PostgreSQLQuery swig_types[73]
+#define SWIGTYPE_p_FIX__PostgreSQLStore swig_types[74]
+#define SWIGTYPE_p_FIX__PostgreSQLStoreFactory swig_types[75]
+#define SWIGTYPE_p_FIX__RejectLogon swig_types[76]
+#define SWIGTYPE_p_FIX__RepeatedTag swig_types[77]
+#define SWIGTYPE_p_FIX__RepeatingGroupCountMismatch swig_types[78]
+#define SWIGTYPE_p_FIX__RequiredTagMissing swig_types[79]
+#define SWIGTYPE_p_FIX__RuntimeError swig_types[80]
+#define SWIGTYPE_p_FIX__SSLSocketAcceptor swig_types[81]
+#define SWIGTYPE_p_FIX__SSLSocketInitiator swig_types[82]
+#define SWIGTYPE_p_FIX__ScreenLog swig_types[83]
+#define SWIGTYPE_p_FIX__ScreenLogFactory swig_types[84]
+#define SWIGTYPE_p_FIX__SenderCompID swig_types[85]
+#define SWIGTYPE_p_FIX__Session swig_types[86]
+#define SWIGTYPE_p_FIX__SessionID swig_types[87]
+#define SWIGTYPE_p_FIX__SessionNotFound swig_types[88]
+#define SWIGTYPE_p_FIX__SessionSettings swig_types[89]
+#define SWIGTYPE_p_FIX__SocketAcceptor swig_types[90]
+#define SWIGTYPE_p_FIX__SocketCloseFailed swig_types[91]
+#define SWIGTYPE_p_FIX__SocketException swig_types[92]
+#define SWIGTYPE_p_FIX__SocketInitiator swig_types[93]
+#define SWIGTYPE_p_FIX__SocketRecvFailed swig_types[94]
+#define SWIGTYPE_p_FIX__SocketSendFailed swig_types[95]
+#define SWIGTYPE_p_FIX__StringField swig_types[96]
+#define SWIGTYPE_p_FIX__SyncFileStore swig_types[97]
+#define SWIGTYPE_p_FIX__SynchronizedApplication swig_types[98]
+#define SWIGTYPE_p_FIX__TYPE__Type swig_types[99]
+#define SWIGTYPE_p_FIX__TagNotDefinedForMessage swig_types[100]
+#define SWIGTYPE_p_FIX__TagOutOfOrder swig_types[101]
+#define SWIGTYPE_p_FIX__TargetCompID swig_types[102]
+#define SWIGTYPE_p_FIX__ThreadedSSLSocketAcceptor swig_types[103]
+#define SWIGTYPE_p_FIX__ThreadedSSLSocketInitiator swig_types[104]
+#define SWIGTYPE_p_FIX__ThreadedSocketAcceptor swig_types[105]
+#define SWIGTYPE_p_FIX__ThreadedSocketInitiator swig_types[106]
+#define SWIGTYPE_p_FIX__Trailer swig_types[107]
+#define SWIGTYPE_p_FIX__UInt64Field swig_types[108]
+#define SWIGTYPE_p_FIX__UnsupportedMessageType swig_types[109]
+#define SWIGTYPE_p_FIX__UnsupportedVersion swig_types[110]
+#define SWIGTYPE_p_FIX__UtcDate swig_types[111]
+#define SWIGTYPE_p_FIX__UtcDateField swig_types[112]
+#define SWIGTYPE_p_FIX__UtcTimeOnly swig_types[113]
+#define SWIGTYPE_p_FIX__UtcTimeOnlyField swig_types[114]
+#define SWIGTYPE_p_FIX__UtcTimeStamp swig_types[115]
+#define SWIGTYPE_p_FIX__UtcTimeStampField swig_types[116]
+#define SWIGTYPE_p_Fields swig_types[117]
+#define SWIGTYPE_p_Group swig_types[118]
+#define SWIGTYPE_p_Groups swig_types[119]
+#define SWIGTYPE_p_IntArray swig_types[120]
+#define SWIGTYPE_p_IntField swig_types[121]
+#define SWIGTYPE_p_MYSQL swig_types[122]
+#define SWIGTYPE_p_PGconn swig_types[123]
+#define SWIGTYPE_p_RSA swig_types[124]
+#define SWIGTYPE_p_Responder swig_types[125]
+#define SWIGTYPE_p_SessionToPort swig_types[126]
+#define SWIGTYPE_p_StringField swig_types[127]
+#define SWIGTYPE_p_TimeRange swig_types[128]
+#define SWIGTYPE_p_UtcDateField swig_types[129]
+#define SWIGTYPE_p_X509 swig_types[130]
+#define SWIGTYPE_p_allocator_type swig_types[131]
+#define SWIGTYPE_p_bool swig_types[132]
+#define SWIGTYPE_p_char swig_types[133]
+#define SWIGTYPE_p_const_iterator swig_types[134]
+#define SWIGTYPE_p_difference_type swig_types[135]
+#define SWIGTYPE_p_double swig_types[136]
+#define SWIGTYPE_p_g_const_iterator swig_types[137]
+#define SWIGTYPE_p_g_iterator swig_types[138]
+#define SWIGTYPE_p_g_value_type swig_types[139]
+#define SWIGTYPE_p_int swig_types[140]
+#define SWIGTYPE_p_iterator swig_types[141]
+#define SWIGTYPE_p_key_type swig_types[142]
+#define SWIGTYPE_p_long_long swig_types[143]
+#define SWIGTYPE_p_message_order swig_types[144]
+#define SWIGTYPE_p_p_FIX__DataDictionary swig_types[145]
+#define SWIGTYPE_p_p_PyObject swig_types[146]
+#define SWIGTYPE_p_short swig_types[147]
+#define SWIGTYPE_p_signed_char swig_types[148]
+#define SWIGTYPE_p_size_type swig_types[149]
+#define SWIGTYPE_p_ssize_t swig_types[150]
+#define SWIGTYPE_p_std__allocatorT_std__string_t swig_types[151]
+#define SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator swig_types[152]
+#define SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator swig_types[153]
+#define SWIGTYPE_p_std__invalid_argument swig_types[154]
+#define SWIGTYPE_p_std__istream swig_types[155]
+#define SWIGTYPE_p_std__lessT_FIX__SessionID_t swig_types[156]
+#define SWIGTYPE_p_std__logic_error swig_types[157]
+#define SWIGTYPE_p_std__mapT_std__string_std__string_t__const_iterator swig_types[158]
+#define SWIGTYPE_p_std__ostream swig_types[159]
+#define SWIGTYPE_p_std__setT_FIX__SessionID_t swig_types[160]
+#define SWIGTYPE_p_std__setT_std__string_std__lessT_std__string_t_std__allocatorT_std__string_t_t swig_types[161]
+#define SWIGTYPE_p_std__string swig_types[162]
+#define SWIGTYPE_p_std__string__size_type swig_types[163]
+#define SWIGTYPE_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t_t swig_types[164]
+#define SWIGTYPE_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t_t swig_types[165]
+#define SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator swig_types[166]
+#define SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator swig_types[167]
+#define SWIGTYPE_p_std__vectorT_std__string_t swig_types[168]
+#define SWIGTYPE_p_swig__SwigPyIterator swig_types[169]
+#define SWIGTYPE_p_tm swig_types[170]
+#define SWIGTYPE_p_unsigned_char swig_types[171]
+#define SWIGTYPE_p_unsigned_int swig_types[172]
+#define SWIGTYPE_p_unsigned_long_long swig_types[173]
+#define SWIGTYPE_p_unsigned_short swig_types[174]
+#define SWIGTYPE_p_value_type swig_types[175]
+static swig_type_info *swig_types[177];
+static swig_module_info swig_module = {swig_types, 176, 0, 0, 0, 0};
 #define SWIG_TypeQuery(name) SWIG_TypeQueryModule(&swig_module, &swig_module, name)
 #define SWIG_MangledTypeQuery(name) SWIG_MangledTypeQueryModule(&swig_module, &swig_module, name)
 
@@ -7364,6 +7358,9 @@ SWIG_AsVal_bool (PyObject *obj, bool *val)
 }
 
 
+std::string quickfixIdentifyType(const std::string &message) { return FIX::identifyType(message).getValue(); }
+
+
 SWIGINTERN int
 SWIG_AsVal_unsigned_SS_int (PyObject * obj, unsigned int *val)
 {
@@ -7381,6 +7378,12 @@ SWIG_AsVal_unsigned_SS_int (PyObject * obj, unsigned int *val)
 
 SWIGINTERN std::string FIX_Message___str__(FIX::Message *self){
     return self->toString();
+  }
+SWIGINTERN std::string FIX_Message_applVerIDText(std::string const &beginString){
+    return FIX::Message::toApplVerID(beginString).getValue();
+  }
+SWIGINTERN std::string FIX_Message_beginStringText(std::string const &applVerID){
+    return FIX::Message::toBeginString(FIX::ApplVerID(applVerID)).getValue();
   }
 
 SWIGINTERNINLINE PyObject * 
@@ -23395,7 +23398,7 @@ SWIGINTERN PyObject *_wrap_DateTime_getTimeT(PyObject *self, PyObject *args) {
       SWIG_fail;
     }
   }
-  resultobj = SWIG_NewPointerObj((new time_t(result)), SWIGTYPE_p_time_t, SWIG_POINTER_OWN |  0 );
+  resultobj = SWIG_From_long_SS_long(static_cast< long long >(result));
   return resultobj;
 fail:
   return NULL;
@@ -24565,27 +24568,19 @@ SWIGINTERN PyObject *_wrap_DateTime_fromUtcTimeT__SWIG_0(PyObject *self, Py_ssiz
   PyObject *resultobj = 0;
   time_t arg1 ;
   int arg2 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   int val2 ;
   int ecode2 = 0 ;
   FIX::DateTime result;
   
   (void)self;
   if ((nobjs < 2) || (nobjs > 2)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "DateTime_fromUtcTimeT" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "DateTime_fromUtcTimeT" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "DateTime_fromUtcTimeT" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
   if (!SWIG_IsOK(ecode2)) {
     SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "DateTime_fromUtcTimeT" "', argument " "2"" of type '" "int""'");
@@ -24617,25 +24612,17 @@ fail:
 SWIGINTERN PyObject *_wrap_DateTime_fromUtcTimeT__SWIG_1(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   time_t arg1 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   FIX::DateTime result;
   
   (void)self;
   if ((nobjs < 1) || (nobjs > 1)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "DateTime_fromUtcTimeT" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "DateTime_fromUtcTimeT" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "DateTime_fromUtcTimeT" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   {
     if(!tryPythonException([&]() mutable 
         {
@@ -24663,27 +24650,19 @@ SWIGINTERN PyObject *_wrap_DateTime_fromLocalTimeT__SWIG_0(PyObject *self, Py_ss
   PyObject *resultobj = 0;
   time_t arg1 ;
   int arg2 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   int val2 ;
   int ecode2 = 0 ;
   FIX::DateTime result;
   
   (void)self;
   if ((nobjs < 2) || (nobjs > 2)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "DateTime_fromLocalTimeT" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "DateTime_fromLocalTimeT" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "DateTime_fromLocalTimeT" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
   if (!SWIG_IsOK(ecode2)) {
     SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "DateTime_fromLocalTimeT" "', argument " "2"" of type '" "int""'");
@@ -24715,25 +24694,17 @@ fail:
 SWIGINTERN PyObject *_wrap_DateTime_fromLocalTimeT__SWIG_1(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   time_t arg1 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   FIX::DateTime result;
   
   (void)self;
   if ((nobjs < 1) || (nobjs > 1)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "DateTime_fromLocalTimeT" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "DateTime_fromLocalTimeT" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "DateTime_fromLocalTimeT" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   {
     if(!tryPythonException([&]() mutable 
         {
@@ -24762,8 +24733,8 @@ SWIGINTERN PyObject *_wrap_DateTime_fromUtcTimeT__SWIG_2(PyObject *self, Py_ssiz
   time_t arg1 ;
   int arg2 ;
   int arg3 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   int val2 ;
   int ecode2 = 0 ;
   int val3 ;
@@ -24772,19 +24743,11 @@ SWIGINTERN PyObject *_wrap_DateTime_fromUtcTimeT__SWIG_2(PyObject *self, Py_ssiz
   
   (void)self;
   if ((nobjs < 3) || (nobjs > 3)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "DateTime_fromUtcTimeT" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "DateTime_fromUtcTimeT" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "DateTime_fromUtcTimeT" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
   if (!SWIG_IsOK(ecode2)) {
     SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "DateTime_fromUtcTimeT" "', argument " "2"" of type '" "int""'");
@@ -24828,16 +24791,20 @@ SWIGINTERN PyObject *_wrap_DateTime_fromUtcTimeT(PyObject *self, PyObject *args)
   --argc;
   if (argc == 1) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
     if (_v) {
       return _wrap_DateTime_fromUtcTimeT__SWIG_1(self, argc, argv);
     }
   }
   if (argc == 2) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
     if (_v) {
       {
         int res = SWIG_AsVal_int(argv[1], NULL);
@@ -24850,8 +24817,10 @@ SWIGINTERN PyObject *_wrap_DateTime_fromUtcTimeT(PyObject *self, PyObject *args)
   }
   if (argc == 3) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
     if (_v) {
       {
         int res = SWIG_AsVal_int(argv[1], NULL);
@@ -24884,8 +24853,8 @@ SWIGINTERN PyObject *_wrap_DateTime_fromLocalTimeT__SWIG_2(PyObject *self, Py_ss
   time_t arg1 ;
   int arg2 ;
   int arg3 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   int val2 ;
   int ecode2 = 0 ;
   int val3 ;
@@ -24894,19 +24863,11 @@ SWIGINTERN PyObject *_wrap_DateTime_fromLocalTimeT__SWIG_2(PyObject *self, Py_ss
   
   (void)self;
   if ((nobjs < 3) || (nobjs > 3)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "DateTime_fromLocalTimeT" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "DateTime_fromLocalTimeT" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "DateTime_fromLocalTimeT" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
   if (!SWIG_IsOK(ecode2)) {
     SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "DateTime_fromLocalTimeT" "', argument " "2"" of type '" "int""'");
@@ -24950,16 +24911,20 @@ SWIGINTERN PyObject *_wrap_DateTime_fromLocalTimeT(PyObject *self, PyObject *arg
   --argc;
   if (argc == 1) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
     if (_v) {
       return _wrap_DateTime_fromLocalTimeT__SWIG_1(self, argc, argv);
     }
   }
   if (argc == 2) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
     if (_v) {
       {
         int res = SWIG_AsVal_int(argv[1], NULL);
@@ -24972,8 +24937,10 @@ SWIGINTERN PyObject *_wrap_DateTime_fromLocalTimeT(PyObject *self, PyObject *arg
   }
   if (argc == 3) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
     if (_v) {
       {
         int res = SWIG_AsVal_int(argv[1], NULL);
@@ -26209,27 +26176,19 @@ SWIGINTERN PyObject *_wrap_new_UtcTimeStamp__SWIG_8(PyObject *self, Py_ssize_t n
   PyObject *resultobj = 0;
   time_t arg1 ;
   int arg2 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   int val2 ;
   int ecode2 = 0 ;
   FIX::UtcTimeStamp *result = 0 ;
   
   (void)self;
   if ((nobjs < 2) || (nobjs > 2)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "new_UtcTimeStamp" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "new_UtcTimeStamp" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "new_UtcTimeStamp" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
   if (!SWIG_IsOK(ecode2)) {
     SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "new_UtcTimeStamp" "', argument " "2"" of type '" "int""'");
@@ -26261,25 +26220,17 @@ fail:
 SWIGINTERN PyObject *_wrap_new_UtcTimeStamp__SWIG_9(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   time_t arg1 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   FIX::UtcTimeStamp *result = 0 ;
   
   (void)self;
   if ((nobjs < 1) || (nobjs > 1)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "new_UtcTimeStamp" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "new_UtcTimeStamp" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "new_UtcTimeStamp" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   {
     if(!tryPythonException([&]() mutable 
         {
@@ -26304,67 +26255,6 @@ fail:
 
 
 SWIGINTERN PyObject *_wrap_new_UtcTimeStamp__SWIG_10(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
-  PyObject *resultobj = 0;
-  time_t arg1 ;
-  int arg2 ;
-  int arg3 ;
-  void *argp1 ;
-  int res1 = 0 ;
-  int val2 ;
-  int ecode2 = 0 ;
-  int val3 ;
-  int ecode3 = 0 ;
-  FIX::UtcTimeStamp *result = 0 ;
-  
-  (void)self;
-  if ((nobjs < 3) || (nobjs > 3)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "new_UtcTimeStamp" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "new_UtcTimeStamp" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
-  ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
-  if (!SWIG_IsOK(ecode2)) {
-    SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "new_UtcTimeStamp" "', argument " "2"" of type '" "int""'");
-  } 
-  arg2 = static_cast< int >(val2);
-  ecode3 = SWIG_AsVal_int(swig_obj[2], &val3);
-  if (!SWIG_IsOK(ecode3)) {
-    SWIG_exception_fail(SWIG_ArgError(ecode3), "in method '" "new_UtcTimeStamp" "', argument " "3"" of type '" "int""'");
-  } 
-  arg3 = static_cast< int >(val3);
-  {
-    if(!tryPythonException([&]() mutable 
-        {
-      {
-        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            result = (FIX::UtcTimeStamp *)new FIX::UtcTimeStamp(SWIG_STD_MOVE(arg1),arg2,arg3);
-            SWIG_PYTHON_THREAD_END_ALLOW;
-          }
-          return true;
-        fail:
-          return false;
-        })) 
-    {
-      SWIG_fail;
-    }
-  }
-  resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_FIX__UtcTimeStamp, SWIG_POINTER_NEW |  0 );
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
-SWIGINTERN PyObject *_wrap_new_UtcTimeStamp__SWIG_11(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -26413,7 +26303,7 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_new_UtcTimeStamp__SWIG_12(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
+SWIGINTERN PyObject *_wrap_new_UtcTimeStamp__SWIG_11(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   tm *arg1 = (tm *) 0 ;
   void *argp1 = 0 ;
@@ -26454,7 +26344,7 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_new_UtcTimeStamp__SWIG_13(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
+SWIGINTERN PyObject *_wrap_new_UtcTimeStamp__SWIG_12(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -26532,19 +26422,21 @@ SWIGINTERN PyObject *_wrap_new_UtcTimeStamp(PyObject *self, PyObject *args) {
   }
   if (argc == 1) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
-    if (_v) {
-      return _wrap_new_UtcTimeStamp__SWIG_9(self, argc, argv);
-    }
-  }
-  if (argc == 1) {
-    int _v = 0;
     void *vptr = 0;
     int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_tm, 0);
     _v = SWIG_CheckState(res);
     if (_v) {
-      return _wrap_new_UtcTimeStamp__SWIG_12(self, argc, argv);
+      return _wrap_new_UtcTimeStamp__SWIG_11(self, argc, argv);
+    }
+  }
+  if (argc == 1) {
+    int _v = 0;
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
+    if (_v) {
+      return _wrap_new_UtcTimeStamp__SWIG_9(self, argc, argv);
     }
   }
   if (argc == 2) {
@@ -26558,14 +26450,16 @@ SWIGINTERN PyObject *_wrap_new_UtcTimeStamp(PyObject *self, PyObject *args) {
         _v = SWIG_CheckState(res);
       }
       if (_v) {
-        return _wrap_new_UtcTimeStamp__SWIG_11(self, argc, argv);
+        return _wrap_new_UtcTimeStamp__SWIG_10(self, argc, argv);
       }
     }
   }
   if (argc == 2) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
     if (_v) {
       {
         int res = SWIG_AsVal_int(argv[1], NULL);
@@ -26578,26 +26472,6 @@ SWIGINTERN PyObject *_wrap_new_UtcTimeStamp(PyObject *self, PyObject *args) {
   }
   if (argc == 3) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
-    if (_v) {
-      {
-        int res = SWIG_AsVal_int(argv[1], NULL);
-        _v = SWIG_CheckState(res);
-      }
-      if (_v) {
-        {
-          int res = SWIG_AsVal_int(argv[2], NULL);
-          _v = SWIG_CheckState(res);
-        }
-        if (_v) {
-          return _wrap_new_UtcTimeStamp__SWIG_10(self, argc, argv);
-        }
-      }
-    }
-  }
-  if (argc == 3) {
-    int _v = 0;
     void *vptr = 0;
     int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_tm, 0);
     _v = SWIG_CheckState(res);
@@ -26612,7 +26486,7 @@ SWIGINTERN PyObject *_wrap_new_UtcTimeStamp(PyObject *self, PyObject *args) {
           _v = SWIG_CheckState(res);
         }
         if (_v) {
-          return _wrap_new_UtcTimeStamp__SWIG_13(self, argc, argv);
+          return _wrap_new_UtcTimeStamp__SWIG_12(self, argc, argv);
         }
       }
     }
@@ -26853,7 +26727,6 @@ fail:
     "    FIX::UtcTimeStamp::UtcTimeStamp(int,int,int,int,int,int,int,int)\n"
     "    FIX::UtcTimeStamp::UtcTimeStamp(time_t,int)\n"
     "    FIX::UtcTimeStamp::UtcTimeStamp(time_t)\n"
-    "    FIX::UtcTimeStamp::UtcTimeStamp(time_t,int,int)\n"
     "    FIX::UtcTimeStamp::UtcTimeStamp(tm const *,int)\n"
     "    FIX::UtcTimeStamp::UtcTimeStamp(tm const *)\n"
     "    FIX::UtcTimeStamp::UtcTimeStamp(tm const *,int,int)\n");
@@ -27470,27 +27343,19 @@ SWIGINTERN PyObject *_wrap_new_LocalTimeStamp__SWIG_7(PyObject *self, Py_ssize_t
   PyObject *resultobj = 0;
   time_t arg1 ;
   int arg2 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   int val2 ;
   int ecode2 = 0 ;
   FIX::LocalTimeStamp *result = 0 ;
   
   (void)self;
   if ((nobjs < 2) || (nobjs > 2)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "new_LocalTimeStamp" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "new_LocalTimeStamp" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "new_LocalTimeStamp" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
   if (!SWIG_IsOK(ecode2)) {
     SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "new_LocalTimeStamp" "', argument " "2"" of type '" "int""'");
@@ -27522,25 +27387,17 @@ fail:
 SWIGINTERN PyObject *_wrap_new_LocalTimeStamp__SWIG_8(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   time_t arg1 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   FIX::LocalTimeStamp *result = 0 ;
   
   (void)self;
   if ((nobjs < 1) || (nobjs > 1)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "new_LocalTimeStamp" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "new_LocalTimeStamp" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "new_LocalTimeStamp" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   {
     if(!tryPythonException([&]() mutable 
         {
@@ -27565,67 +27422,6 @@ fail:
 
 
 SWIGINTERN PyObject *_wrap_new_LocalTimeStamp__SWIG_9(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
-  PyObject *resultobj = 0;
-  time_t arg1 ;
-  int arg2 ;
-  int arg3 ;
-  void *argp1 ;
-  int res1 = 0 ;
-  int val2 ;
-  int ecode2 = 0 ;
-  int val3 ;
-  int ecode3 = 0 ;
-  FIX::LocalTimeStamp *result = 0 ;
-  
-  (void)self;
-  if ((nobjs < 3) || (nobjs > 3)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "new_LocalTimeStamp" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "new_LocalTimeStamp" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
-  ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
-  if (!SWIG_IsOK(ecode2)) {
-    SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "new_LocalTimeStamp" "', argument " "2"" of type '" "int""'");
-  } 
-  arg2 = static_cast< int >(val2);
-  ecode3 = SWIG_AsVal_int(swig_obj[2], &val3);
-  if (!SWIG_IsOK(ecode3)) {
-    SWIG_exception_fail(SWIG_ArgError(ecode3), "in method '" "new_LocalTimeStamp" "', argument " "3"" of type '" "int""'");
-  } 
-  arg3 = static_cast< int >(val3);
-  {
-    if(!tryPythonException([&]() mutable 
-        {
-      {
-        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            result = (FIX::LocalTimeStamp *)new FIX::LocalTimeStamp(SWIG_STD_MOVE(arg1),arg2,arg3);
-            SWIG_PYTHON_THREAD_END_ALLOW;
-          }
-          return true;
-        fail:
-          return false;
-        })) 
-    {
-      SWIG_fail;
-    }
-  }
-  resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_FIX__LocalTimeStamp, SWIG_POINTER_NEW |  0 );
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
-SWIGINTERN PyObject *_wrap_new_LocalTimeStamp__SWIG_10(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -27674,7 +27470,7 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_new_LocalTimeStamp__SWIG_11(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
+SWIGINTERN PyObject *_wrap_new_LocalTimeStamp__SWIG_10(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   tm *arg1 = (tm *) 0 ;
   void *argp1 = 0 ;
@@ -27715,7 +27511,7 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_new_LocalTimeStamp__SWIG_12(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
+SWIGINTERN PyObject *_wrap_new_LocalTimeStamp__SWIG_11(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -27785,19 +27581,21 @@ SWIGINTERN PyObject *_wrap_new_LocalTimeStamp(PyObject *self, PyObject *args) {
   }
   if (argc == 1) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
-    if (_v) {
-      return _wrap_new_LocalTimeStamp__SWIG_8(self, argc, argv);
-    }
-  }
-  if (argc == 1) {
-    int _v = 0;
     void *vptr = 0;
     int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_tm, 0);
     _v = SWIG_CheckState(res);
     if (_v) {
-      return _wrap_new_LocalTimeStamp__SWIG_11(self, argc, argv);
+      return _wrap_new_LocalTimeStamp__SWIG_10(self, argc, argv);
+    }
+  }
+  if (argc == 1) {
+    int _v = 0;
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
+    if (_v) {
+      return _wrap_new_LocalTimeStamp__SWIG_8(self, argc, argv);
     }
   }
   if (argc == 2) {
@@ -27811,14 +27609,16 @@ SWIGINTERN PyObject *_wrap_new_LocalTimeStamp(PyObject *self, PyObject *args) {
         _v = SWIG_CheckState(res);
       }
       if (_v) {
-        return _wrap_new_LocalTimeStamp__SWIG_10(self, argc, argv);
+        return _wrap_new_LocalTimeStamp__SWIG_9(self, argc, argv);
       }
     }
   }
   if (argc == 2) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
     if (_v) {
       {
         int res = SWIG_AsVal_int(argv[1], NULL);
@@ -27831,26 +27631,6 @@ SWIGINTERN PyObject *_wrap_new_LocalTimeStamp(PyObject *self, PyObject *args) {
   }
   if (argc == 3) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
-    if (_v) {
-      {
-        int res = SWIG_AsVal_int(argv[1], NULL);
-        _v = SWIG_CheckState(res);
-      }
-      if (_v) {
-        {
-          int res = SWIG_AsVal_int(argv[2], NULL);
-          _v = SWIG_CheckState(res);
-        }
-        if (_v) {
-          return _wrap_new_LocalTimeStamp__SWIG_9(self, argc, argv);
-        }
-      }
-    }
-  }
-  if (argc == 3) {
-    int _v = 0;
     void *vptr = 0;
     int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_tm, 0);
     _v = SWIG_CheckState(res);
@@ -27865,7 +27645,7 @@ SWIGINTERN PyObject *_wrap_new_LocalTimeStamp(PyObject *self, PyObject *args) {
           _v = SWIG_CheckState(res);
         }
         if (_v) {
-          return _wrap_new_LocalTimeStamp__SWIG_12(self, argc, argv);
+          return _wrap_new_LocalTimeStamp__SWIG_11(self, argc, argv);
         }
       }
     }
@@ -28105,7 +27885,6 @@ fail:
     "    FIX::LocalTimeStamp::LocalTimeStamp(int,int,int,int,int,int,int,int)\n"
     "    FIX::LocalTimeStamp::LocalTimeStamp(time_t,int)\n"
     "    FIX::LocalTimeStamp::LocalTimeStamp(time_t)\n"
-    "    FIX::LocalTimeStamp::LocalTimeStamp(time_t,int,int)\n"
     "    FIX::LocalTimeStamp::LocalTimeStamp(tm const *,int)\n"
     "    FIX::LocalTimeStamp::LocalTimeStamp(tm const *)\n"
     "    FIX::LocalTimeStamp::LocalTimeStamp(tm const *,int,int)\n");
@@ -28464,27 +28243,19 @@ SWIGINTERN PyObject *_wrap_new_UtcTimeOnly__SWIG_5(PyObject *self, Py_ssize_t no
   PyObject *resultobj = 0;
   time_t arg1 ;
   int arg2 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   int val2 ;
   int ecode2 = 0 ;
   FIX::UtcTimeOnly *result = 0 ;
   
   (void)self;
   if ((nobjs < 2) || (nobjs > 2)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "new_UtcTimeOnly" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "new_UtcTimeOnly" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "new_UtcTimeOnly" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
   if (!SWIG_IsOK(ecode2)) {
     SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "new_UtcTimeOnly" "', argument " "2"" of type '" "int""'");
@@ -28516,25 +28287,17 @@ fail:
 SWIGINTERN PyObject *_wrap_new_UtcTimeOnly__SWIG_6(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   time_t arg1 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   FIX::UtcTimeOnly *result = 0 ;
   
   (void)self;
   if ((nobjs < 1) || (nobjs > 1)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "new_UtcTimeOnly" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "new_UtcTimeOnly" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "new_UtcTimeOnly" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   {
     if(!tryPythonException([&]() mutable 
         {
@@ -28559,67 +28322,6 @@ fail:
 
 
 SWIGINTERN PyObject *_wrap_new_UtcTimeOnly__SWIG_7(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
-  PyObject *resultobj = 0;
-  time_t arg1 ;
-  int arg2 ;
-  int arg3 ;
-  void *argp1 ;
-  int res1 = 0 ;
-  int val2 ;
-  int ecode2 = 0 ;
-  int val3 ;
-  int ecode3 = 0 ;
-  FIX::UtcTimeOnly *result = 0 ;
-  
-  (void)self;
-  if ((nobjs < 3) || (nobjs > 3)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "new_UtcTimeOnly" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "new_UtcTimeOnly" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
-  ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
-  if (!SWIG_IsOK(ecode2)) {
-    SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "new_UtcTimeOnly" "', argument " "2"" of type '" "int""'");
-  } 
-  arg2 = static_cast< int >(val2);
-  ecode3 = SWIG_AsVal_int(swig_obj[2], &val3);
-  if (!SWIG_IsOK(ecode3)) {
-    SWIG_exception_fail(SWIG_ArgError(ecode3), "in method '" "new_UtcTimeOnly" "', argument " "3"" of type '" "int""'");
-  } 
-  arg3 = static_cast< int >(val3);
-  {
-    if(!tryPythonException([&]() mutable 
-        {
-      {
-        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            result = (FIX::UtcTimeOnly *)new FIX::UtcTimeOnly(SWIG_STD_MOVE(arg1),arg2,arg3);
-            SWIG_PYTHON_THREAD_END_ALLOW;
-          }
-          return true;
-        fail:
-          return false;
-        })) 
-    {
-      SWIG_fail;
-    }
-  }
-  resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_FIX__UtcTimeOnly, SWIG_POINTER_NEW |  0 );
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
-SWIGINTERN PyObject *_wrap_new_UtcTimeOnly__SWIG_8(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -28668,7 +28370,7 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_new_UtcTimeOnly__SWIG_9(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
+SWIGINTERN PyObject *_wrap_new_UtcTimeOnly__SWIG_8(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   tm *arg1 = (tm *) 0 ;
   void *argp1 = 0 ;
@@ -28709,7 +28411,7 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_new_UtcTimeOnly__SWIG_10(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
+SWIGINTERN PyObject *_wrap_new_UtcTimeOnly__SWIG_9(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -28787,19 +28489,21 @@ SWIGINTERN PyObject *_wrap_new_UtcTimeOnly(PyObject *self, PyObject *args) {
   }
   if (argc == 1) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
-    if (_v) {
-      return _wrap_new_UtcTimeOnly__SWIG_6(self, argc, argv);
-    }
-  }
-  if (argc == 1) {
-    int _v = 0;
     void *vptr = 0;
     int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_tm, 0);
     _v = SWIG_CheckState(res);
     if (_v) {
-      return _wrap_new_UtcTimeOnly__SWIG_9(self, argc, argv);
+      return _wrap_new_UtcTimeOnly__SWIG_8(self, argc, argv);
+    }
+  }
+  if (argc == 1) {
+    int _v = 0;
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
+    if (_v) {
+      return _wrap_new_UtcTimeOnly__SWIG_6(self, argc, argv);
     }
   }
   if (argc == 2) {
@@ -28813,14 +28517,16 @@ SWIGINTERN PyObject *_wrap_new_UtcTimeOnly(PyObject *self, PyObject *args) {
         _v = SWIG_CheckState(res);
       }
       if (_v) {
-        return _wrap_new_UtcTimeOnly__SWIG_8(self, argc, argv);
+        return _wrap_new_UtcTimeOnly__SWIG_7(self, argc, argv);
       }
     }
   }
   if (argc == 2) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
     if (_v) {
       {
         int res = SWIG_AsVal_int(argv[1], NULL);
@@ -28833,26 +28539,6 @@ SWIGINTERN PyObject *_wrap_new_UtcTimeOnly(PyObject *self, PyObject *args) {
   }
   if (argc == 3) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
-    if (_v) {
-      {
-        int res = SWIG_AsVal_int(argv[1], NULL);
-        _v = SWIG_CheckState(res);
-      }
-      if (_v) {
-        {
-          int res = SWIG_AsVal_int(argv[2], NULL);
-          _v = SWIG_CheckState(res);
-        }
-        if (_v) {
-          return _wrap_new_UtcTimeOnly__SWIG_7(self, argc, argv);
-        }
-      }
-    }
-  }
-  if (argc == 3) {
-    int _v = 0;
     void *vptr = 0;
     int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_tm, 0);
     _v = SWIG_CheckState(res);
@@ -28867,7 +28553,7 @@ SWIGINTERN PyObject *_wrap_new_UtcTimeOnly(PyObject *self, PyObject *args) {
           _v = SWIG_CheckState(res);
         }
         if (_v) {
-          return _wrap_new_UtcTimeOnly__SWIG_10(self, argc, argv);
+          return _wrap_new_UtcTimeOnly__SWIG_9(self, argc, argv);
         }
       }
     }
@@ -28967,7 +28653,6 @@ fail:
     "    FIX::UtcTimeOnly::UtcTimeOnly(int,int,int,int,int)\n"
     "    FIX::UtcTimeOnly::UtcTimeOnly(time_t,int)\n"
     "    FIX::UtcTimeOnly::UtcTimeOnly(time_t)\n"
-    "    FIX::UtcTimeOnly::UtcTimeOnly(time_t,int,int)\n"
     "    FIX::UtcTimeOnly::UtcTimeOnly(tm const *,int)\n"
     "    FIX::UtcTimeOnly::UtcTimeOnly(tm const *)\n"
     "    FIX::UtcTimeOnly::UtcTimeOnly(tm const *,int,int)\n");
@@ -29375,27 +29060,19 @@ SWIGINTERN PyObject *_wrap_new_LocalTimeOnly__SWIG_5(PyObject *self, Py_ssize_t 
   PyObject *resultobj = 0;
   time_t arg1 ;
   int arg2 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   int val2 ;
   int ecode2 = 0 ;
   FIX::LocalTimeOnly *result = 0 ;
   
   (void)self;
   if ((nobjs < 2) || (nobjs > 2)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "new_LocalTimeOnly" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "new_LocalTimeOnly" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "new_LocalTimeOnly" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
   if (!SWIG_IsOK(ecode2)) {
     SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "new_LocalTimeOnly" "', argument " "2"" of type '" "int""'");
@@ -29427,25 +29104,17 @@ fail:
 SWIGINTERN PyObject *_wrap_new_LocalTimeOnly__SWIG_6(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   time_t arg1 ;
-  void *argp1 ;
-  int res1 = 0 ;
+  long long val1 ;
+  int ecode1 = 0 ;
   FIX::LocalTimeOnly *result = 0 ;
   
   (void)self;
   if ((nobjs < 1) || (nobjs > 1)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "new_LocalTimeOnly" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "new_LocalTimeOnly" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
+  ecode1 = SWIG_AsVal_long_SS_long(swig_obj[0], &val1);
+  if (!SWIG_IsOK(ecode1)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "new_LocalTimeOnly" "', argument " "1"" of type '" "time_t""'");
+  } 
+  arg1 = static_cast< time_t >(val1);
   {
     if(!tryPythonException([&]() mutable 
         {
@@ -29470,67 +29139,6 @@ fail:
 
 
 SWIGINTERN PyObject *_wrap_new_LocalTimeOnly__SWIG_7(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
-  PyObject *resultobj = 0;
-  time_t arg1 ;
-  int arg2 ;
-  int arg3 ;
-  void *argp1 ;
-  int res1 = 0 ;
-  int val2 ;
-  int ecode2 = 0 ;
-  int val3 ;
-  int ecode3 = 0 ;
-  FIX::LocalTimeOnly *result = 0 ;
-  
-  (void)self;
-  if ((nobjs < 3) || (nobjs > 3)) SWIG_fail;
-  {
-    res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_time_t,  0  | 0);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "new_LocalTimeOnly" "', argument " "1"" of type '" "time_t""'"); 
-    }  
-    if (!argp1) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "new_LocalTimeOnly" "', argument " "1"" of type '" "time_t""'");
-    } else {
-      time_t * temp = reinterpret_cast< time_t * >(argp1);
-      arg1 = *temp;
-      if (SWIG_IsNewObj(res1)) delete temp;
-    }
-  }
-  ecode2 = SWIG_AsVal_int(swig_obj[1], &val2);
-  if (!SWIG_IsOK(ecode2)) {
-    SWIG_exception_fail(SWIG_ArgError(ecode2), "in method '" "new_LocalTimeOnly" "', argument " "2"" of type '" "int""'");
-  } 
-  arg2 = static_cast< int >(val2);
-  ecode3 = SWIG_AsVal_int(swig_obj[2], &val3);
-  if (!SWIG_IsOK(ecode3)) {
-    SWIG_exception_fail(SWIG_ArgError(ecode3), "in method '" "new_LocalTimeOnly" "', argument " "3"" of type '" "int""'");
-  } 
-  arg3 = static_cast< int >(val3);
-  {
-    if(!tryPythonException([&]() mutable 
-        {
-      {
-        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            result = (FIX::LocalTimeOnly *)new FIX::LocalTimeOnly(SWIG_STD_MOVE(arg1),arg2,arg3);
-            SWIG_PYTHON_THREAD_END_ALLOW;
-          }
-          return true;
-        fail:
-          return false;
-        })) 
-    {
-      SWIG_fail;
-    }
-  }
-  resultobj = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_FIX__LocalTimeOnly, SWIG_POINTER_NEW |  0 );
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
-SWIGINTERN PyObject *_wrap_new_LocalTimeOnly__SWIG_8(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -29579,7 +29187,7 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_new_LocalTimeOnly__SWIG_9(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
+SWIGINTERN PyObject *_wrap_new_LocalTimeOnly__SWIG_8(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   tm *arg1 = (tm *) 0 ;
   void *argp1 = 0 ;
@@ -29620,7 +29228,7 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_new_LocalTimeOnly__SWIG_10(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
+SWIGINTERN PyObject *_wrap_new_LocalTimeOnly__SWIG_9(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -29698,19 +29306,21 @@ SWIGINTERN PyObject *_wrap_new_LocalTimeOnly(PyObject *self, PyObject *args) {
   }
   if (argc == 1) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
-    if (_v) {
-      return _wrap_new_LocalTimeOnly__SWIG_6(self, argc, argv);
-    }
-  }
-  if (argc == 1) {
-    int _v = 0;
     void *vptr = 0;
     int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_tm, 0);
     _v = SWIG_CheckState(res);
     if (_v) {
-      return _wrap_new_LocalTimeOnly__SWIG_9(self, argc, argv);
+      return _wrap_new_LocalTimeOnly__SWIG_8(self, argc, argv);
+    }
+  }
+  if (argc == 1) {
+    int _v = 0;
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
+    if (_v) {
+      return _wrap_new_LocalTimeOnly__SWIG_6(self, argc, argv);
     }
   }
   if (argc == 2) {
@@ -29724,14 +29334,16 @@ SWIGINTERN PyObject *_wrap_new_LocalTimeOnly(PyObject *self, PyObject *args) {
         _v = SWIG_CheckState(res);
       }
       if (_v) {
-        return _wrap_new_LocalTimeOnly__SWIG_8(self, argc, argv);
+        return _wrap_new_LocalTimeOnly__SWIG_7(self, argc, argv);
       }
     }
   }
   if (argc == 2) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
+    {
+      int res = SWIG_AsVal_long_SS_long(argv[0], NULL);
+      _v = SWIG_CheckState(res);
+    }
     if (_v) {
       {
         int res = SWIG_AsVal_int(argv[1], NULL);
@@ -29744,26 +29356,6 @@ SWIGINTERN PyObject *_wrap_new_LocalTimeOnly(PyObject *self, PyObject *args) {
   }
   if (argc == 3) {
     int _v = 0;
-    int res = SWIG_ConvertPtr(argv[0], 0, SWIGTYPE_p_time_t, SWIG_POINTER_NO_NULL | 0);
-    _v = SWIG_CheckState(res);
-    if (_v) {
-      {
-        int res = SWIG_AsVal_int(argv[1], NULL);
-        _v = SWIG_CheckState(res);
-      }
-      if (_v) {
-        {
-          int res = SWIG_AsVal_int(argv[2], NULL);
-          _v = SWIG_CheckState(res);
-        }
-        if (_v) {
-          return _wrap_new_LocalTimeOnly__SWIG_7(self, argc, argv);
-        }
-      }
-    }
-  }
-  if (argc == 3) {
-    int _v = 0;
     void *vptr = 0;
     int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_tm, 0);
     _v = SWIG_CheckState(res);
@@ -29778,7 +29370,7 @@ SWIGINTERN PyObject *_wrap_new_LocalTimeOnly(PyObject *self, PyObject *args) {
           _v = SWIG_CheckState(res);
         }
         if (_v) {
-          return _wrap_new_LocalTimeOnly__SWIG_10(self, argc, argv);
+          return _wrap_new_LocalTimeOnly__SWIG_9(self, argc, argv);
         }
       }
     }
@@ -29878,7 +29470,6 @@ fail:
     "    FIX::LocalTimeOnly::LocalTimeOnly(int,int,int,int,int)\n"
     "    FIX::LocalTimeOnly::LocalTimeOnly(time_t,int)\n"
     "    FIX::LocalTimeOnly::LocalTimeOnly(time_t)\n"
-    "    FIX::LocalTimeOnly::LocalTimeOnly(time_t,int,int)\n"
     "    FIX::LocalTimeOnly::LocalTimeOnly(tm const *,int)\n"
     "    FIX::LocalTimeOnly::LocalTimeOnly(tm const *)\n"
     "    FIX::LocalTimeOnly::LocalTimeOnly(tm const *,int,int)\n");
@@ -41391,6 +40982,68 @@ SWIGINTERN PyObject *FieldMap_swiginit(PyObject *SWIGUNUSEDPARM(self), PyObject 
   return SWIG_Python_InitShadowInstance(args);
 }
 
+SWIGINTERN PyObject *_wrap_identifyType(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  std::string *arg1 = 0 ;
+  int res1 = SWIG_OLDOBJ ;
+  PyObject *swig_obj[1] ;
+  std::string result;
+  
+  (void)self;
+  if (!args) SWIG_fail;
+  swig_obj[0] = args;
+  {
+    std::string *ptr = (std::string *)0;
+    res1 = SWIG_AsPtr_std_string(swig_obj[0], &ptr);
+    if (!SWIG_IsOK(res1)) {
+      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "identifyType" "', argument " "1"" of type '" "std::string const &""'"); 
+    }
+    if (!ptr) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "identifyType" "', argument " "1"" of type '" "std::string const &""'"); 
+    }
+    arg1 = ptr;
+  }
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      {
+        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
+            result = quickfixIdentifyType((std::string const &)*arg1);
+            SWIG_PYTHON_THREAD_END_ALLOW;
+          }
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_std_string(static_cast< std::string >(result));
+  {
+    if( std::string("std::string const &") == "std::string &" )
+    {
+      if( !PyDict_Check(resultobj) )
+      {
+        Py_XDECREF(resultobj);
+        resultobj = PyDict_New();
+      }
+      // PyDict_SetItem takes its own references to both.
+      PyObject *key = PyLong_FromSsize_t(PyDict_Size(resultobj));
+      PyObject *value = PyUnicode_FromString(arg1->c_str());
+      PyDict_SetItem( resultobj, key, value );
+      Py_XDECREF(key);
+      Py_XDECREF(value);
+    }
+  }
+  if (SWIG_IsNewObj(res1)) delete arg1;
+  return resultobj;
+fail:
+  if (SWIG_IsNewObj(res1)) delete arg1;
+  return NULL;
+}
+
+
 SWIGINTERN PyObject *_wrap_new_Header__SWIG_0(PyObject *self, Py_ssize_t nobjs, PyObject **SWIGUNUSEDPARM(swig_obj)) {
   PyObject *resultobj = 0;
   FIX::Header *result = 0 ;
@@ -45975,7 +45628,7 @@ SWIGINTERN PyObject *_wrap_Message_setGroup(PyObject *self, PyObject *args) {
   std::string *arg4 = 0 ;
   std::string::size_type *arg5 = 0 ;
   FIX::FieldMap *arg6 = 0 ;
-  DataDictionary *arg7 = 0 ;
+  FIX::DataDictionary *arg7 = 0 ;
   void *argp1 = 0 ;
   int res1 = 0 ;
   int res2 = SWIG_OLDOBJ ;
@@ -46047,20 +45700,20 @@ SWIGINTERN PyObject *_wrap_Message_setGroup(PyObject *self, PyObject *args) {
     SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "Message_setGroup" "', argument " "6"" of type '" "FIX::FieldMap &""'"); 
   }
   arg6 = reinterpret_cast< FIX::FieldMap * >(argp6);
-  res7 = SWIG_ConvertPtr(swig_obj[6], &argp7, SWIGTYPE_p_DataDictionary,  0  | 0);
+  res7 = SWIG_ConvertPtr(swig_obj[6], &argp7, SWIGTYPE_p_FIX__DataDictionary,  0  | 0);
   if (!SWIG_IsOK(res7)) {
-    SWIG_exception_fail(SWIG_ArgError(res7), "in method '" "Message_setGroup" "', argument " "7"" of type '" "DataDictionary const &""'"); 
+    SWIG_exception_fail(SWIG_ArgError(res7), "in method '" "Message_setGroup" "', argument " "7"" of type '" "FIX::DataDictionary const &""'"); 
   }
   if (!argp7) {
-    SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "Message_setGroup" "', argument " "7"" of type '" "DataDictionary const &""'"); 
+    SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "Message_setGroup" "', argument " "7"" of type '" "FIX::DataDictionary const &""'"); 
   }
-  arg7 = reinterpret_cast< DataDictionary * >(argp7);
+  arg7 = reinterpret_cast< FIX::DataDictionary * >(argp7);
   {
     if(!tryPythonException([&]() mutable 
         {
       {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            (arg1)->setGroup((std::string const &)*arg2,(FIX::FieldBase const &)*arg3,(std::string const &)*arg4,*arg5,*arg6,(DataDictionary const &)*arg7);
+            (arg1)->setGroup((std::string const &)*arg2,(FIX::FieldBase const &)*arg3,(std::string const &)*arg4,*arg5,*arg6,(FIX::DataDictionary const &)*arg7);
             SWIG_PYTHON_THREAD_END_ALLOW;
           }
           return true;
@@ -47286,110 +46939,6 @@ fail:
 }
 
 
-SWIGINTERN PyObject *_wrap_Message_toApplVerID(PyObject *self, PyObject *args) {
-  PyObject *resultobj = 0;
-  std::string *arg1 = 0 ;
-  int res1 = SWIG_OLDOBJ ;
-  PyObject *swig_obj[1] ;
-  ApplVerID result;
-  
-  (void)self;
-  if (!args) SWIG_fail;
-  swig_obj[0] = args;
-  {
-    std::string *ptr = (std::string *)0;
-    res1 = SWIG_AsPtr_std_string(swig_obj[0], &ptr);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "Message_toApplVerID" "', argument " "1"" of type '" "std::string const &""'"); 
-    }
-    if (!ptr) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "Message_toApplVerID" "', argument " "1"" of type '" "std::string const &""'"); 
-    }
-    arg1 = ptr;
-  }
-  {
-    if(!tryPythonException([&]() mutable 
-        {
-      {
-        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            result = FIX::Message::toApplVerID((std::string const &)*arg1);
-            SWIG_PYTHON_THREAD_END_ALLOW;
-          }
-          return true;
-        fail:
-          return false;
-        })) 
-    {
-      SWIG_fail;
-    }
-  }
-  resultobj = SWIG_NewPointerObj((new ApplVerID(result)), SWIGTYPE_p_ApplVerID, SWIG_POINTER_OWN |  0 );
-  {
-    if( std::string("std::string const &") == "std::string &" )
-    {
-      if( !PyDict_Check(resultobj) )
-      {
-        Py_XDECREF(resultobj);
-        resultobj = PyDict_New();
-      }
-      // PyDict_SetItem takes its own references to both.
-      PyObject *key = PyLong_FromSsize_t(PyDict_Size(resultobj));
-      PyObject *value = PyUnicode_FromString(arg1->c_str());
-      PyDict_SetItem( resultobj, key, value );
-      Py_XDECREF(key);
-      Py_XDECREF(value);
-    }
-  }
-  if (SWIG_IsNewObj(res1)) delete arg1;
-  return resultobj;
-fail:
-  if (SWIG_IsNewObj(res1)) delete arg1;
-  return NULL;
-}
-
-
-SWIGINTERN PyObject *_wrap_Message_toBeginString(PyObject *self, PyObject *args) {
-  PyObject *resultobj = 0;
-  ApplVerID *arg1 = 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  PyObject *swig_obj[1] ;
-  BeginString result;
-  
-  (void)self;
-  if (!args) SWIG_fail;
-  swig_obj[0] = args;
-  res1 = SWIG_ConvertPtr(swig_obj[0], &argp1, SWIGTYPE_p_ApplVerID,  0  | 0);
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "Message_toBeginString" "', argument " "1"" of type '" "ApplVerID const &""'"); 
-  }
-  if (!argp1) {
-    SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "Message_toBeginString" "', argument " "1"" of type '" "ApplVerID const &""'"); 
-  }
-  arg1 = reinterpret_cast< ApplVerID * >(argp1);
-  {
-    if(!tryPythonException([&]() mutable 
-        {
-      {
-        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            result = FIX::Message::toBeginString((ApplVerID const &)*arg1);
-            SWIG_PYTHON_THREAD_END_ALLOW;
-          }
-          return true;
-        fail:
-          return false;
-        })) 
-    {
-      SWIG_fail;
-    }
-  }
-  resultobj = SWIG_NewPointerObj((new BeginString(result)), SWIGTYPE_p_BeginString, SWIG_POINTER_OWN |  0 );
-  return resultobj;
-fail:
-  return NULL;
-}
-
-
 SWIGINTERN PyObject *_wrap_Message_isHeaderField__SWIG_0(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   int arg1 ;
@@ -47430,7 +46979,7 @@ fail:
 SWIGINTERN PyObject *_wrap_Message_isHeaderField__SWIG_1(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   FIX::FieldBase *arg1 = 0 ;
-  DataDictionary *arg2 = (DataDictionary *) 0 ;
+  FIX::DataDictionary *arg2 = (FIX::DataDictionary *) 0 ;
   void *argp1 = 0 ;
   int res1 = 0 ;
   void *argp2 = 0 ;
@@ -47447,21 +46996,21 @@ SWIGINTERN PyObject *_wrap_Message_isHeaderField__SWIG_1(PyObject *self, Py_ssiz
     SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "Message_isHeaderField" "', argument " "1"" of type '" "FIX::FieldBase const &""'"); 
   }
   arg1 = reinterpret_cast< FIX::FieldBase * >(argp1);
-  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_DataDictionary, 0 |  0 );
+  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_FIX__DataDictionary, 0 |  0 );
   if (!SWIG_IsOK(res2)) {
-    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "Message_isHeaderField" "', argument " "2"" of type '" "DataDictionary const *""'");
+    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "Message_isHeaderField" "', argument " "2"" of type '" "FIX::DataDictionary const *""'");
   }
   if (!argp2 && swig_obj[1] != Py_None) {
     PyErr_SetString(PyExc_ReferenceError, "in method 'Message_isHeaderField', argument 2: what it refers to was destroyed");
     SWIG_fail;
   }
-  arg2 = reinterpret_cast< DataDictionary * >(argp2);
+  arg2 = reinterpret_cast< FIX::DataDictionary * >(argp2);
   {
     if(!tryPythonException([&]() mutable 
         {
       {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            result = (bool)FIX::Message::isHeaderField((FIX::FieldBase const &)*arg1,(DataDictionary const *)arg2);
+            result = (bool)FIX::Message::isHeaderField((FIX::FieldBase const &)*arg1,(FIX::DataDictionary const *)arg2);
             SWIG_PYTHON_THREAD_END_ALLOW;
           }
           return true;
@@ -47522,7 +47071,7 @@ fail:
 SWIGINTERN PyObject *_wrap_Message_isHeaderField__SWIG_3(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   int arg1 ;
-  DataDictionary *arg2 = (DataDictionary *) 0 ;
+  FIX::DataDictionary *arg2 = (FIX::DataDictionary *) 0 ;
   int val1 ;
   int ecode1 = 0 ;
   void *argp2 = 0 ;
@@ -47536,21 +47085,21 @@ SWIGINTERN PyObject *_wrap_Message_isHeaderField__SWIG_3(PyObject *self, Py_ssiz
     SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "Message_isHeaderField" "', argument " "1"" of type '" "int""'");
   } 
   arg1 = static_cast< int >(val1);
-  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_DataDictionary, 0 |  0 );
+  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_FIX__DataDictionary, 0 |  0 );
   if (!SWIG_IsOK(res2)) {
-    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "Message_isHeaderField" "', argument " "2"" of type '" "DataDictionary const *""'");
+    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "Message_isHeaderField" "', argument " "2"" of type '" "FIX::DataDictionary const *""'");
   }
   if (!argp2 && swig_obj[1] != Py_None) {
     PyErr_SetString(PyExc_ReferenceError, "in method 'Message_isHeaderField', argument 2: what it refers to was destroyed");
     SWIG_fail;
   }
-  arg2 = reinterpret_cast< DataDictionary * >(argp2);
+  arg2 = reinterpret_cast< FIX::DataDictionary * >(argp2);
   {
     if(!tryPythonException([&]() mutable 
         {
       {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            result = (bool)FIX::Message::isHeaderField(arg1,(DataDictionary const *)arg2);
+            result = (bool)FIX::Message::isHeaderField(arg1,(FIX::DataDictionary const *)arg2);
             SWIG_PYTHON_THREAD_END_ALLOW;
           }
           return true;
@@ -47600,7 +47149,7 @@ SWIGINTERN PyObject *_wrap_Message_isHeaderField(PyObject *self, PyObject *args)
     _v = SWIG_CheckState(res);
     if (_v) {
       void *vptr = 0;
-      int res = SWIG_ConvertPtr(argv[1], &vptr, SWIGTYPE_p_DataDictionary, 0);
+      int res = SWIG_ConvertPtr(argv[1], &vptr, SWIGTYPE_p_FIX__DataDictionary, 0);
       _v = SWIG_CheckState(res);
       if (_v) {
         return _wrap_Message_isHeaderField__SWIG_1(self, argc, argv);
@@ -47615,7 +47164,7 @@ SWIGINTERN PyObject *_wrap_Message_isHeaderField(PyObject *self, PyObject *args)
     }
     if (_v) {
       void *vptr = 0;
-      int res = SWIG_ConvertPtr(argv[1], &vptr, SWIGTYPE_p_DataDictionary, 0);
+      int res = SWIG_ConvertPtr(argv[1], &vptr, SWIGTYPE_p_FIX__DataDictionary, 0);
       _v = SWIG_CheckState(res);
       if (_v) {
         return _wrap_Message_isHeaderField__SWIG_3(self, argc, argv);
@@ -47627,9 +47176,9 @@ fail:
   SWIG_Python_RaiseOrModifyTypeError("Wrong number or type of arguments for overloaded function 'Message_isHeaderField'.\n"
     "  Possible C/C++ prototypes are:\n"
     "    FIX::Message::isHeaderField(int)\n"
-    "    FIX::Message::isHeaderField(FIX::FieldBase const &,DataDictionary const *)\n"
+    "    FIX::Message::isHeaderField(FIX::FieldBase const &,FIX::DataDictionary const *)\n"
     "    FIX::Message::isHeaderField(FIX::FieldBase const &)\n"
-    "    FIX::Message::isHeaderField(int,DataDictionary const *)\n");
+    "    FIX::Message::isHeaderField(int,FIX::DataDictionary const *)\n");
   return 0;
 }
 
@@ -47674,7 +47223,7 @@ fail:
 SWIGINTERN PyObject *_wrap_Message_isTrailerField__SWIG_1(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   FIX::FieldBase *arg1 = 0 ;
-  DataDictionary *arg2 = (DataDictionary *) 0 ;
+  FIX::DataDictionary *arg2 = (FIX::DataDictionary *) 0 ;
   void *argp1 = 0 ;
   int res1 = 0 ;
   void *argp2 = 0 ;
@@ -47691,21 +47240,21 @@ SWIGINTERN PyObject *_wrap_Message_isTrailerField__SWIG_1(PyObject *self, Py_ssi
     SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "Message_isTrailerField" "', argument " "1"" of type '" "FIX::FieldBase const &""'"); 
   }
   arg1 = reinterpret_cast< FIX::FieldBase * >(argp1);
-  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_DataDictionary, 0 |  0 );
+  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_FIX__DataDictionary, 0 |  0 );
   if (!SWIG_IsOK(res2)) {
-    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "Message_isTrailerField" "', argument " "2"" of type '" "DataDictionary const *""'");
+    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "Message_isTrailerField" "', argument " "2"" of type '" "FIX::DataDictionary const *""'");
   }
   if (!argp2 && swig_obj[1] != Py_None) {
     PyErr_SetString(PyExc_ReferenceError, "in method 'Message_isTrailerField', argument 2: what it refers to was destroyed");
     SWIG_fail;
   }
-  arg2 = reinterpret_cast< DataDictionary * >(argp2);
+  arg2 = reinterpret_cast< FIX::DataDictionary * >(argp2);
   {
     if(!tryPythonException([&]() mutable 
         {
       {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            result = (bool)FIX::Message::isTrailerField((FIX::FieldBase const &)*arg1,(DataDictionary const *)arg2);
+            result = (bool)FIX::Message::isTrailerField((FIX::FieldBase const &)*arg1,(FIX::DataDictionary const *)arg2);
             SWIG_PYTHON_THREAD_END_ALLOW;
           }
           return true;
@@ -47766,7 +47315,7 @@ fail:
 SWIGINTERN PyObject *_wrap_Message_isTrailerField__SWIG_3(PyObject *self, Py_ssize_t nobjs, PyObject **swig_obj) {
   PyObject *resultobj = 0;
   int arg1 ;
-  DataDictionary *arg2 = (DataDictionary *) 0 ;
+  FIX::DataDictionary *arg2 = (FIX::DataDictionary *) 0 ;
   int val1 ;
   int ecode1 = 0 ;
   void *argp2 = 0 ;
@@ -47780,21 +47329,21 @@ SWIGINTERN PyObject *_wrap_Message_isTrailerField__SWIG_3(PyObject *self, Py_ssi
     SWIG_exception_fail(SWIG_ArgError(ecode1), "in method '" "Message_isTrailerField" "', argument " "1"" of type '" "int""'");
   } 
   arg1 = static_cast< int >(val1);
-  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_DataDictionary, 0 |  0 );
+  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_FIX__DataDictionary, 0 |  0 );
   if (!SWIG_IsOK(res2)) {
-    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "Message_isTrailerField" "', argument " "2"" of type '" "DataDictionary const *""'");
+    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "Message_isTrailerField" "', argument " "2"" of type '" "FIX::DataDictionary const *""'");
   }
   if (!argp2 && swig_obj[1] != Py_None) {
     PyErr_SetString(PyExc_ReferenceError, "in method 'Message_isTrailerField', argument 2: what it refers to was destroyed");
     SWIG_fail;
   }
-  arg2 = reinterpret_cast< DataDictionary * >(argp2);
+  arg2 = reinterpret_cast< FIX::DataDictionary * >(argp2);
   {
     if(!tryPythonException([&]() mutable 
         {
       {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            result = (bool)FIX::Message::isTrailerField(arg1,(DataDictionary const *)arg2);
+            result = (bool)FIX::Message::isTrailerField(arg1,(FIX::DataDictionary const *)arg2);
             SWIG_PYTHON_THREAD_END_ALLOW;
           }
           return true;
@@ -47844,7 +47393,7 @@ SWIGINTERN PyObject *_wrap_Message_isTrailerField(PyObject *self, PyObject *args
     _v = SWIG_CheckState(res);
     if (_v) {
       void *vptr = 0;
-      int res = SWIG_ConvertPtr(argv[1], &vptr, SWIGTYPE_p_DataDictionary, 0);
+      int res = SWIG_ConvertPtr(argv[1], &vptr, SWIGTYPE_p_FIX__DataDictionary, 0);
       _v = SWIG_CheckState(res);
       if (_v) {
         return _wrap_Message_isTrailerField__SWIG_1(self, argc, argv);
@@ -47859,7 +47408,7 @@ SWIGINTERN PyObject *_wrap_Message_isTrailerField(PyObject *self, PyObject *args
     }
     if (_v) {
       void *vptr = 0;
-      int res = SWIG_ConvertPtr(argv[1], &vptr, SWIGTYPE_p_DataDictionary, 0);
+      int res = SWIG_ConvertPtr(argv[1], &vptr, SWIGTYPE_p_FIX__DataDictionary, 0);
       _v = SWIG_CheckState(res);
       if (_v) {
         return _wrap_Message_isTrailerField__SWIG_3(self, argc, argv);
@@ -47871,9 +47420,9 @@ fail:
   SWIG_Python_RaiseOrModifyTypeError("Wrong number or type of arguments for overloaded function 'Message_isTrailerField'.\n"
     "  Possible C/C++ prototypes are:\n"
     "    FIX::Message::isTrailerField(int)\n"
-    "    FIX::Message::isTrailerField(FIX::FieldBase const &,DataDictionary const *)\n"
+    "    FIX::Message::isTrailerField(FIX::FieldBase const &,FIX::DataDictionary const *)\n"
     "    FIX::Message::isTrailerField(FIX::FieldBase const &)\n"
-    "    FIX::Message::isTrailerField(int,DataDictionary const *)\n");
+    "    FIX::Message::isTrailerField(int,FIX::DataDictionary const *)\n");
   return 0;
 }
 
@@ -47885,7 +47434,7 @@ SWIGINTERN PyObject *_wrap_Message_getSessionID__SWIG_0(PyObject *self, Py_ssize
   void *argp1 = 0 ;
   int res1 = 0 ;
   int res2 = SWIG_OLDOBJ ;
-  SessionID result;
+  FIX::SessionID result;
   
   (void)self;
   if ((nobjs < 2) || (nobjs > 2)) SWIG_fail;
@@ -47925,7 +47474,7 @@ SWIGINTERN PyObject *_wrap_Message_getSessionID__SWIG_0(PyObject *self, Py_ssize
       SWIG_fail;
     }
   }
-  resultobj = SWIG_NewPointerObj((new SessionID(result)), SWIGTYPE_p_SessionID, SWIG_POINTER_OWN |  0 );
+  resultobj = SWIG_NewPointerObj((new FIX::SessionID(result)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN |  0 );
   {
     if( std::string("std::string const &") == "std::string &" )
     {
@@ -47955,7 +47504,7 @@ SWIGINTERN PyObject *_wrap_Message_getSessionID__SWIG_1(PyObject *self, Py_ssize
   FIX::Message *arg1 = (FIX::Message *) 0 ;
   void *argp1 = 0 ;
   int res1 = 0 ;
-  SessionID result;
+  FIX::SessionID result;
   
   (void)self;
   if ((nobjs < 1) || (nobjs > 1)) SWIG_fail;
@@ -47984,7 +47533,7 @@ SWIGINTERN PyObject *_wrap_Message_getSessionID__SWIG_1(PyObject *self, Py_ssize
       SWIG_fail;
     }
   }
-  resultobj = SWIG_NewPointerObj((new SessionID(result)), SWIGTYPE_p_SessionID, SWIG_POINTER_OWN |  0 );
+  resultobj = SWIG_NewPointerObj((new FIX::SessionID(result)), SWIGTYPE_p_FIX__SessionID, SWIG_POINTER_OWN |  0 );
   return resultobj;
 fail:
   return NULL;
@@ -48034,7 +47583,7 @@ fail:
 SWIGINTERN PyObject *_wrap_Message_setSessionID(PyObject *self, PyObject *args) {
   PyObject *resultobj = 0;
   FIX::Message *arg1 = (FIX::Message *) 0 ;
-  SessionID *arg2 = 0 ;
+  FIX::SessionID *arg2 = 0 ;
   void *argp1 = 0 ;
   int res1 = 0 ;
   void *argp2 = 0 ;
@@ -48052,20 +47601,20 @@ SWIGINTERN PyObject *_wrap_Message_setSessionID(PyObject *self, PyObject *args) 
     SWIG_fail;
   }
   arg1 = reinterpret_cast< FIX::Message * >(argp1);
-  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_SessionID,  0  | 0);
+  res2 = SWIG_ConvertPtr(swig_obj[1], &argp2, SWIGTYPE_p_FIX__SessionID,  0  | 0);
   if (!SWIG_IsOK(res2)) {
-    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "Message_setSessionID" "', argument " "2"" of type '" "SessionID const &""'"); 
+    SWIG_exception_fail(SWIG_ArgError(res2), "in method '" "Message_setSessionID" "', argument " "2"" of type '" "FIX::SessionID const &""'"); 
   }
   if (!argp2) {
-    SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "Message_setSessionID" "', argument " "2"" of type '" "SessionID const &""'"); 
+    SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "Message_setSessionID" "', argument " "2"" of type '" "FIX::SessionID const &""'"); 
   }
-  arg2 = reinterpret_cast< SessionID * >(argp2);
+  arg2 = reinterpret_cast< FIX::SessionID * >(argp2);
   {
     if(!tryPythonException([&]() mutable 
         {
       {
         SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            (arg1)->setSessionID((SessionID const &)*arg2);
+            (arg1)->setSessionID((FIX::SessionID const &)*arg2);
             SWIG_PYTHON_THREAD_END_ALLOW;
           }
           return true;
@@ -48122,6 +47671,130 @@ SWIGINTERN PyObject *_wrap_Message___str__(PyObject *self, PyObject *args) {
   resultobj = SWIG_From_std_string(static_cast< std::string >(result));
   return resultobj;
 fail:
+  return NULL;
+}
+
+
+SWIGINTERN PyObject *_wrap_Message_toApplVerID(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  std::string *arg1 = 0 ;
+  int res1 = SWIG_OLDOBJ ;
+  PyObject *swig_obj[1] ;
+  std::string result;
+  
+  (void)self;
+  if (!args) SWIG_fail;
+  swig_obj[0] = args;
+  {
+    std::string *ptr = (std::string *)0;
+    res1 = SWIG_AsPtr_std_string(swig_obj[0], &ptr);
+    if (!SWIG_IsOK(res1)) {
+      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "Message_toApplVerID" "', argument " "1"" of type '" "std::string const &""'"); 
+    }
+    if (!ptr) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "Message_toApplVerID" "', argument " "1"" of type '" "std::string const &""'"); 
+    }
+    arg1 = ptr;
+  }
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      {
+        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
+            result = FIX_Message_applVerIDText((std::string const &)*arg1);
+            SWIG_PYTHON_THREAD_END_ALLOW;
+          }
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_std_string(static_cast< std::string >(result));
+  {
+    if( std::string("std::string const &") == "std::string &" )
+    {
+      if( !PyDict_Check(resultobj) )
+      {
+        Py_XDECREF(resultobj);
+        resultobj = PyDict_New();
+      }
+      // PyDict_SetItem takes its own references to both.
+      PyObject *key = PyLong_FromSsize_t(PyDict_Size(resultobj));
+      PyObject *value = PyUnicode_FromString(arg1->c_str());
+      PyDict_SetItem( resultobj, key, value );
+      Py_XDECREF(key);
+      Py_XDECREF(value);
+    }
+  }
+  if (SWIG_IsNewObj(res1)) delete arg1;
+  return resultobj;
+fail:
+  if (SWIG_IsNewObj(res1)) delete arg1;
+  return NULL;
+}
+
+
+SWIGINTERN PyObject *_wrap_Message_toBeginString(PyObject *self, PyObject *args) {
+  PyObject *resultobj = 0;
+  std::string *arg1 = 0 ;
+  int res1 = SWIG_OLDOBJ ;
+  PyObject *swig_obj[1] ;
+  std::string result;
+  
+  (void)self;
+  if (!args) SWIG_fail;
+  swig_obj[0] = args;
+  {
+    std::string *ptr = (std::string *)0;
+    res1 = SWIG_AsPtr_std_string(swig_obj[0], &ptr);
+    if (!SWIG_IsOK(res1)) {
+      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "Message_toBeginString" "', argument " "1"" of type '" "std::string const &""'"); 
+    }
+    if (!ptr) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "Message_toBeginString" "', argument " "1"" of type '" "std::string const &""'"); 
+    }
+    arg1 = ptr;
+  }
+  {
+    if(!tryPythonException([&]() mutable 
+        {
+      {
+        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
+            result = FIX_Message_beginStringText((std::string const &)*arg1);
+            SWIG_PYTHON_THREAD_END_ALLOW;
+          }
+          return true;
+        fail:
+          return false;
+        })) 
+    {
+      SWIG_fail;
+    }
+  }
+  resultobj = SWIG_From_std_string(static_cast< std::string >(result));
+  {
+    if( std::string("std::string const &") == "std::string &" )
+    {
+      if( !PyDict_Check(resultobj) )
+      {
+        Py_XDECREF(resultobj);
+        resultobj = PyDict_New();
+      }
+      // PyDict_SetItem takes its own references to both.
+      PyObject *key = PyLong_FromSsize_t(PyDict_Size(resultobj));
+      PyObject *value = PyUnicode_FromString(arg1->c_str());
+      PyDict_SetItem( resultobj, key, value );
+      Py_XDECREF(key);
+      Py_XDECREF(value);
+    }
+  }
+  if (SWIG_IsNewObj(res1)) delete arg1;
+  return resultobj;
+fail:
+  if (SWIG_IsNewObj(res1)) delete arg1;
   return NULL;
 }
 
@@ -48190,68 +47863,6 @@ fail:
   PyErr_Clear();
   SWIG_Py_INCREF(Py_NotImplemented);
   return Py_NotImplemented;
-}
-
-
-SWIGINTERN PyObject *_wrap_identifyType(PyObject *self, PyObject *args) {
-  PyObject *resultobj = 0;
-  std::string *arg1 = 0 ;
-  int res1 = SWIG_OLDOBJ ;
-  PyObject *swig_obj[1] ;
-  MsgType result;
-  
-  (void)self;
-  if (!args) SWIG_fail;
-  swig_obj[0] = args;
-  {
-    std::string *ptr = (std::string *)0;
-    res1 = SWIG_AsPtr_std_string(swig_obj[0], &ptr);
-    if (!SWIG_IsOK(res1)) {
-      SWIG_exception_fail(SWIG_ArgError(res1), "in method '" "identifyType" "', argument " "1"" of type '" "std::string const &""'"); 
-    }
-    if (!ptr) {
-      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference " "in method '" "identifyType" "', argument " "1"" of type '" "std::string const &""'"); 
-    }
-    arg1 = ptr;
-  }
-  {
-    if(!tryPythonException([&]() mutable 
-        {
-      {
-        SWIG_PYTHON_THREAD_BEGIN_ALLOW;
-            result = FIX::identifyType((std::string const &)*arg1);
-            SWIG_PYTHON_THREAD_END_ALLOW;
-          }
-          return true;
-        fail:
-          return false;
-        })) 
-    {
-      SWIG_fail;
-    }
-  }
-  resultobj = SWIG_NewPointerObj((new MsgType(result)), SWIGTYPE_p_MsgType, SWIG_POINTER_OWN |  0 );
-  {
-    if( std::string("std::string const &") == "std::string &" )
-    {
-      if( !PyDict_Check(resultobj) )
-      {
-        Py_XDECREF(resultobj);
-        resultobj = PyDict_New();
-      }
-      // PyDict_SetItem takes its own references to both.
-      PyObject *key = PyLong_FromSsize_t(PyDict_Size(resultobj));
-      PyObject *value = PyUnicode_FromString(arg1->c_str());
-      PyDict_SetItem( resultobj, key, value );
-      Py_XDECREF(key);
-      Py_XDECREF(value);
-    }
-  }
-  if (SWIG_IsNewObj(res1)) delete arg1;
-  return resultobj;
-fail:
-  if (SWIG_IsNewObj(res1)) delete arg1;
-  return NULL;
 }
 
 
@@ -169282,6 +168893,7 @@ static PyMethodDef SwigMethods[] = {
 	 { "FieldMap_g_end", _wrap_FieldMap_g_end, METH_VARARGS, NULL},
 	 { "FieldMap_swigregister", FieldMap_swigregister, METH_O, NULL},
 	 { "FieldMap_swiginit", FieldMap_swiginit, METH_VARARGS, NULL},
+	 { "identifyType", _wrap_identifyType, METH_O, NULL},
 	 { "new_Header", _wrap_new_Header, METH_VARARGS, NULL},
 	 { "Header_addGroup", _wrap_Header_addGroup, METH_VARARGS, NULL},
 	 { "Header_replaceGroup", _wrap_Header_replaceGroup, METH_VARARGS, NULL},
@@ -169326,16 +168938,15 @@ static PyMethodDef SwigMethods[] = {
 	 { "Message_isEmpty", _wrap_Message_isEmpty, METH_O, NULL},
 	 { "Message_clear", _wrap_Message_clear, METH_O, NULL},
 	 { "Message_isAdminMsgType", _wrap_Message_isAdminMsgType, METH_O, NULL},
-	 { "Message_toApplVerID", _wrap_Message_toApplVerID, METH_O, NULL},
-	 { "Message_toBeginString", _wrap_Message_toBeginString, METH_O, NULL},
 	 { "Message_isHeaderField", _wrap_Message_isHeaderField, METH_VARARGS, NULL},
 	 { "Message_isTrailerField", _wrap_Message_isTrailerField, METH_VARARGS, NULL},
 	 { "Message_getSessionID", _wrap_Message_getSessionID, METH_VARARGS, NULL},
 	 { "Message_setSessionID", _wrap_Message_setSessionID, METH_VARARGS, NULL},
 	 { "Message___str__", _wrap_Message___str__, METH_O, NULL},
+	 { "Message_toApplVerID", _wrap_Message_toApplVerID, METH_O, NULL},
+	 { "Message_toBeginString", _wrap_Message_toBeginString, METH_O, NULL},
 	 { "Message_swigregister", Message_swigregister, METH_O, NULL},
 	 { "Message_swiginit", Message_swiginit, METH_VARARGS, NULL},
-	 { "identifyType", _wrap_identifyType, METH_O, NULL},
 	 { "new_Group", _wrap_new_Group, METH_VARARGS, NULL},
 	 { "Group_field", _wrap_Group_field, METH_O, NULL},
 	 { "Group_delim", _wrap_Group_delim, METH_O, NULL},
@@ -170332,11 +169943,8 @@ static void *_p_FIX__UnsupportedMessageTypeTo_p_std__logic_error(void *x, int *S
 static void *_p_FIX__UnsupportedVersionTo_p_std__logic_error(void *x, int *SWIGUNUSEDPARM(newmemory)) {
     return (void *)((std::logic_error *) (FIX::Exception *) ((FIX::UnsupportedVersion *) x));
 }
-static swig_type_info _swigt__p_ApplVerID = {"_p_ApplVerID", "ApplVerID *", 0, 0, (void*)0, 0};
-static swig_type_info _swigt__p_BeginString = {"_p_BeginString", "BeginString *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_DOMDocumentPtr = {"_p_DOMDocumentPtr", "DOMDocumentPtr *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_Data = {"_p_Data", "Data *", 0, 0, (void*)0, 0};
-static swig_type_info _swigt__p_DataDictionary = {"_p_DataDictionary", "DataDictionary *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_DataDictionaryProvider = {"_p_DataDictionaryProvider", "DataDictionaryProvider *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_Dictionaries = {"_p_Dictionaries", "Dictionaries *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_DoubleField = {"_p_DoubleField", "AmtField *|FloatField *|PercentageField *|PriceField *|PriceOffsetField *|QtyField *|DoubleField *", 0, 0, (void*)0, 0};
@@ -170458,11 +170066,9 @@ static swig_type_info _swigt__p_Groups = {"_p_Groups", "Groups *", 0, 0, (void*)
 static swig_type_info _swigt__p_IntArray = {"_p_IntArray", "IntArray *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_IntField = {"_p_IntField", "LengthField *|NumInGroupField *|SeqNumField *|TagNumField *|IntField *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_MYSQL = {"_p_MYSQL", "MYSQL *", 0, 0, (void*)0, 0};
-static swig_type_info _swigt__p_MsgType = {"_p_MsgType", "MsgType *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_PGconn = {"_p_PGconn", "PGconn *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_RSA = {"_p_RSA", "RSA *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_Responder = {"_p_Responder", "Responder *", 0, 0, (void*)0, 0};
-static swig_type_info _swigt__p_SessionID = {"_p_SessionID", "SessionID *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_SessionToPort = {"_p_SessionToPort", "SessionToPort *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_StringField = {"_p_StringField", "CountryField *|CurrencyField *|DataField *|DayOfMonthField *|ExchangeField *|LanguageField *|LocalMktDateField *|LocalMktTimeField *|MonthField *|MonthYearField *|MultipleCharValueField *|MultipleStringValueField *|MultipleValueStringField *|QidField *|QidRefField *|TzTimeOnlyField *|TzTimeStampField *|StringField *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_TimeRange = {"_p_TimeRange", "TimeRange *", 0, 0, (void*)0, 0};
@@ -170507,7 +170113,6 @@ static swig_type_info _swigt__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__Fiel
 static swig_type_info _swigt__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator = {"_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator", "FIX::FieldMap::iterator *|std::vector< FIX::FieldBase,ALLOCATOR< FIX::FieldBase > >::iterator *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_std__vectorT_std__string_t = {"_p_std__vectorT_std__string_t", "std::vector< std::string,std::allocator< std::string > > *|std::vector< std::string > *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_swig__SwigPyIterator = {"_p_swig__SwigPyIterator", "swig::SwigPyIterator *", 0, 0, (void*)0, 0};
-static swig_type_info _swigt__p_time_t = {"_p_time_t", "time_t *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_tm = {"_p_tm", "tm *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_unsigned_char = {"_p_unsigned_char", "uint8_t *|uint_fast8_t *|uint_least8_t *|unsigned char *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_unsigned_int = {"_p_unsigned_int", "uint32_t *|uint_fast16_t *|uint_fast32_t *|uint_least32_t *|uintptr_t *|unsigned int *", 0, 0, (void*)0, 0};
@@ -170516,11 +170121,8 @@ static swig_type_info _swigt__p_unsigned_short = {"_p_unsigned_short", "uint16_t
 static swig_type_info _swigt__p_value_type = {"_p_value_type", "value_type *", 0, 0, (void*)0, 0};
 
 static swig_type_info *swig_type_initial[] = {
-  &_swigt__p_ApplVerID,
-  &_swigt__p_BeginString,
   &_swigt__p_DOMDocumentPtr,
   &_swigt__p_Data,
-  &_swigt__p_DataDictionary,
   &_swigt__p_DataDictionaryProvider,
   &_swigt__p_Dictionaries,
   &_swigt__p_DoubleField,
@@ -170642,11 +170244,9 @@ static swig_type_info *swig_type_initial[] = {
   &_swigt__p_IntArray,
   &_swigt__p_IntField,
   &_swigt__p_MYSQL,
-  &_swigt__p_MsgType,
   &_swigt__p_PGconn,
   &_swigt__p_RSA,
   &_swigt__p_Responder,
-  &_swigt__p_SessionID,
   &_swigt__p_SessionToPort,
   &_swigt__p_StringField,
   &_swigt__p_TimeRange,
@@ -170691,7 +170291,6 @@ static swig_type_info *swig_type_initial[] = {
   &_swigt__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator,
   &_swigt__p_std__vectorT_std__string_t,
   &_swigt__p_swig__SwigPyIterator,
-  &_swigt__p_time_t,
   &_swigt__p_tm,
   &_swigt__p_unsigned_char,
   &_swigt__p_unsigned_int,
@@ -170700,11 +170299,8 @@ static swig_type_info *swig_type_initial[] = {
   &_swigt__p_value_type,
 };
 
-static swig_cast_info _swigc__p_ApplVerID[] = {  {&_swigt__p_ApplVerID, 0, 0, 0},{0, 0, 0, 0}};
-static swig_cast_info _swigc__p_BeginString[] = {  {&_swigt__p_BeginString, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_DOMDocumentPtr[] = {  {&_swigt__p_DOMDocumentPtr, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_Data[] = {  {&_swigt__p_Data, 0, 0, 0},{0, 0, 0, 0}};
-static swig_cast_info _swigc__p_DataDictionary[] = {  {&_swigt__p_DataDictionary, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_DataDictionaryProvider[] = {  {&_swigt__p_DataDictionaryProvider, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_Dictionaries[] = {  {&_swigt__p_Dictionaries, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_DoubleField[] = {  {&_swigt__p_DoubleField, 0, 0, 0},{0, 0, 0, 0}};
@@ -170826,11 +170422,9 @@ static swig_cast_info _swigc__p_Groups[] = {  {&_swigt__p_Groups, 0, 0, 0},{0, 0
 static swig_cast_info _swigc__p_IntArray[] = {  {&_swigt__p_IntArray, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_IntField[] = {  {&_swigt__p_IntField, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_MYSQL[] = {  {&_swigt__p_MYSQL, 0, 0, 0},{0, 0, 0, 0}};
-static swig_cast_info _swigc__p_MsgType[] = {  {&_swigt__p_MsgType, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_PGconn[] = {  {&_swigt__p_PGconn, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_RSA[] = {  {&_swigt__p_RSA, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_Responder[] = {  {&_swigt__p_Responder, 0, 0, 0},{0, 0, 0, 0}};
-static swig_cast_info _swigc__p_SessionID[] = {  {&_swigt__p_SessionID, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_SessionToPort[] = {  {&_swigt__p_SessionToPort, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_StringField[] = {  {&_swigt__p_StringField, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_TimeRange[] = {  {&_swigt__p_TimeRange, 0, 0, 0},{0, 0, 0, 0}};
@@ -170875,7 +170469,6 @@ static swig_cast_info _swigc__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__Fiel
 static swig_cast_info _swigc__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator[] = {  {&_swigt__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_std__vectorT_std__string_t[] = {  {&_swigt__p_std__vectorT_std__string_t, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_swig__SwigPyIterator[] = {  {&_swigt__p_swig__SwigPyIterator, 0, 0, 0},{0, 0, 0, 0}};
-static swig_cast_info _swigc__p_time_t[] = {  {&_swigt__p_time_t, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_tm[] = {  {&_swigt__p_tm, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_unsigned_char[] = {  {&_swigt__p_unsigned_char, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_unsigned_int[] = {  {&_swigt__p_unsigned_int, 0, 0, 0},{0, 0, 0, 0}};
@@ -170884,11 +170477,8 @@ static swig_cast_info _swigc__p_unsigned_short[] = {  {&_swigt__p_unsigned_short
 static swig_cast_info _swigc__p_value_type[] = {  {&_swigt__p_value_type, 0, 0, 0},{0, 0, 0, 0}};
 
 static swig_cast_info *swig_cast_initial[] = {
-  _swigc__p_ApplVerID,
-  _swigc__p_BeginString,
   _swigc__p_DOMDocumentPtr,
   _swigc__p_Data,
-  _swigc__p_DataDictionary,
   _swigc__p_DataDictionaryProvider,
   _swigc__p_Dictionaries,
   _swigc__p_DoubleField,
@@ -171010,11 +170600,9 @@ static swig_cast_info *swig_cast_initial[] = {
   _swigc__p_IntArray,
   _swigc__p_IntField,
   _swigc__p_MYSQL,
-  _swigc__p_MsgType,
   _swigc__p_PGconn,
   _swigc__p_RSA,
   _swigc__p_Responder,
-  _swigc__p_SessionID,
   _swigc__p_SessionToPort,
   _swigc__p_StringField,
   _swigc__p_TimeRange,
@@ -171059,7 +170647,6 @@ static swig_cast_info *swig_cast_initial[] = {
   _swigc__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator,
   _swigc__p_std__vectorT_std__string_t,
   _swigc__p_swig__SwigPyIterator,
-  _swigc__p_time_t,
   _swigc__p_tm,
   _swigc__p_unsigned_char,
   _swigc__p_unsigned_int,

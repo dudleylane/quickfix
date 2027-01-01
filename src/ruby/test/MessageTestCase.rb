@@ -392,4 +392,32 @@ XML
 		@object.getGroup( 3, group )
 		assert_equal( "C", group.getField(clOrdID).getString() )
 	end
+
+	# Each of these gave an object that Ruby could not read, or refused the right argument (#374).
+	def test_sessionID
+		@object.getHeader().setField( Quickfix::BeginString.new("FIX.4.2") )
+		@object.getHeader().setField( Quickfix::SenderCompID.new("SENDER") )
+		@object.getHeader().setField( Quickfix::TargetCompID.new("TARGET") )
+		assert_equal( Quickfix::SessionID.new("FIX.4.2", "SENDER", "TARGET"), @object.getSessionID() )
+		assert_equal( "FIX.4.2:SENDER->TARGET:Q", @object.getSessionID("Q").toString() )
+		@object.setSessionID( Quickfix::SessionID.new("FIX.4.4", "A", "B") )
+		assert_equal( "FIX.4.4:A->B", @object.getSessionID().toString() )
+	end
+
+	def test_headerAndTrailerFieldsOfADictionary
+		dictionary = Quickfix::DataDictionary.new
+		dictionary.addHeaderField( 9999, false )
+		dictionary.addTrailerField( 9998, false )
+		assert( Quickfix::Message.isHeaderField( 9999, dictionary ) )
+		assert( !Quickfix::Message.isHeaderField( 9998, dictionary ) )
+		assert( Quickfix::Message.isTrailerField( 9998, dictionary ) )
+		assert( !Quickfix::Message.isTrailerField( 9999, dictionary ) )
+	end
+
+	def test_typeAndVersionAsText
+		assert_equal( "D", Quickfix.identifyType("8=FIX.4.2\0019=5\00135=D\00110=181\001") )
+		assert_raise( Quickfix::MessageParseError ) { Quickfix.identifyType("8=FIX.4.2") }
+		assert_equal( "4", Quickfix::Message.toApplVerID("FIX.4.2") )
+		assert_equal( "FIX.4.2", Quickfix::Message.toBeginString("4") )
+	end
 end
