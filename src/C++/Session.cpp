@@ -80,7 +80,7 @@ Session::Session(std::move_only_function<UtcTimeStamp()> timestamper, Applicatio
       m_checkLatency(true), m_maxLatency(120), m_resetOnLogon(false), m_resetOnLogout(false),
       m_resetOnDisconnect(false), m_refreshOnLogon(false), m_timestampPrecision(3), m_persistMessages(true),
       m_validateLengthAndChecksum(true), m_sendNextExpectedMsgSeqNum(false), m_isNonStopSession(isNonStopSession),
-      m_state(m_timestamper()), m_dataDictionaryProvider(dataDictionaryProvider),
+      m_ownHeartBtInt(heartBtInt), m_state(m_timestamper()), m_dataDictionaryProvider(dataDictionaryProvider),
       m_messageStoreFactory(messageStoreFactory), m_pLogFactory(pLogFactory), m_pResponder(0)
 {
     m_state.heartBtInt(heartBtInt);
@@ -1146,6 +1146,8 @@ void Session::generateLogon()
     Message logon = newMessage(MsgType(MsgType_Logon));
 
     logon.setField(EncryptMethod(0));
+    // The last connection ran on the counterparty's interval if its Logon reset the sequence numbers unasked (#404).
+    m_state.heartBtInt(HeartBtInt(m_ownHeartBtInt));
     logon.setField(m_state.heartBtInt());
     if (m_sessionID.isFIXT())
     {

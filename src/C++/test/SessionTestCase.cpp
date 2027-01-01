@@ -4454,6 +4454,48 @@ TEST_CASE_METHOD(noDictionaryFixture, "LogonWithoutDictionaryTests")
         CHECK(toHeartbeat == 1);
     }
 
+    // A Logon that resets the sequence numbers unasked sets the interval of its own connection only. An initiator that
+    // kept a 0 had no heartbeats until its program was started again (#404).
+    SECTION("anInitiatorStatesItsOwnIntervalOnEachConnection")
+    {
+        struct
+        {
+            const char *theirs;
+            int seconds; // after them the session has sent this many heartbeats
+            int heartbeats;
+        } const resets[] = {{"0", 31, 0}, {"10", 11, 1}, {"60", 31, 0}};
+        for (const auto &[theirs, seconds, heartbeats] : resets)
+        {
+            INFO("the counterparty resets with " << theirs);
+            now = startTimeStamp;
+            createSession(30);
+            object->next(now);
+            CHECK(sentLogon.getField(FIELD::HeartBtInt) == "30");
+            object->next(logonWith(FIELD::HeartBtInt, theirs, true), now);
+            CHECK(sentLogon.getField(FIELD::HeartBtInt) == theirs);
+            now += seconds;
+            object->next(now);
+            CHECK(object->isLoggedOn());
+            CHECK(toHeartbeat == heartbeats);
+
+            object->disconnect();
+            object->setResponder(this);
+            toHeartbeat = 0;
+            object->next(now);
+            CHECK(sentLogon.getField(FIELD::HeartBtInt) == "30");
+            FIX42::Logon answer = logonWith(FIELD::HeartBtInt, "30", false);
+            answer.getHeader().setField(MsgSeqNum(2));
+            object->next(answer, now);
+            now += 29;
+            object->next(now);
+            CHECK(object->isLoggedOn());
+            CHECK(toHeartbeat == 0);
+            now += 1;
+            object->next(now);
+            CHECK(toHeartbeat == 1);
+        }
+    }
+
     SECTION("anAcceptorTakesTheIntervalAsANumber")
     {
         createSession(0);
