@@ -3,6 +3,7 @@
 # then constructs), its factories are let go, and its views end. Each mode prints key=value lines.
 require 'quickfix_ruby'
 require 'socket'
+require 'timeout'
 require_relative 'TestPorts'
 include TestPorts
 $stdout.sync = true
@@ -356,6 +357,70 @@ when 'poll_throw'
 	puts "blocking_after_throw=#{Quickfix._acceptorBlocking(acceptor)}"   # false: the guard unregistered on the unwind
 	puts "close_after_throw=#{(acceptor.close(5); 'closed') rescue $!.class.name}"
 	held.close
+
+when 'raised_into_start', 'raised_into_start_at_exit'
+	# The script ends start's thread with an exception of Ruby's own. close deletes the transport and then raises that
+	# exception, as it does a failed start's, and the exit hook deletes it too (#386). Left undeleted, Ruby freed it in
+	# any order at exit, and the process crashed there every other time.
+	acceptor = Quickfix::SocketAcceptor.new(App.new, store.call, settings(dir, 'a', acceptor_body(free_port)), quiet)
+	thread = acceptor.start
+	thread.report_on_exception = false
+	thread.raise(IOError, 'raised by the script')
+	ended = (thread.join(20); 'no exception') rescue $!.class.name
+	puts "start_ended_with=#{ended}"
+	if mode == 'raised_into_start'
+		puts "close=#{(acceptor.close; 'closed') rescue $!.class.name}"
+		puts "method_after_close=#{(acceptor.isStopped; 'ok') rescue $!.class.name}"
+	else
+		Quickfix._closeAtExit
+		puts "deleted_by_the_hook=#{Quickfix._released(acceptor)}"
+	end
+
+when 'timeout_in_close'
+	# What is raised into the thread that closes, a Timeout's here, goes on at once: close keeps only what ended start's
+	# thread until the transport is deleted (#386). A callback holds that thread meanwhile.
+	port = free_port
+	parked, release = Queue.new, Queue.new
+	app = App.new
+	app.on_fromadmin = lambda { parked.push(true); release.pop(timeout: 30) }
+	acceptor = Quickfix::SocketAcceptor.new(app, store.call, settings(dir, 'a', acceptor_body(port)), quiet)
+	acceptor.start
+	sock = nil
+	40.times { break if (sock = (TCPSocket.new('127.0.0.1', port) rescue nil)); sleep 0.05 }
+	raise 'no listener' unless sock
+	sock.write(raw_logon('INI', 'ACC', 1)); sock.flush
+	parked.pop
+	begun = Time.now
+	puts "close=#{(Timeout.timeout(0.5) { acceptor.close(8) }; 'closed') rescue $!.class.name}"
+	puts "at_once=#{Time.now - begun < 5}"
+	sock.close # a peer that answers no Logout would hold the next close up
+	release.push(true)
+	puts "second_close=#{(acceptor.close; 'closed') rescue $!.class.name}"
+
+when 'closed_during_start'
+	# close on another thread deletes the transport while start waits for its thread to begin: between start's two
+	# questions, whether that thread lives and whether the transport is stopped. The second then raises
+	# ObjectPreviouslyDeleted, which start takes for the end of its wait (#222); it asked for FIX's RuntimeError, which
+	# that is not (#386).
+	{ 'acceptor' => [Quickfix::SocketAcceptor, acceptor_body(free_port)],
+	  'initiator' => [Quickfix::SocketInitiator, initiator_body(free_port)] }.each do |name, (klass, body)|
+		asked, closed = Queue.new, Queue.new
+		starter = Thread.current
+		transport = Class.new(klass) do
+			define_method(:isStopped) do
+				if starter && Thread.current.equal?(starter)
+					starter = nil
+					asked.push(true)
+					closed.pop(timeout: 20)
+				end
+				super()
+			end
+			define_method(:block) { true } # as one that a stop has cancelled
+		end.new(App.new, store.call, settings(dir, name, body), quiet)
+		closer = Thread.new { asked.pop(timeout: 20); transport.close; closed.push(true) }
+		puts "#{name}_start=#{transport.start.class rescue $!.class.name}"
+		closer.join(20)
+	end
 
 when 'poll_race_initiator'
 	# The Initiator::poll %exception and the _initiatorBlocking predicate close() uses for an initiator (#214):

@@ -104,7 +104,7 @@ module Quickfix
 			thread = Quickfix._startThread(self)
 			begin
 				sleep 0.0001 while thread.alive? && isStopped
-			rescue RuntimeError => error
+			rescue ::RuntimeError => error # not FIX's, which a bare name means in this module (#386)
 				# A stop() made while block() finishes a poll()-path stop cancels the start (#222): block() returns with
 				# the transport stopped, and a close() on another thread may delete it before this loop sees the thread
 				# end. Then the wait is over; joining the thread reports how block() went. ObjectPreviouslyDeleted is
@@ -130,7 +130,7 @@ module Quickfix
 			thread = Quickfix._startThread(self)
 			begin
 				sleep 0.0001 while thread.alive? && isStopped
-			rescue RuntimeError => error
+			rescue ::RuntimeError => error # not FIX's, which a bare name means in this module (#386)
 				# A stop() made while block() finishes a poll()-path stop cancels the start (#222): block() returns with
 				# the transport stopped, and a close() on another thread may delete it before this loop sees the thread
 				# end. Then the wait is over; joining the thread reports how block() went. ObjectPreviouslyDeleted is
@@ -479,7 +479,11 @@ module Quickfix
 		failure = nil
 		begin
 			thread.join(timeout) if thread
-		rescue Exception => error
+		rescue ::Exception => error
+			# Ruby's: in this module a bare Exception is FIX's, and one of any other class, raised into #start's thread by
+			# the script for instance, left here before the delete (#386). While that thread lives, what is raised here is
+			# this thread's own, an Interrupt or a Timeout's, and goes on at once.
+			raise if thread.alive?
 			failure = error
 		end
 		blocking = transport.is_a?(Initiator) ? :_initiatorBlocking : :_acceptorBlocking
@@ -554,7 +558,7 @@ module Quickfix
 				return if Quickfix._released(self)
 				result = Quickfix._closeTransport(self, timeout)
 				raise "#{self.class}#close: the transport is still running after #{timeout} s" if result == :running
-				raise result if result.is_a?(Exception) # start had failed (#123); deleted first, reported now
+				raise result if result.is_a?(::Exception) # start had failed (#123); deleted first, reported now
 			end
 			nil
 		end
