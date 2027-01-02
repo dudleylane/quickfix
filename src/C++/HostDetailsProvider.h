@@ -33,6 +33,11 @@ public:
     HostDetails getHost(const SessionID &s, const Dictionary &d, bool lastAttemptFailed);
     HostDetails getHost(const SessionID &s, const Dictionary &d);
 
+    // Throws a ConfigError if getHost() could not use one of the settings that it reads for an initiator's session, or
+    // would never reach one of its hosts. The initiators ask as they start: getHost() is asked only for an attempt to
+    // connect, with nobody there to tell (#365). A session of an acceptor has no host to check.
+    static void check(const SessionID &s, const Dictionary &d);
+
     std::function<time_t()> getTime = []()
     {
         time_t now;
@@ -41,7 +46,7 @@ public:
     };
 
 private:
-    bool populateHostDetails(int n, const Dictionary &d, HostDetails &out);
+    static bool populateHostDetails(int n, const Dictionary &d, HostDetails &out);
 
     struct LastConnectionAttempt
     {

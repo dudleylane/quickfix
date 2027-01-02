@@ -180,12 +180,13 @@ SSLSocketInitiator::~SSLSocketInitiator()
 
 void SSLSocketInitiator::onConfigure(const SessionSettings &s) EXCEPT(ConfigError)
 {
-    // The socket options are read from each session's settings when it connects (#150, #170); check
-    // every value now.
+    // The socket options and the hosts are read from each session's settings when it connects (#150, #170, #365);
+    // check every value now.
     rejectSocketQueuedWrites(s, "SSLSocketInitiator");
     for (const SessionID &sessionID : s.getSessions())
     {
         const Dictionary &settings = s.get(sessionID);
+        HostDetailsProvider::check(sessionID, settings);
         getSocketNoDelay(settings);
         getSocketBufferSize(settings, SOCKET_SEND_BUFFER_SIZE);
         getSocketBufferSize(settings, SOCKET_RECEIVE_BUFFER_SIZE);
@@ -438,7 +439,7 @@ void SSLSocketInitiator::doConnect(const SessionID &sessionID, const Dictionary 
     }
     catch (std::exception &ex)
     {
-        getLog()->onEvent(ex.what());
+        getLog()->onEvent(sessionID.toString() + ": " + ex.what());
     }
 }
 

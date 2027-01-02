@@ -26,6 +26,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <sys/socket.h>
 #include <thread>
@@ -521,6 +522,65 @@ template <typename InitiatorType> void checkARefusedAttemptIsNoConnection(const 
     CHECK(nextSenderNum == 1);
 }
 
+// The logs of an initiator whose sessions cannot log that they connect.
+class NoSessionLogFactory : public EventRecordFactory
+{
+public:
+    using EventRecordFactory::create;
+    Log *create(const SessionID &) override { return new NoLog; }
+
+private:
+    class NoLog : public NullLog
+    {
+    public:
+        void onEvent(const std::string &event) override
+        {
+            if (event.rfind("Connecting to", 0) == 0)
+            {
+                throw std::runtime_error("no log");
+            }
+        }
+    };
+};
+
+// A host that an attempt could not use, or would never reach, stops the start; a session of an acceptor in the same
+// settings has none. What an attempt throws all the same is in the initiator's log (#365).
+template <typename InitiatorType> void checkHostSettings(const std::string &extra)
+{
+    const auto settings = [&extra](const std::string &more)
+    {
+        std::stringstream config;
+        config << "[DEFAULT]\nNonStopSession=Y\nUseDataDictionary=N\nHeartBtInt=30\nReconnectInterval=1\n"
+               << extra << "[SESSION]\nConnectionType=initiator\nBeginString=FIX.4.2\nSenderCompID=RECONNECT\n"
+               << "TargetCompID=RETRY\nSocketConnectHost=127.0.0.1\nSocketConnectPort=" << closedPort() << "\n"
+               << more << "[SESSION]\nConnectionType=acceptor\nBeginString=FIX.4.2\nSenderCompID=RECONNECT\n"
+               << "TargetCompID=ACCEPTOR\n";
+        return SessionSettings(config);
+    };
+    NullApplication application;
+    MemoryStoreFactory storeFactory;
+    {
+        InitiatorType initiator(application, storeFactory, settings("SocketConnectHost1=127.0.0.1\n"));
+        const auto run = [&initiator]
+        {
+            initiator.start();
+            initiator.stop(true);
+        };
+        CHECK_THROWS_AS(run(), ConfigError);
+    }
+
+    NoSessionLogFactory logFactory;
+    InitiatorType initiator(application, storeFactory, settings(""), logFactory);
+    CHECK_NOTHROW(initiator.start());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (logFactory.count("FIX.4.2:RECONNECT->RETRY: no log") == 0 && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    initiator.stop(true);
+    CHECK(logFactory.count("FIX.4.2:RECONNECT->RETRY: no log") > 0);
+}
+
 #if (HAVE_SSL > 0)
 std::string tlsSettings()
 {
@@ -627,5 +687,15 @@ TEST_CASE("RefusedAttemptTests")
     {
         checkARefusedAttemptIsNoConnection<ThreadedSSLSocketInitiator>(tlsSettings());
     }
+#endif
+}
+
+TEST_CASE("InitiatorHostSettingTests")
+{
+    SECTION("theReactor") { checkHostSettings<SocketInitiator>(""); }
+    SECTION("theThreadedTransport") { checkHostSettings<ThreadedSocketInitiator>(""); }
+#if (HAVE_SSL > 0)
+    SECTION("theSSLReactor") { checkHostSettings<SSLSocketInitiator>(tlsSettings()); }
+    SECTION("theThreadedSSLTransport") { checkHostSettings<ThreadedSSLSocketInitiator>(tlsSettings()); }
 #endif
 }
