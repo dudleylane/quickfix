@@ -51,6 +51,10 @@ std::istream &operator>>(std::istream &stream, SessionSettings &s) EXCEPT(Config
     Settings::Sections section;
 
     section = settings.get("DEFAULT");
+    if (section.size() > 1)
+    {
+        throw ConfigError("There can be only one [DEFAULT] section");
+    }
     Dictionary def;
     if (section.size())
     {

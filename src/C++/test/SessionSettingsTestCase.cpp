@@ -20,7 +20,9 @@
 #include "config.h"
 
 #include <SessionSettings.h>
+#include <filesystem>
 #include <sstream>
+#include <string>
 
 #include "catch_amalgamated.hpp"
 
@@ -202,6 +204,25 @@ TEST_CASE("SessionSettingsTests")
         std::istringstream input(configuration);
 
         CHECK_THROWS_AS(input >> object, ConfigError);
+    }
+
+    SECTION("aSecondDefaultSectionIsRefused")
+    {
+        std::istringstream input("[DEFAULT]\nConnectionType=initiator\nBeginString=FIX.4.2\nSenderCompID=TW\n"
+                                 "[SESSION]\nTargetCompID=ISLD\n[DEFAULT]\nResetOnLogon=Y\n");
+        CHECK_THROWS_MATCHES(SessionSettings(input), ConfigError,
+                             Catch::Matchers::Message("Configuration failed: There can be only one [DEFAULT] section"));
+    }
+
+    SECTION("aFileThatCannotBeReadIsRefused")
+    {
+        const std::string directory = std::filesystem::temp_directory_path().string();
+        CHECK_THROWS_MATCHES(
+            SessionSettings(directory), ConfigError,
+            Catch::Matchers::Message("Configuration failed: Settings could not be read beyond line 0"));
+        CHECK_THROWS_MATCHES(
+            SessionSettings(directory + "/no-such-file.cfg"), ConfigError,
+            Catch::Matchers::Message("Configuration failed: File " + directory + "/no-such-file.cfg not found"));
     }
 
     SECTION("stripSpaces")
