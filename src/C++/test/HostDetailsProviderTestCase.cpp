@@ -22,6 +22,7 @@
 #include "HostDetailsProvider.h"
 #include <SessionSettings.h>
 #include <chrono>
+#include <map>
 #include <thread>
 
 #include "catch_amalgamated.hpp"
@@ -176,5 +177,95 @@ TEST_CASE("HostDetailsProviderTests")
         settings.setString("SocketConnectPort", "8000");
         settings.setString("SocketConnectSourcePort", "-1");
         CHECK_THROWS_AS(detailsProvider.getHost(SessionID(), settings), ConfigError);
+    }
+}
+
+// What getHost() could not use, or would never reach, is refused when an initiator starts (#365). Until then a session
+// that needed it never connected, and three of the four initiators did not say why.
+TEST_CASE("HostDetailsCheckTests")
+{
+    using Settings = std::map<std::string, std::string>;
+    const std::string session = "FIX.4.2:TW->ISLD: ";
+    const auto refusal = [](const std::string &connectionType, const Settings &settings) -> std::string
+    {
+        Dictionary dictionary;
+        dictionary.setString("ConnectionType", connectionType);
+        for (const auto &[key, value] : settings)
+        {
+            dictionary.setString(key, value);
+        }
+        try
+        {
+            HostDetailsProvider::check(SessionID("FIX.4.2", "TW", "ISLD"), dictionary);
+        }
+        catch (const ConfigError &e)
+        {
+            return e.detail;
+        }
+        return "";
+    };
+    const auto withFirstHost = [&refusal](Settings more)
+    {
+        more.emplace("SocketConnectHost", "127.0.0.1");
+        more.emplace("SocketConnectPort", "8000");
+        return refusal("initiator", more);
+    };
+
+    SECTION("whatCanBeUsed")
+    {
+        CHECK(withFirstHost({}) == "");
+        CHECK(withFirstHost({{"SocketConnectPort", "65535"}, {"SocketConnectSourcePort", "0"}}) == "");
+        CHECK(withFirstHost({{"SocketConnectHost1", "a"},
+                             {"SocketConnectPort1", "1"},
+                             {"SocketConnectSourceHost1", "b"},
+                             {"SocketConnectSourcePort1", "2"},
+                             {"SocketConnectHost2", "c"},
+                             {"SocketConnectPort2", "3"}}) == "");
+        CHECK(withFirstHost(
+                  {{"HostSelectionPolicy", "PRIORITY"}, {"HostSelectionPolicyPriorityStartOverInterval", "0"}}) == "");
+        CHECK(withFirstHost({{"HostSelectionPolicy", "ROUNDROBIN"}}) == "");
+        CHECK(withFirstHost({{"HostSelectionPolicy", ""}}) == "");
+        CHECK(refusal("acceptor", {}) == "");
+    }
+
+    SECTION("aHostOrPortThatCannotBeUsed")
+    {
+        CHECK(refusal("initiator", {}) == session + "SocketConnectHost and SocketConnectPort must both be set");
+        CHECK(refusal("initiator", {{"SocketConnectHost", "127.0.0.1"}}) ==
+              session + "SocketConnectHost and SocketConnectPort must both be set");
+        CHECK(withFirstHost({{"SocketConnectHost", ""}}) == session + "SocketConnectHost is blank");
+        CHECK(withFirstHost({{"SocketConnectPort", ""}}) == "Illegal value  for SocketConnectPort");
+        CHECK(withFirstHost({{"SocketConnectPort", "99999"}}) == "SocketConnectPort must be 1 to 65535, not 99999");
+        CHECK(withFirstHost({{"SocketConnectSourcePort", "abc"}}) == "Illegal value abc for SocketConnectSourcePort");
+        CHECK(withFirstHost({{"SocketConnectHost1", "a"}, {"SocketConnectPort1", "abc"}}) ==
+              "Illegal value abc for SocketConnectPort1");
+        CHECK(withFirstHost({{"SocketConnectHost1", ""}, {"SocketConnectPort1", "1"}}) ==
+              session + "SocketConnectHost1 is blank");
+    }
+
+    SECTION("aNumberThatIsNeverReached")
+    {
+        const std::string first = " is never used: SocketConnectHost1 and SocketConnectPort1 must both be set";
+        CHECK(withFirstHost({{"SocketConnectHost1", "a"}}) == session + "SocketConnectHost1" + first);
+        CHECK(withFirstHost({{"SocketConnectPort1", "1"}}) == session + "SocketConnectPort1" + first);
+        CHECK(withFirstHost({{"SocketConnectSourceHost1", "a"}}) == session + "SocketConnectSourceHost1" + first);
+        CHECK(withFirstHost({{"SocketConnectHost2", "a"}, {"SocketConnectPort2", "1"}}) ==
+              session + "SocketConnectHost2" + first);
+        CHECK(withFirstHost({{"SocketConnectHost1", "a"},
+                             {"SocketConnectPort1", "1"},
+                             {"SocketConnectHost03", "b"},
+                             {"SocketConnectPort03", "2"}}) ==
+              session +
+                  "SocketConnectHost03 is never used: SocketConnectHost2 and SocketConnectPort2 must both be set");
+    }
+
+    SECTION("theSelectionPolicy")
+    {
+        CHECK(withFirstHost({{"HostSelectionPolicy", "Priority"}}) ==
+              session + "HostSelectionPolicy must be PRIORITY or ROUNDROBIN, not Priority");
+        CHECK(withFirstHost({{"HostSelectionPolicyPriorityStartOverInterval", "abc"}}) ==
+              "Illegal value abc for HostSelectionPolicyPriorityStartOverInterval");
+        CHECK(withFirstHost({{"HostSelectionPolicyPriorityStartOverInterval", "-1"}}) ==
+              session + "HostSelectionPolicyPriorityStartOverInterval must be 0 or more, not -1");
     }
 }
