@@ -21,6 +21,7 @@
 
 #ifdef HAVE_POSTGRESQL
 
+#include "DatabasePoolChecks.h"
 #include "MessageStoreTestCase.h"
 #include "TestHelper.h"
 #include <PostgreSQLStore.h>
@@ -182,6 +183,18 @@ TEST_CASE_METHOD(postgreSQLStoreFixture, "PostgreSQLStoreMessageTests")
             factory.create(UtcTimeStamp::now(),
                            SessionID(BeginString("FIX.4.2"), SenderCompID(std::string(65, 'x')), TargetCompID("TEST"))),
             ConfigError);
+    }
+
+    SECTION("thePoolSettingIsYOrN")
+    {
+        const auto create = [](PostgreSQLStoreFactory &factory, const SessionID &sessionID)
+        { return factory.create(UtcTimeStamp::now(), sessionID); };
+        checkPoolSetting(
+            POSTGRESQL_STORE_USECONNECTIONPOOL,
+            [](const Dictionary &settings) { return PostgreSQLStoreFactory(poolSessions(settings)); }, create);
+        checkPoolSetting(
+            POSTGRESQL_STORE_USECONNECTIONPOOL,
+            [](const Dictionary &settings) { return PostgreSQLStoreFactory(settings); }, create);
     }
 
     SECTION("aStoreThatFailsToStartLeavesAPooledConnectionToTheStoresUsingIt")

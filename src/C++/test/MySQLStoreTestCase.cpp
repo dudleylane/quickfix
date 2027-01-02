@@ -21,6 +21,7 @@
 
 #ifdef HAVE_MYSQL
 
+#include "DatabasePoolChecks.h"
 #include "MessageStoreTestCase.h"
 #include "TestHelper.h"
 #include <MySQLStore.h>
@@ -159,6 +160,18 @@ TEST_CASE_METHOD(mySQLStoreFixture, "MySQLStoreMessageTests")
             factory.create(UtcTimeStamp::now(),
                            SessionID(BeginString("FIX.4.2"), SenderCompID(std::string(65, 'x')), TargetCompID("TEST"))),
             ConfigError);
+    }
+
+    SECTION("thePoolSettingIsYOrN")
+    {
+        const auto create = [](MySQLStoreFactory &factory, const SessionID &sessionID)
+        { return factory.create(UtcTimeStamp::now(), sessionID); };
+        checkPoolSetting(
+            MYSQL_STORE_USECONNECTIONPOOL,
+            [](const Dictionary &settings) { return MySQLStoreFactory(poolSessions(settings)); }, create);
+        checkPoolSetting(
+            MYSQL_STORE_USECONNECTIONPOOL, [](const Dictionary &settings) { return MySQLStoreFactory(settings); },
+            create);
     }
 
     SECTION("aStoreThatFailsToStartLeavesAPooledConnectionToTheStoresUsingIt")

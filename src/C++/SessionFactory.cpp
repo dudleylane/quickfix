@@ -30,6 +30,25 @@
 
 namespace FIX
 {
+namespace
+{
+// The day of the week that a setting names, or its default if it is not set or blank. Each day is read by itself: of
+// two read in one try block, the second was never read when the first was missing (#353).
+int dayOr(const Dictionary &settings, const char *key, int byDefault)
+{
+    if (!settings.has(key) || settings.getString(key).empty())
+    {
+        return byDefault;
+    }
+    const int day = settings.getDay(key);
+    if (day < 0)
+    {
+        throw ConfigError("Illegal value " + settings.getString(key) + " for " + key);
+    }
+    return day;
+}
+} // namespace
+
 SessionFactory::~SessionFactory() {}
 
 Session *SessionFactory::create(const SessionID &sessionID, const Dictionary &settings) EXCEPT(ConfigError)
@@ -86,20 +105,8 @@ Session *SessionFactory::create(const SessionID &sessionID, const Dictionary &se
         isNonStopSession = settings.getBool(NON_STOP_SESSION);
     }
 
-    int startDay = -1;
-    int endDay = -1;
-    try
-    {
-        startDay = settings.getDay(START_DAY);
-        endDay = settings.getDay(END_DAY);
-    }
-    catch (ConfigError &)
-    {
-    }
-    catch (FieldConvertError &e)
-    {
-        throw ConfigError(e.what());
-    }
+    const int startDay = dayOr(settings, START_DAY, -1);
+    const int endDay = dayOr(settings, END_DAY, -1);
 
     UtcTimeOnly startTime = UtcTimeOnly(0, 0, 0);
     UtcTimeOnly endTime = UtcTimeOnly(0, 0, 0);
@@ -134,6 +141,12 @@ Session *SessionFactory::create(const SessionID &sessionID, const Dictionary &se
     {
         throw ConfigError("EndDay used without StartDay");
     }
+    // One weekday makes a week, and TimeRange took a later end for the end of that week, without a word (#353).
+    if (startDay >= 0 && startDay == endDay && endTime > startTime)
+    {
+        throw ConfigError("EndTime must not be after StartTime if StartDay and EndDay are the same day, since the "
+                          "session then lasts a week. For a whole week give the same time twice");
+    }
 
     if (isNonStopSession &&
         (startDay >= 0 || endDay >= 0 || startTime != UtcTimeOnly(0, 0, 0) || endTime != UtcTimeOnly(0, 0, 0)))
@@ -158,20 +171,8 @@ Session *SessionFactory::create(const SessionID &sessionID, const Dictionary &se
 
     pSession->setSenderDefaultApplVerID(defaultApplVerID);
 
-    int logonDay = startDay;
-    int logoutDay = endDay;
-    try
-    {
-        logonDay = settings.getDay(LOGON_DAY);
-        logoutDay = settings.getDay(LOGOUT_DAY);
-    }
-    catch (ConfigError &)
-    {
-    }
-    catch (FieldConvertError &e)
-    {
-        throw ConfigError(e.what());
-    }
+    const int logonDay = dayOr(settings, LOGON_DAY, startDay);
+    const int logoutDay = dayOr(settings, LOGOUT_DAY, endDay);
 
     UtcTimeOnly logonTime(startTime);
     UtcTimeOnly logoutTime(endTime);
@@ -197,6 +198,13 @@ Session *SessionFactory::create(const SessionID &sessionID, const Dictionary &se
     catch (FieldConvertError &e)
     {
         throw ConfigError(e.what());
+    }
+
+    if (logonDay >= 0 && logonDay == logoutDay && logoutTime > logonTime)
+    {
+        throw ConfigError(
+            "LogoutTime must not be after LogonTime if LogonDay and LogoutDay are the same day, since the "
+            "time to log on then lasts a week. For a whole week give the same time twice");
     }
 
     TimeRange utcLogonTime(logonTime, logoutTime, logonDay, logoutDay);

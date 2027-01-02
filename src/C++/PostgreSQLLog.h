@@ -96,16 +96,8 @@ public:
 
     PostgreSQLLogFactory(const SessionSettings &settings) : m_settings(settings), m_useSettings(true)
     {
-        bool poolConnections = false;
-        try
-        {
-            poolConnections = settings.get().getBool(POSTGRESQL_LOG_USECONNECTIONPOOL);
-        }
-        catch (ConfigError &)
-        {
-        }
-
-        m_connectionPoolPtr = PostgreSQLConnectionPoolPtr(new PostgreSQLConnectionPool(poolConnections));
+        m_connectionPoolPtr = PostgreSQLConnectionPoolPtr(
+            new PostgreSQLConnectionPool(useConnectionPool(settings.get(), POSTGRESQL_LOG_USECONNECTIONPOOL)));
     }
 
     PostgreSQLLogFactory(const std::string &database, const std::string &user, const std::string &password,

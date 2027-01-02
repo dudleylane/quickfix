@@ -31,6 +31,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace FIX;
@@ -53,6 +54,106 @@ struct EarlierDayStoreFactory : public MessageStoreFactory
     void destroy(MessageStore *store) override { delete store; }
 };
 } // namespace
+
+namespace
+{
+using Settings = std::vector<std::pair<const char *, const char *>>;
+
+// Whether a session that is made with these settings, all day long unless they say otherwise, is within its logon time
+// at noon on Sunday, Thursday and Friday.
+std::vector<bool> loggedOnAtNoon(const Settings &more)
+{
+    NullApplication application;
+    MemoryStoreFactory messageStoreFactory;
+    SessionFactory object(application, messageStoreFactory, 0);
+    Dictionary settings;
+    settings.setString(CONNECTION_TYPE, "acceptor");
+    settings.setString(USE_DATA_DICTIONARY, "N");
+    settings.setString(START_TIME, "00:00:00");
+    settings.setString(END_TIME, "23:59:59");
+    for (const auto &[key, value] : more)
+    {
+        settings.setString(key, value);
+    }
+    Session *session = object.create(SessionID("FIX.4.2", "SENDER", "DAYS"), settings);
+    const std::vector<bool> loggedOn = {session->isLogonTime(UtcTimeStamp(12, 0, 0, 27, 12, 2026)),
+                                        session->isLogonTime(UtcTimeStamp(12, 0, 0, 31, 12, 2026)),
+                                        session->isLogonTime(UtcTimeStamp(12, 0, 0, 1, 1, 2027))};
+    object.destroy(session);
+    return loggedOn;
+}
+} // namespace
+
+// Each day has a default of its own, whichever of the others are set (#353).
+TEST_CASE("SessionFactoryDayTests")
+{
+    using Noons = std::vector<bool>;
+    const Settings week = {{START_DAY, "sunday"}, {END_DAY, "friday"}};
+    const auto weekWith = [&week](Settings more)
+    {
+        more.insert(more.begin(), week.begin(), week.end());
+        return more;
+    };
+    const auto refused = [](const Settings &settings, const std::string &why)
+    {
+        CHECK_THROWS_MATCHES(loggedOnAtNoon(settings), ConfigError,
+                             Catch::Matchers::Message("Configuration failed: " + why));
+    };
+
+    SECTION("aWeekLongSessionReadsEachDayOnItsOwn")
+    {
+        CHECK(loggedOnAtNoon(week) == Noons{true, true, true});
+        CHECK(loggedOnAtNoon(weekWith({{LOGOUT_DAY, "thursday"}})) == Noons{true, true, false});
+        CHECK(loggedOnAtNoon(weekWith({{LOGON_DAY, "monday"}})) == Noons{false, true, true});
+        CHECK(loggedOnAtNoon(weekWith({{LOGON_DAY, "monday"}, {LOGOUT_DAY, "thursday"}})) == Noons{false, true, false});
+        CHECK(loggedOnAtNoon(weekWith({{LOGOUT_DAY, "friday"}, {LOGOUT_TIME, "11:00:00"}})) ==
+              Noons{true, true, false});
+    }
+
+    SECTION("aBlankDayIsNotSet")
+    {
+        CHECK(loggedOnAtNoon(weekWith({{LOGON_DAY, ""}, {LOGOUT_DAY, "thursday"}})) == Noons{true, true, false});
+        // A session's blank days over those of [DEFAULT] make it a daily one.
+        CHECK(loggedOnAtNoon({{START_DAY, ""}, {END_DAY, ""}}) == Noons{true, true, true});
+    }
+
+    SECTION("whatIsWrongWithADayIsSaid")
+    {
+        refused({{START_DAY, "sunday"}}, "StartDay used without EndDay");
+        refused({{END_DAY, "friday"}}, "EndDay used without StartDay");
+        refused({{START_DAY, "xunday"}, {END_DAY, "friday"}}, "Illegal value xunday for StartDay");
+        refused(weekWith({{LOGOUT_DAY, "x"}}), "Illegal value x for LogoutDay");
+        refused({{LOGON_DAY, "xonday"}}, "Illegal value xonday for LogonDay");
+    }
+
+    SECTION("oneWeekdayMakesAWeek")
+    {
+        const auto thursdayUntil = [](const char *endTime)
+        {
+            return Settings{
+                {START_DAY, "thursday"}, {END_DAY, "thursday"}, {START_TIME, "17:00:00"}, {END_TIME, endTime}};
+        };
+        CHECK(loggedOnAtNoon(thursdayUntil("17:00:00")) == Noons{true, true, true});
+        CHECK(loggedOnAtNoon(thursdayUntil("08:00:00")) == Noons{true, false, true});
+        refused(
+            thursdayUntil("17:00:01"),
+            "EndTime must not be after StartTime if StartDay and EndDay are the same day, since the session then lasts "
+            "a week. For a whole week give the same time twice");
+
+        const auto thursdayLogon = [&weekWith](const char *logonTime, const char *logoutTime)
+        {
+            return weekWith({{LOGON_DAY, "thursday"},
+                             {LOGOUT_DAY, "thursday"},
+                             {LOGON_TIME, logonTime},
+                             {LOGOUT_TIME, logoutTime}});
+        };
+        CHECK(loggedOnAtNoon(thursdayLogon("13:00:00", "11:00:00")) == Noons{true, false, true});
+        refused(
+            thursdayLogon("08:00:00", "17:00:00"),
+            "LogoutTime must not be after LogonTime if LogonDay and LogoutDay are the same day, since the time to log "
+            "on then lasts a week. For a whole week give the same time twice");
+    }
+}
 
 TEST_CASE("SessionFactoryTests")
 {

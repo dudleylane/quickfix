@@ -61,22 +61,15 @@ public:
     PostgreSQLStoreFactory(const SessionSettings &settings)
         : m_settings(settings), m_useSettings(true), m_useDictionary(false)
     {
-        bool poolConnections = false;
-        try
-        {
-            poolConnections = settings.get().getBool(POSTGRESQL_STORE_USECONNECTIONPOOL);
-        }
-        catch (ConfigError &)
-        {
-        }
-
-        m_connectionPoolPtr = PostgreSQLConnectionPoolPtr(new PostgreSQLConnectionPool(poolConnections));
+        m_connectionPoolPtr = PostgreSQLConnectionPoolPtr(
+            new PostgreSQLConnectionPool(useConnectionPool(settings.get(), POSTGRESQL_STORE_USECONNECTIONPOOL)));
     }
 
     PostgreSQLStoreFactory(const Dictionary &dictionary)
         : m_dictionary(dictionary), m_useSettings(false), m_useDictionary(true)
     {
-        m_connectionPoolPtr = PostgreSQLConnectionPoolPtr(new PostgreSQLConnectionPool(false));
+        m_connectionPoolPtr = PostgreSQLConnectionPoolPtr(
+            new PostgreSQLConnectionPool(useConnectionPool(dictionary, POSTGRESQL_STORE_USECONNECTIONPOOL)));
     }
 
     PostgreSQLStoreFactory(const std::string &database, const std::string &user, const std::string &password,

@@ -22,6 +22,7 @@
 #ifdef HAVE_POSTGRESQL
 
 #include "DatabaseLogTestCase.h"
+#include "DatabasePoolChecks.h"
 #include <PortSetting.h>
 #include <PostgreSQLLog.h>
 
@@ -127,6 +128,14 @@ TEST_CASE_METHOD(postgreSQLLogFixture, "PostgreSQLLogTests")
         refused.setString(POSTGRESQL_LOG_PORT, GENERATE("-1", "65536", "not a number"));
         PostgreSQLLogFactory factory(settingsFor(refused));
         CHECK_THROWS_AS(factory.create(plain), ConfigError);
+    }
+
+    SECTION("thePoolSettingIsYOrN")
+    {
+        checkPoolSetting(
+            POSTGRESQL_LOG_USECONNECTIONPOOL,
+            [](const Dictionary &settings) { return PostgreSQLLogFactory(poolSessions(settings)); },
+            [](PostgreSQLLogFactory &factory, const SessionID &sessionID) { return factory.create(sessionID); });
     }
 
     SECTION("aPooledConnectionOutlivesAnyOneLog")
