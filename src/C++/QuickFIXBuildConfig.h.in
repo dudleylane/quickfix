@@ -41,7 +41,7 @@
 #ifndef HAVE_MYSQL
 #define HAVE_MYSQL 1
 #endif
-#elif defined(HAVE_MYSQL) // config.h defines it with no value
+#elif defined(HAVE_MYSQL) // whatever its value, or none
 #error "HAVE_MYSQL is defined, but this quickfix was built without MySQL"
 #endif
 
@@ -49,7 +49,7 @@
 #ifndef HAVE_POSTGRESQL
 #define HAVE_POSTGRESQL 1
 #endif
-#elif defined(HAVE_POSTGRESQL) // config.h defines it with no value
+#elif defined(HAVE_POSTGRESQL) // whatever its value, or none
 #error "HAVE_POSTGRESQL is defined, but this quickfix was built without PostgreSQL"
 #endif
 
@@ -57,7 +57,7 @@
 #ifndef HAVE_ODBC
 #define HAVE_ODBC 1
 #endif
-#elif defined(HAVE_ODBC) // config.h defines it with no value
+#elif defined(HAVE_ODBC) // whatever its value, or none
 #error "HAVE_ODBC is defined, but this quickfix was built without ODBC"
 #endif
 

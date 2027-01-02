@@ -41,12 +41,11 @@ OdbcLog::OdbcLog(const SessionID &s, const std::string &user, const std::string 
                  const std::string &connectionString)
 {
     init();
-    m_pSessionID = new SessionID(s);
+    m_pSessionID = std::make_unique<SessionID>(s);
     m_pConnection = new OdbcConnection(user, password, connectionString);
 }
 
 OdbcLog::OdbcLog(const std::string &user, const std::string &password, const std::string &connectionString)
-    : m_pSessionID(0)
 {
     init();
     m_pConnection = new OdbcConnection(user, password, connectionString);
@@ -62,7 +61,6 @@ void OdbcLog::init()
 OdbcLog::~OdbcLog()
 {
     DatabaseLogOutages::logDeleted(this);
-    delete m_pSessionID;
     delete m_pConnection;
 }
 

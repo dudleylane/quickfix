@@ -43,6 +43,7 @@
 #include "OdbcConnection.h"
 #include "SessionSettings.h"
 #include <fstream>
+#include <memory>
 #include <string>
 
 namespace FIX
@@ -75,7 +76,7 @@ private:
     std::string m_outgoingTable;
     std::string m_eventTable;
     OdbcConnection *m_pConnection;
-    SessionID *m_pSessionID;
+    std::unique_ptr<SessionID> m_pSessionID; // owned: a constructor that cannot connect throws (#358)
 };
 
 /// Creates a ODBC based implementation of Log.

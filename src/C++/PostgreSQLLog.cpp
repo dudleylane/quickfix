@@ -44,12 +44,11 @@ PostgreSQLLog::PostgreSQLLog(const SessionID &s, const DatabaseConnectionID &d, 
     : m_pConnectionPool(p)
 {
     init();
-    m_pSessionID = new SessionID(s);
+    m_pSessionID = std::make_unique<SessionID>(s);
     m_pConnection = m_pConnectionPool->create(d);
 }
 
-PostgreSQLLog::PostgreSQLLog(const DatabaseConnectionID &d, PostgreSQLConnectionPool *p)
-    : m_pConnectionPool(p), m_pSessionID(0)
+PostgreSQLLog::PostgreSQLLog(const DatabaseConnectionID &d, PostgreSQLConnectionPool *p) : m_pConnectionPool(p)
 {
     init();
     m_pConnection = m_pConnectionPool->create(d);
@@ -60,13 +59,13 @@ PostgreSQLLog::PostgreSQLLog(const SessionID &s, const std::string &database, co
     : m_pConnectionPool(0)
 {
     init();
-    m_pSessionID = new SessionID(s);
+    m_pSessionID = std::make_unique<SessionID>(s);
     m_pConnection = new PostgreSQLConnection(database, user, password, host, port);
 }
 
 PostgreSQLLog::PostgreSQLLog(const std::string &database, const std::string &user, const std::string &password,
                              const std::string &host, unsigned short port)
-    : m_pConnectionPool(0), m_pSessionID(0)
+    : m_pConnectionPool(0)
 {
     init();
     m_pConnection = new PostgreSQLConnection(database, user, password, host, port);
@@ -90,7 +89,6 @@ PostgreSQLLog::~PostgreSQLLog()
     {
         delete m_pConnection;
     }
-    delete m_pSessionID;
 }
 
 Log *PostgreSQLLogFactory::create()

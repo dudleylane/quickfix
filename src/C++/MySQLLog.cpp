@@ -43,12 +43,11 @@ MySQLLog::MySQLLog(const SessionID &sessionID, const DatabaseConnectionID &conne
     : m_pConnectionPool(pool)
 {
     init();
-    m_pSessionID = new SessionID(sessionID);
+    m_pSessionID = std::make_unique<SessionID>(sessionID);
     m_pConnection = m_pConnectionPool->create(connectionID);
 }
 
-MySQLLog::MySQLLog(const DatabaseConnectionID &connectionID, MySQLConnectionPool *pool)
-    : m_pConnectionPool(pool), m_pSessionID(0)
+MySQLLog::MySQLLog(const DatabaseConnectionID &connectionID, MySQLConnectionPool *pool) : m_pConnectionPool(pool)
 {
     init();
     m_pConnection = m_pConnectionPool->create(connectionID);
@@ -59,13 +58,13 @@ MySQLLog::MySQLLog(const SessionID &sessionID, const std::string &database, cons
     : m_pConnectionPool(0)
 {
     init();
-    m_pSessionID = new SessionID(sessionID);
+    m_pSessionID = std::make_unique<SessionID>(sessionID);
     m_pConnection = new MySQLConnection(database, user, password, host, port);
 }
 
 MySQLLog::MySQLLog(const std::string &database, const std::string &user, const std::string &password,
                    const std::string &host, unsigned short port)
-    : m_pConnectionPool(0), m_pSessionID(0)
+    : m_pConnectionPool(0)
 {
     init();
     m_pConnection = new MySQLConnection(database, user, password, host, port);
@@ -89,7 +88,6 @@ MySQLLog::~MySQLLog()
     {
         delete m_pConnection;
     }
-    delete m_pSessionID;
 }
 
 Log *MySQLLogFactory::create()

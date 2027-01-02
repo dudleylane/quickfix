@@ -221,4 +221,15 @@ TEST_CASE_METHOD(mySQLLogFixture, "MySQLConnectionTests")
     }
 }
 
+// A log that cannot connect leaves nothing behind (#358): it left its SessionID. The leak checker of an
+// AddressSanitizer build is what sees that. The assertions only say that the connection was refused.
+TEST_CASE("RefusedMySQLLogTests")
+{
+    const SessionID sessionID("FIX.4.2", "REFUSED", "TEST");
+    MySQLConnectionPool pool(false);
+    const DatabaseConnectionID nobody("quickfix", "quickfix", "", "127.0.0.1", 1);
+    CHECK_THROWS_AS(MySQLLog(sessionID, nobody, &pool), ConfigError);
+    CHECK_THROWS_AS(MySQLLog(sessionID, "quickfix", "quickfix", "", "127.0.0.1", 1), ConfigError);
+}
+
 #endif

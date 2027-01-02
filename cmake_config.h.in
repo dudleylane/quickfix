@@ -1,9 +1,9 @@
 #ifndef CONFIG_H_IN
 #define CONFIG_H_IN
 
-#cmakedefine HAVE_MYSQL
-#cmakedefine HAVE_POSTGRESQL
-#cmakedefine HAVE_ODBC
+#cmakedefine HAVE_MYSQL 1
+#cmakedefine HAVE_POSTGRESQL 1
+#cmakedefine HAVE_ODBC 1
 #cmakedefine HAVE_SSL 1
 
 #endif

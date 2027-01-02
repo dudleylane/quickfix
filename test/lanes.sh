@@ -16,7 +16,8 @@
 #
 #   ut, ut-nossl, ut-tbb *   ut from lib/, build-nossl/out/ or build-tbb/out/
 #   ut-db *                  ut with the database backends (build-db/out/), but for the database cases
-#   database                 the database cases, against the host's servers
+#   database                 the database cases, against the host's servers: from build-db/out/, or from lib/ in a
+#                            sanitizer job, whose one build has the backends
 #   ruby *, python, java     the bindings' suites
 #   ruby-asan *, python-asan, java-asan
 #                            the same, the ASan runtime preloaded into their interpreters
@@ -75,7 +76,8 @@ own_test() {
 run_part() {
     case $part in
     ut)
-        ut_in "$root/lib/ut" isolated
+        # A sanitizer build has the database cases too (#358), and the part database runs them, as for ut-db.
+        ut_in "$root/lib/ut" isolated '~*MySQL*' '~*PostgreSQL*' '~*Odbc*'
         ;;
     ut-nossl)
         ut_in "$root/build-nossl/out/ut" isolated
@@ -92,25 +94,26 @@ run_part() {
         # The stores and logs exercised, not just linked (#12, #82): the PostgreSQL cases and, through psqlODBC, the
         # ODBC ones against the runner's server; the MySQL store and log against a MySQL 8.4 container
         # test/mysqlserver.sh starts. Not in isolate.sh, which would cut ut off from both servers. The machine's
-        # database and the container have fixed names, and runs can overlap: one run at a time holds them, until this
-        # part's process exits. The build is the workflow's, before the lanes.
-        local lock="$HOME/.cache/quickfix-ci/database.lock"
+        # database and the container have fixed names, and jobs and runs can overlap: one lane at a time holds them,
+        # until its process exits. The Debug job has a tree of its own for the backends, a sanitizer job only one (#358).
+        local lock="$HOME/.cache/quickfix-ci/database.lock" ut=$root/build-db/out/ut
+        [ -e "$ut" ] || ut=$root/lib/ut
         mkdir -p "${lock%/*}"
         exec 9> "$lock"
         flock 9
-        # Fail on the missing server itself rather than on six test cases timing out against it.
+        # Fail on the missing server itself rather than on the test cases timing out against it.
         psql -h localhost -U quickfix -d quickfix -qtAc 'select 1' > /dev/null \
             || { echo "::error::cannot reach the quickfix database on localhost -- see CONTRIBUTING"; exit 1; }
         # Without the lock's descriptor: podman's conmon and pasta outlive this part, and would hold the lock until
         # the runner killed them at the job's end, so the workflow's stop step would skip a container it owns.
         test/mysqlserver.sh start 9>&- \
             || { echo "::error::could not start the MySQL server -- see CONTRIBUTING"; exit 1; }
-        # Without HAVE_MYSQL these cases compile to nothing and ut still passes.
-        (cd test && "$root/build-db/out/ut" --list-tests "*MySQL*" \
-            --quickfix-config-file cfg/ut.cfg --quickfix-spec-path "$root/spec") \
-            | grep -q MySQLLogTests \
+        # Without HAVE_MYSQL these cases compile to nothing and ut still passes. Not grep -q, which ends at the first
+        # match: ut could then fail on the closed pipe.
+        (cd test && "$ut" --list-tests "*MySQL*" --quickfix-config-file cfg/ut.cfg --quickfix-spec-path "$root/spec") \
+            | grep MySQLLogTests > /dev/null \
             || { echo "::error::ut has no MySQL cases in this configuration"; exit 1; }
-        ut_in "$root/build-db/out/ut" host '*MySQL*,*PostgreSQL*,*Odbc*'
+        ut_in "$ut" host '*MySQL*,*PostgreSQL*,*Odbc*'
         ;;
     ruby)
         # The suite runs on the module CMake built (-DHAVE_RUBY=ON, lib/ruby/), which test.sh puts first (#118),

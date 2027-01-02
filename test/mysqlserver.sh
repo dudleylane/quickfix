@@ -1,5 +1,5 @@
 #!/bin/bash
-# Starts or stops the MySQL server ut's MySQL cases run against: a rootless podman container on the address
+# Starts, stops or releases the MySQL server ut's MySQL cases run against: a rootless podman container on the address
 # cfg/ut.cfg names, with the schema from src/sql/mysql and a quickfix user without a password. Nothing outlives it:
 # its data is in a tmpfs, it answers on the loopback address only, and `start` first removes one a cancelled run left.
 #
@@ -39,8 +39,19 @@ start)
 stop)
     stop
     ;;
+release)
+    # For the last step of a CI job: stops the server unless a part of another job, or of another run, holds the
+    # database lock (lanes.sh). That one may own the container by now, and its own job's last step stops it.
+    lock="$HOME/.cache/quickfix-ci/database.lock"
+    mkdir -p "${lock%/*}"
+    flock -n -E 75 "$lock" "$0" stop || {
+        status=$?
+        [ "$status" -eq 75 ] || exit "$status"
+        echo "the database lock is held; the job that holds it stops the server"
+    }
+    ;;
 *)
-    echo "usage: $0 start|stop" >&2
+    echo "usage: $0 start|stop|release" >&2
     exit 2
     ;;
 esac
