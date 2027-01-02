@@ -20,6 +20,7 @@
 #include "config.h"
 
 #include <FieldTypes.h>
+#include <array>
 #include <ctime>
 #include <vector>
 
@@ -128,6 +129,11 @@ TEST_CASE("UtcTimeStampArithmeticTests")
     {
         times.push_back(t);
     }
+    auto members = [](const tm &parts)
+    {
+        return std::array{parts.tm_year, parts.tm_mon, parts.tm_mday, parts.tm_hour,
+                          parts.tm_min,  parts.tm_sec, parts.tm_wday, parts.tm_yday};
+    };
     for (time_t t : times)
     {
         INFO("t=" << t);
@@ -139,5 +145,9 @@ TEST_CASE("UtcTimeStampArithmeticTests")
         const DateTime millis = DateTime::fromUtcTimeT(t, 42);
         CHECK(millis.getJulianDate() == expected.getJulianDate());
         CHECK(millis.getMillisecond() == 42);
+        // The way back. tm_wday and tm_yday were 0 (#413).
+        tm parts{};
+        gmtime_r(&t, &parts);
+        CHECK(members(arithmetic.getTmUtc()) == members(parts));
     }
 }
