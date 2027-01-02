@@ -685,6 +685,25 @@ class SocketCloseFailed(SocketException):
 
 # Register SocketCloseFailed in _quickfix:
 _quickfix.SocketCloseFailed_swigregister(SocketCloseFailed)
+class Tm(object):
+    thisown = property(lambda x: x.this.own(), lambda x, v: x.this.own(v), doc="The membership flag")
+    __repr__ = _swig_repr
+    tm_sec = property(_quickfix.Tm_tm_sec_get, _quickfix.Tm_tm_sec_set)
+    tm_min = property(_quickfix.Tm_tm_min_get, _quickfix.Tm_tm_min_set)
+    tm_hour = property(_quickfix.Tm_tm_hour_get, _quickfix.Tm_tm_hour_set)
+    tm_mday = property(_quickfix.Tm_tm_mday_get, _quickfix.Tm_tm_mday_set)
+    tm_mon = property(_quickfix.Tm_tm_mon_get, _quickfix.Tm_tm_mon_set)
+    tm_year = property(_quickfix.Tm_tm_year_get, _quickfix.Tm_tm_year_set)
+    tm_wday = property(_quickfix.Tm_tm_wday_get, _quickfix.Tm_tm_wday_set)
+    tm_yday = property(_quickfix.Tm_tm_yday_get, _quickfix.Tm_tm_yday_set)
+    tm_isdst = property(_quickfix.Tm_tm_isdst_get, _quickfix.Tm_tm_isdst_set)
+
+    def __init__(self):
+        _quickfix.Tm_swiginit(self, _quickfix.new_Tm())
+    __swig_destroy__ = _quickfix.delete_Tm
+
+# Register Tm in _quickfix:
+_quickfix.Tm_swigregister(Tm)
 class DateTime(object):
     thisown = property(lambda x: x.this.own(), lambda x, v: x.this.own(v), doc="The membership flag")
     __repr__ = _swig_repr
@@ -1392,18 +1411,6 @@ class FieldMap(object):
 
     def calculateTotal(self, *args):
         return _quickfix.FieldMap_calculateTotal(self, *args)
-
-    def begin(self, *args):
-        return _quickfix.FieldMap_begin(self, *args)
-
-    def end(self, *args):
-        return _quickfix.FieldMap_end(self, *args)
-
-    def g_begin(self, *args):
-        return _quickfix.FieldMap_g_begin(self, *args)
-
-    def g_end(self, *args):
-        return _quickfix.FieldMap_g_end(self, *args)
 
 # Register FieldMap in _quickfix:
 _quickfix.FieldMap_swigregister(FieldMap)
@@ -7561,12 +7568,6 @@ class Dictionary(object):
 
     def merge(self, arg2):
         return _quickfix.Dictionary_merge(self, arg2)
-
-    def begin(self):
-        return _quickfix.Dictionary_begin(self)
-
-    def end(self):
-        return _quickfix.Dictionary_end(self)
 
 # Register Dictionary in _quickfix:
 _quickfix.Dictionary_swigregister(Dictionary)

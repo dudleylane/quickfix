@@ -561,10 +561,10 @@ public class EndedViewTests {
         // getGroupDictionary returns a copy, so nothing points into a DataDictionary.
         DataDictionary.class, Set.of());
     static final Map<Class<?>, Set<String>> KEEPS = Map.of(
-        FieldMap.class, Set.of("addGroup", "begin", "calculateLength", "calculateString", "calculateTotal", "end",
-                               "g_begin", "g_end", "getField", "getFieldBytes", "getFieldIfSet", "getFieldPtr",
-                               "getFieldRef", "getGroupPtr", "getGroupRef", "groupCount", "hasGroup", "isEmpty",
-                               "isSetField", "setField", "setFieldBytes", "totalFields"),
+        FieldMap.class, Set.of("addGroup", "calculateLength", "calculateString", "calculateTotal", "getField",
+                               "getFieldBytes", "getFieldIfSet", "getFieldPtr", "getFieldRef", "getGroupPtr",
+                               "getGroupRef", "groupCount", "hasGroup", "isEmpty", "isSetField", "setField",
+                               "setFieldBytes", "totalFields"),
         Message.class, Set.of("InitializeXML", "__str__", "addGroup", "bodyLength", "checkSum", "getHeader",
                               "getHeaderField", "getSessionID", "getTrailer", "hasEmbeddedSOH", "hasGroup",
                               "hasOutOfOrderGroupMembers", "hasValidStructure", "isAdmin", "isAdminMsgType", "isApp",

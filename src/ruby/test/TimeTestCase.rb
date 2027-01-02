@@ -23,4 +23,20 @@ class TimeTestCase < Test::Unit::TestCase
 		assert(times[1].between?(times[0], times[2]))
 		assert_equal(0, times[0] <=> times[0])
 	end
+
+	# nil ended the process (#411).
+	def test_noTime
+		[Quickfix::UtcTimeStamp, Quickfix::LocalTimeStamp, Quickfix::UtcTimeOnly, Quickfix::LocalTimeOnly, Quickfix::UtcDate,
+		 Quickfix::LocalDate, Quickfix::FieldMap].each { |make| assert_raise_kind_of(RuntimeError, make.name) { make.new(nil) } }
+		assert_raise_kind_of(RuntimeError) { Quickfix::UtcTimeStamp.new(nil, 5) }
+		assert_raise_kind_of(RuntimeError) { Quickfix::UtcTimeStamp.new(nil, 5, 3) }
+		assert_raise_kind_of(RuntimeError) { Quickfix::Group.new(453, 448, nil) }
+	end
+
+	# getTmUtc() gave an object that Ruby could not read, and nobody freed it (#411).
+	def test_partsOfATime
+		tm = Quickfix::UtcTimeStamp.new(12, 30, 15, 30, 12, 2026).getTmUtc
+		assert_equal([126, 11, 30, 12, 30, 15], [tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec])
+		assert_equal(30, Quickfix::UtcTimeStamp.new(tm).getMinute)
+	end
 end

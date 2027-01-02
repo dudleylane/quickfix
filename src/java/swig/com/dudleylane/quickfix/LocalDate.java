@@ -64,8 +64,8 @@ public class LocalDate extends DateTime {
     this(quickfixJNI.new_LocalDate__SWIG_3(sec), true);
   }
 
-  public LocalDate(SWIGTYPE_p_tm time) {
-    this(quickfixJNI.new_LocalDate__SWIG_4(Proxies.cPtr(SWIGTYPE_p_tm.getCPtr(time), time)), true);
+  public LocalDate(Tm time) {
+    this(quickfixJNI.new_LocalDate__SWIG_4(Proxies.cPtr(Tm.getCPtr(time), time), time), true);
   }
 
   public void setCurrent() {

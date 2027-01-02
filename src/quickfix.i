@@ -1446,6 +1446,43 @@ size_t applicationCount()
 
 %include "../C++/Except.h"
 %include "../C++/Exceptions.h"
+// C++ reads what these point at without asking, so None, nil and null ended the process. They raise what a missing
+// reference does (#411).
+#ifdef SWIGJAVA
+%typemap(check) const tm *time, const int order[] %{
+  if (!$1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "$1_type is null");
+    return $null;
+  }
+%}
+#else
+%typemap(check) const tm *time, const int order[] {
+  if (!$1) {
+    SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method '$symname', argument $argnum of type '$1_type'");
+  }
+}
+#endif
+// C's tm, which getTmUtc() gives: a script could not read it, and nobody freed it (#411).
+%rename(Tm) tm;
+struct tm
+{
+  int tm_sec;
+  int tm_min;
+  int tm_hour;
+  int tm_mday;
+  int tm_mon;
+  int tm_year;
+  int tm_wday;
+  int tm_yday;
+  int tm_isdst;
+};
+// C++ iterators, which no script can use. Nobody freed them either (#411).
+%ignore FIX::FieldMap::begin;
+%ignore FIX::FieldMap::end;
+%ignore FIX::FieldMap::g_begin;
+%ignore FIX::FieldMap::g_end;
+%ignore FIX::Dictionary::begin;
+%ignore FIX::Dictionary::end;
 #ifndef SWIGRUBY
 // A number of seconds. For Ruby SWIG makes it a Time.
 %apply long long { time_t };

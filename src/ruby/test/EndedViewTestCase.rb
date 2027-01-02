@@ -28,9 +28,9 @@ class EndedViewTestCase < Test::Unit::TestCase
 		Quickfix::Group => [:removeGroup, :replaceGroup, :getGroup],
 	}
 	KEEPS = {
-		Quickfix::FieldMap => [:addGroup, :begin, :calculateLength, :calculateString, :calculateTotal, :end, :g_begin,
-		                       :g_end, :getField, :getFieldIfSet, :getFieldPtr, :getFieldRef, :getGroupPtr, :getGroupRef,
-		                       :groupCount, :hasGroup, :isEmpty, :isSetField, :setField, :totalFields],
+		Quickfix::FieldMap => [:addGroup, :calculateLength, :calculateString, :calculateTotal, :getField, :getFieldIfSet,
+		                       :getFieldPtr, :getFieldRef, :getGroupPtr, :getGroupRef, :groupCount, :hasGroup, :isEmpty,
+		                       :isSetField, :setField, :totalFields],
 		Quickfix::Message => [:InitializeXML, :addGroup, :bodyLength, :checkSum, :getHeader, :getSessionID, :getTrailer,
 		                      :hasEmbeddedSOH, :hasGroup, :hasOutOfOrderGroupMembers, :hasValidStructure, :isAdmin,
 		                      :isAdminMsgType, :isApp, :isEmpty, :isHeaderField, :isTrailerField, :setGroup,

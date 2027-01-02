@@ -2442,34 +2442,29 @@ namespace Swig {
 #define SWIGTYPE_p_size_type swig_types[148]
 #define SWIGTYPE_p_ssize_t swig_types[149]
 #define SWIGTYPE_p_std__allocatorT_std__string_t swig_types[150]
-#define SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator swig_types[151]
-#define SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator swig_types[152]
-#define SWIGTYPE_p_std__istream swig_types[153]
-#define SWIGTYPE_p_std__lessT_FIX__SessionID_t swig_types[154]
-#define SWIGTYPE_p_std__logic_error swig_types[155]
-#define SWIGTYPE_p_std__mapT_std__string_std__string_t__const_iterator swig_types[156]
-#define SWIGTYPE_p_std__ostream swig_types[157]
-#define SWIGTYPE_p_std__setT_FIX__SessionID_t swig_types[158]
-#define SWIGTYPE_p_std__setT_std__string_std__lessT_std__string_t_std__allocatorT_std__string_t_t swig_types[159]
-#define SWIGTYPE_p_std__string swig_types[160]
-#define SWIGTYPE_p_std__string__size_type swig_types[161]
-#define SWIGTYPE_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t_t swig_types[162]
-#define SWIGTYPE_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t_t swig_types[163]
-#define SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator swig_types[164]
-#define SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator swig_types[165]
-#define SWIGTYPE_p_std__vectorT_std__string_t swig_types[166]
-#define SWIGTYPE_p_swig__ConstIterator swig_types[167]
-#define SWIGTYPE_p_swig__GC_VALUE swig_types[168]
-#define SWIGTYPE_p_swig__Iterator swig_types[169]
-#define SWIGTYPE_p_tm swig_types[170]
-#define SWIGTYPE_p_unsigned_char swig_types[171]
-#define SWIGTYPE_p_unsigned_int swig_types[172]
-#define SWIGTYPE_p_unsigned_long_long swig_types[173]
-#define SWIGTYPE_p_unsigned_short swig_types[174]
-#define SWIGTYPE_p_value_type swig_types[175]
-#define SWIGTYPE_p_void swig_types[176]
-static swig_type_info *swig_types[178];
-static swig_module_info swig_module = {swig_types, 177, 0, 0, 0, 0};
+#define SWIGTYPE_p_std__istream swig_types[151]
+#define SWIGTYPE_p_std__lessT_FIX__SessionID_t swig_types[152]
+#define SWIGTYPE_p_std__logic_error swig_types[153]
+#define SWIGTYPE_p_std__ostream swig_types[154]
+#define SWIGTYPE_p_std__setT_FIX__SessionID_t swig_types[155]
+#define SWIGTYPE_p_std__setT_std__string_std__lessT_std__string_t_std__allocatorT_std__string_t_t swig_types[156]
+#define SWIGTYPE_p_std__string swig_types[157]
+#define SWIGTYPE_p_std__string__size_type swig_types[158]
+#define SWIGTYPE_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t_t swig_types[159]
+#define SWIGTYPE_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t_t swig_types[160]
+#define SWIGTYPE_p_std__vectorT_std__string_t swig_types[161]
+#define SWIGTYPE_p_swig__ConstIterator swig_types[162]
+#define SWIGTYPE_p_swig__GC_VALUE swig_types[163]
+#define SWIGTYPE_p_swig__Iterator swig_types[164]
+#define SWIGTYPE_p_tm swig_types[165]
+#define SWIGTYPE_p_unsigned_char swig_types[166]
+#define SWIGTYPE_p_unsigned_int swig_types[167]
+#define SWIGTYPE_p_unsigned_long_long swig_types[168]
+#define SWIGTYPE_p_unsigned_short swig_types[169]
+#define SWIGTYPE_p_value_type swig_types[170]
+#define SWIGTYPE_p_void swig_types[171]
+static swig_type_info *swig_types[173];
+static swig_module_info swig_module = {swig_types, 172, 0, 0, 0, 0};
 #define SWIG_TypeQuery(name) SWIG_TypeQueryModule(&swig_module, &swig_module, name)
 #define SWIG_MangledTypeQuery(name) SWIG_MangledTypeQueryModule(&swig_module, &swig_module, name)
 
@@ -23354,6 +23349,539 @@ free_FIX_SocketCloseFailed(void *self) {
     delete arg1;
 }
 
+static swig_class SwigClassTm;
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_sec_set(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  
+  if ((argc < 1) || (argc > 1)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 1)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_sec", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  ecode2 = SWIG_AsVal_int(argv[0], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), Ruby_Format_TypeError( "", "int","tm_sec", 2, argv[0] ));
+  } 
+  arg2 = static_cast< int >(val2);
+  if (arg1) (arg1)->tm_sec = arg2;
+  return Qnil;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_sec_get(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int result;
+  VALUE vresult = Qnil;
+  
+  if ((argc < 0) || (argc > 0)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_sec", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  result = (int) ((arg1)->tm_sec);
+  vresult = SWIG_From_int(static_cast< int >(result));
+  return vresult;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_min_set(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  
+  if ((argc < 1) || (argc > 1)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 1)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_min", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  ecode2 = SWIG_AsVal_int(argv[0], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), Ruby_Format_TypeError( "", "int","tm_min", 2, argv[0] ));
+  } 
+  arg2 = static_cast< int >(val2);
+  if (arg1) (arg1)->tm_min = arg2;
+  return Qnil;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_min_get(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int result;
+  VALUE vresult = Qnil;
+  
+  if ((argc < 0) || (argc > 0)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_min", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  result = (int) ((arg1)->tm_min);
+  vresult = SWIG_From_int(static_cast< int >(result));
+  return vresult;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_hour_set(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  
+  if ((argc < 1) || (argc > 1)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 1)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_hour", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  ecode2 = SWIG_AsVal_int(argv[0], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), Ruby_Format_TypeError( "", "int","tm_hour", 2, argv[0] ));
+  } 
+  arg2 = static_cast< int >(val2);
+  if (arg1) (arg1)->tm_hour = arg2;
+  return Qnil;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_hour_get(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int result;
+  VALUE vresult = Qnil;
+  
+  if ((argc < 0) || (argc > 0)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_hour", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  result = (int) ((arg1)->tm_hour);
+  vresult = SWIG_From_int(static_cast< int >(result));
+  return vresult;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_mday_set(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  
+  if ((argc < 1) || (argc > 1)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 1)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_mday", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  ecode2 = SWIG_AsVal_int(argv[0], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), Ruby_Format_TypeError( "", "int","tm_mday", 2, argv[0] ));
+  } 
+  arg2 = static_cast< int >(val2);
+  if (arg1) (arg1)->tm_mday = arg2;
+  return Qnil;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_mday_get(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int result;
+  VALUE vresult = Qnil;
+  
+  if ((argc < 0) || (argc > 0)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_mday", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  result = (int) ((arg1)->tm_mday);
+  vresult = SWIG_From_int(static_cast< int >(result));
+  return vresult;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_mon_set(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  
+  if ((argc < 1) || (argc > 1)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 1)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_mon", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  ecode2 = SWIG_AsVal_int(argv[0], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), Ruby_Format_TypeError( "", "int","tm_mon", 2, argv[0] ));
+  } 
+  arg2 = static_cast< int >(val2);
+  if (arg1) (arg1)->tm_mon = arg2;
+  return Qnil;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_mon_get(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int result;
+  VALUE vresult = Qnil;
+  
+  if ((argc < 0) || (argc > 0)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_mon", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  result = (int) ((arg1)->tm_mon);
+  vresult = SWIG_From_int(static_cast< int >(result));
+  return vresult;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_year_set(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  
+  if ((argc < 1) || (argc > 1)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 1)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_year", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  ecode2 = SWIG_AsVal_int(argv[0], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), Ruby_Format_TypeError( "", "int","tm_year", 2, argv[0] ));
+  } 
+  arg2 = static_cast< int >(val2);
+  if (arg1) (arg1)->tm_year = arg2;
+  return Qnil;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_year_get(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int result;
+  VALUE vresult = Qnil;
+  
+  if ((argc < 0) || (argc > 0)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_year", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  result = (int) ((arg1)->tm_year);
+  vresult = SWIG_From_int(static_cast< int >(result));
+  return vresult;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_wday_set(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  
+  if ((argc < 1) || (argc > 1)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 1)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_wday", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  ecode2 = SWIG_AsVal_int(argv[0], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), Ruby_Format_TypeError( "", "int","tm_wday", 2, argv[0] ));
+  } 
+  arg2 = static_cast< int >(val2);
+  if (arg1) (arg1)->tm_wday = arg2;
+  return Qnil;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_wday_get(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int result;
+  VALUE vresult = Qnil;
+  
+  if ((argc < 0) || (argc > 0)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_wday", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  result = (int) ((arg1)->tm_wday);
+  vresult = SWIG_From_int(static_cast< int >(result));
+  return vresult;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_yday_set(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  
+  if ((argc < 1) || (argc > 1)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 1)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_yday", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  ecode2 = SWIG_AsVal_int(argv[0], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), Ruby_Format_TypeError( "", "int","tm_yday", 2, argv[0] ));
+  } 
+  arg2 = static_cast< int >(val2);
+  if (arg1) (arg1)->tm_yday = arg2;
+  return Qnil;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_yday_get(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int result;
+  VALUE vresult = Qnil;
+  
+  if ((argc < 0) || (argc > 0)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_yday", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  result = (int) ((arg1)->tm_yday);
+  vresult = SWIG_From_int(static_cast< int >(result));
+  return vresult;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_isdst_set(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int val2 ;
+  int ecode2 = 0 ;
+  
+  if ((argc < 1) || (argc > 1)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 1)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_isdst", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  ecode2 = SWIG_AsVal_int(argv[0], &val2);
+  if (!SWIG_IsOK(ecode2)) {
+    SWIG_exception_fail(SWIG_ArgError(ecode2), Ruby_Format_TypeError( "", "int","tm_isdst", 2, argv[0] ));
+  } 
+  arg2 = static_cast< int >(val2);
+  if (arg1) (arg1)->tm_isdst = arg2;
+  return Qnil;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+_wrap_Tm_tm_isdst_get(int argc, VALUE *argv, VALUE self) {
+  tm *arg1 = (tm *) 0 ;
+  void *argp1 = 0 ;
+  int res1 = 0 ;
+  int result;
+  VALUE vresult = Qnil;
+  
+  if ((argc < 0) || (argc > 0)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
+  }
+  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_tm, 0 |  0 );
+  if (!SWIG_IsOK(res1)) {
+    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm *","tm_isdst", 1, self )); 
+  }
+  arg1 = reinterpret_cast< tm * >(argp1);
+  result = (int) ((arg1)->tm_isdst);
+  vresult = SWIG_From_int(static_cast< int >(result));
+  return vresult;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN VALUE
+#ifdef HAVE_RB_DEFINE_ALLOC_FUNC
+_wrap_Tm_allocate(VALUE self)
+#else
+_wrap_Tm_allocate(int argc, VALUE *argv, VALUE self)
+#endif
+{
+  VALUE vresult = SWIG_NewClassInstance(self, SWIGTYPE_p_tm);
+#ifndef HAVE_RB_DEFINE_ALLOC_FUNC
+  rb_obj_call_init(vresult, argc, argv);
+#endif
+  return vresult;
+}
+
+
+SWIGINTERN VALUE
+_wrap_new_Tm(int argc, VALUE *argv, VALUE self) {
+  const char *classname SWIGUNUSED = "Quickfix::Tm";
+  tm *result = 0 ;
+  
+  if ((argc < 0) || (argc > 0)) {
+    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
+  }
+  {
+    QuickfixCaught caught;
+    if(tryRubyException([&]() mutable
+        {
+      result = (tm *)new tm();
+          DATA_PTR(self) = result;
+          return self;
+        fail:
+          return Qnil;
+        }, caught) == Qnil)
+    {
+      if(caught.caught)
+      {
+        raiseCaught(caught);
+      }
+      SWIG_fail;
+    }
+    redeliverKill();
+  }
+  return self;
+fail:
+  return Qnil;
+}
+
+
+SWIGINTERN void
+free_tm(void *self) {
+    tm *arg1 = (tm *)self;
+    delete arg1;
+}
+
 SWIGINTERN VALUE
 _wrap_PRECISION_FACTOR_get(VALUE self) {
   VALUE _val;
@@ -27419,6 +27947,11 @@ _wrap_new_UtcTimeStamp__SWIG_11(int argc, VALUE *argv, VALUE self) {
   } 
   arg2 = static_cast< int >(val2);
   {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_UtcTimeStamp', argument 1 of type 'tm const *'");
+    }
+  }
+  {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
@@ -27459,6 +27992,11 @@ _wrap_new_UtcTimeStamp__SWIG_12(int argc, VALUE *argv, VALUE self) {
     SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm const *","UtcTimeStamp", 1, argv[0] )); 
   }
   arg1 = reinterpret_cast< tm * >(argp1);
+  {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_UtcTimeStamp', argument 1 of type 'tm const *'");
+    }
+  }
   {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -27531,6 +28069,11 @@ _wrap_new_UtcTimeStamp__SWIG_13(int argc, VALUE *argv, VALUE self) {
     SWIG_exception_fail(SWIG_ArgError(ecode3), Ruby_Format_TypeError( "", "int","UtcTimeStamp", 3, argv[2] ));
   } 
   arg3 = static_cast< int >(val3);
+  {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_UtcTimeStamp', argument 1 of type 'tm const *'");
+    }
+  }
   {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -28622,6 +29165,11 @@ _wrap_new_LocalTimeStamp__SWIG_10(int argc, VALUE *argv, VALUE self) {
   } 
   arg2 = static_cast< int >(val2);
   {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_LocalTimeStamp', argument 1 of type 'tm const *'");
+    }
+  }
+  {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
@@ -28662,6 +29210,11 @@ _wrap_new_LocalTimeStamp__SWIG_11(int argc, VALUE *argv, VALUE self) {
     SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm const *","LocalTimeStamp", 1, argv[0] )); 
   }
   arg1 = reinterpret_cast< tm * >(argp1);
+  {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_LocalTimeStamp', argument 1 of type 'tm const *'");
+    }
+  }
   {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -28734,6 +29287,11 @@ _wrap_new_LocalTimeStamp__SWIG_12(int argc, VALUE *argv, VALUE self) {
     SWIG_exception_fail(SWIG_ArgError(ecode3), Ruby_Format_TypeError( "", "int","LocalTimeStamp", 3, argv[2] ));
   } 
   arg3 = static_cast< int >(val3);
+  {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_LocalTimeStamp', argument 1 of type 'tm const *'");
+    }
+  }
   {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -29592,6 +30150,11 @@ _wrap_new_UtcTimeOnly__SWIG_8(int argc, VALUE *argv, VALUE self) {
   } 
   arg2 = static_cast< int >(val2);
   {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_UtcTimeOnly', argument 1 of type 'tm const *'");
+    }
+  }
+  {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
@@ -29632,6 +30195,11 @@ _wrap_new_UtcTimeOnly__SWIG_9(int argc, VALUE *argv, VALUE self) {
     SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm const *","UtcTimeOnly", 1, argv[0] )); 
   }
   arg1 = reinterpret_cast< tm * >(argp1);
+  {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_UtcTimeOnly', argument 1 of type 'tm const *'");
+    }
+  }
   {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -29704,6 +30272,11 @@ _wrap_new_UtcTimeOnly__SWIG_10(int argc, VALUE *argv, VALUE self) {
     SWIG_exception_fail(SWIG_ArgError(ecode3), Ruby_Format_TypeError( "", "int","UtcTimeOnly", 3, argv[2] ));
   } 
   arg3 = static_cast< int >(val3);
+  {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_UtcTimeOnly', argument 1 of type 'tm const *'");
+    }
+  }
   {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -30431,6 +31004,11 @@ _wrap_new_LocalTimeOnly__SWIG_8(int argc, VALUE *argv, VALUE self) {
   } 
   arg2 = static_cast< int >(val2);
   {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_LocalTimeOnly', argument 1 of type 'tm const *'");
+    }
+  }
+  {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
@@ -30471,6 +31049,11 @@ _wrap_new_LocalTimeOnly__SWIG_9(int argc, VALUE *argv, VALUE self) {
     SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm const *","LocalTimeOnly", 1, argv[0] )); 
   }
   arg1 = reinterpret_cast< tm * >(argp1);
+  {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_LocalTimeOnly', argument 1 of type 'tm const *'");
+    }
+  }
   {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -30543,6 +31126,11 @@ _wrap_new_LocalTimeOnly__SWIG_10(int argc, VALUE *argv, VALUE self) {
     SWIG_exception_fail(SWIG_ArgError(ecode3), Ruby_Format_TypeError( "", "int","LocalTimeOnly", 3, argv[2] ));
   } 
   arg3 = static_cast< int >(val3);
+  {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_LocalTimeOnly', argument 1 of type 'tm const *'");
+    }
+  }
   {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -31036,6 +31624,11 @@ _wrap_new_UtcDate__SWIG_4(int argc, VALUE *argv, VALUE self) {
   }
   arg1 = reinterpret_cast< tm * >(argp1);
   {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_UtcDate', argument 1 of type 'tm const *'");
+    }
+  }
+  {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
@@ -31388,6 +31981,11 @@ _wrap_new_LocalDate__SWIG_4(int argc, VALUE *argv, VALUE self) {
     SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "tm const *","LocalDate", 1, argv[0] )); 
   }
   arg1 = reinterpret_cast< tm * >(argp1);
+  {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_LocalDate', argument 1 of type 'tm const *'");
+    }
+  }
   {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -38553,6 +39151,11 @@ _wrap_new_FieldMap__SWIG_3(int argc, VALUE *argv, VALUE self) {
   } 
   arg1 = reinterpret_cast< int * >(argp1);
   {
+    if (!arg1) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_FieldMap', argument 1 of type 'int const []'");
+    }
+  }
+  {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
         {
@@ -40949,526 +41552,6 @@ fail:
   Ruby_Format_OverloadedError( argc, 3, "FieldMap.calculateTotal", 
     "    int FieldMap.calculateTotal(int checkSumField)\n"
     "    int FieldMap.calculateTotal()\n");
-  
-  return Qnil;
-}
-
-
-/*
-  Document-method: Quickfix::FieldMap.begin
-
-  call-seq:
-    begin -> FIX::FieldMap::iterator
-    begin -> FIX::FieldMap::const_iterator
-
-Return an iterator to the beginning of the FieldMap.
-*/
-SWIGINTERN VALUE
-_wrap_FieldMap_begin__SWIG_0(int argc, VALUE *argv, VALUE self) {
-  FIX::FieldMap *arg1 = (FIX::FieldMap *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  SwigValueWrapper< std::vector< FIX::FieldBase,ALLOCATOR< FIX::FieldBase > >::iterator > result;
-  VALUE vresult = Qnil;
-  
-  if ((argc < 0) || (argc > 0)) {
-    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
-  }
-  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_FIX__FieldMap, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "FIX::FieldMap *","begin", 1, self )); 
-  }
-  arg1 = reinterpret_cast< FIX::FieldMap * >(argp1);
-  {
-    QuickfixCaught caught;
-    if(tryRubyException([&]() mutable
-        {
-      result = (arg1)->begin();
-          return self;
-        fail:
-          return Qnil;
-        }, caught) == Qnil)
-    {
-      if(caught.caught)
-      {
-        raiseCaught(caught);
-      }
-      SWIG_fail;
-    }
-    redeliverKill();
-  }
-  vresult = SWIG_NewPointerObj((new FIX::FieldMap::iterator(result)), SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator, SWIG_POINTER_OWN |  0 );
-  return vresult;
-fail:
-  return Qnil;
-}
-
-
-/*
-  Document-method: Quickfix::FieldMap.end
-
-  call-seq:
-    end -> FIX::FieldMap::iterator
-    end -> FIX::FieldMap::const_iterator
-
-Return an iterator to past the end of the FieldMap.
-*/
-SWIGINTERN VALUE
-_wrap_FieldMap_end__SWIG_0(int argc, VALUE *argv, VALUE self) {
-  FIX::FieldMap *arg1 = (FIX::FieldMap *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  SwigValueWrapper< std::vector< FIX::FieldBase,ALLOCATOR< FIX::FieldBase > >::iterator > result;
-  VALUE vresult = Qnil;
-  
-  if ((argc < 0) || (argc > 0)) {
-    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
-  }
-  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_FIX__FieldMap, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "FIX::FieldMap *","end", 1, self )); 
-  }
-  arg1 = reinterpret_cast< FIX::FieldMap * >(argp1);
-  {
-    QuickfixCaught caught;
-    if(tryRubyException([&]() mutable
-        {
-      result = (arg1)->end();
-          return self;
-        fail:
-          return Qnil;
-        }, caught) == Qnil)
-    {
-      if(caught.caught)
-      {
-        raiseCaught(caught);
-      }
-      SWIG_fail;
-    }
-    redeliverKill();
-  }
-  vresult = SWIG_NewPointerObj((new FIX::FieldMap::iterator(result)), SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator, SWIG_POINTER_OWN |  0 );
-  return vresult;
-fail:
-  return Qnil;
-}
-
-
-/*
-  Document-method: Quickfix::FieldMap.begin
-
-  call-seq:
-    begin -> FIX::FieldMap::iterator
-    begin -> FIX::FieldMap::const_iterator
-
-Return an iterator to the beginning of the FieldMap.
-*/
-SWIGINTERN VALUE
-_wrap_FieldMap_begin__SWIG_1(int argc, VALUE *argv, VALUE self) {
-  FIX::FieldMap *arg1 = (FIX::FieldMap *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  SwigValueWrapper< std::vector< FIX::FieldBase,ALLOCATOR< FIX::FieldBase > >::const_iterator > result;
-  VALUE vresult = Qnil;
-  
-  if ((argc < 0) || (argc > 0)) {
-    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
-  }
-  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_FIX__FieldMap, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "FIX::FieldMap const *","begin", 1, self )); 
-  }
-  arg1 = reinterpret_cast< FIX::FieldMap * >(argp1);
-  {
-    QuickfixCaught caught;
-    if(tryRubyException([&]() mutable
-        {
-      result = ((FIX::FieldMap const *)arg1)->begin();
-          return self;
-        fail:
-          return Qnil;
-        }, caught) == Qnil)
-    {
-      if(caught.caught)
-      {
-        raiseCaught(caught);
-      }
-      SWIG_fail;
-    }
-    redeliverKill();
-  }
-  vresult = SWIG_NewPointerObj((new FIX::FieldMap::const_iterator(result)), SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator, SWIG_POINTER_OWN |  0 );
-  return vresult;
-fail:
-  return Qnil;
-}
-
-
-SWIGINTERN VALUE _wrap_FieldMap_begin(int nargs, VALUE *args, VALUE self) {
-  int argc;
-  VALUE argv[2];
-  int ii;
-  
-  argc = nargs + 1;
-  argv[0] = self;
-  if (argc > 2) SWIG_fail;
-  for (ii = 1; (ii < argc); ++ii) {
-    argv[ii] = args[ii-1];
-  }
-  if (argc == 1) {
-    int _v = 0;
-    void *vptr = 0;
-    int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_FIX__FieldMap, 0);
-    _v = SWIG_CheckState(res) || res == SWIG_ObjectPreviouslyDeletedError;
-    if (_v) {
-      return _wrap_FieldMap_begin__SWIG_0(nargs, args, self);
-    }
-  }
-  if (argc == 1) {
-    int _v = 0;
-    void *vptr = 0;
-    int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_FIX__FieldMap, 0);
-    _v = SWIG_CheckState(res) || res == SWIG_ObjectPreviouslyDeletedError;
-    if (_v) {
-      return _wrap_FieldMap_begin__SWIG_1(nargs, args, self);
-    }
-  }
-  
-fail:
-  Ruby_Format_OverloadedError( argc, 2, "FieldMap.begin", 
-    "    FIX::FieldMap::iterator FieldMap.begin()\n"
-    "    FIX::FieldMap::const_iterator FieldMap.begin()\n");
-  
-  return Qnil;
-}
-
-
-/*
-  Document-method: Quickfix::FieldMap.end
-
-  call-seq:
-    end -> FIX::FieldMap::iterator
-    end -> FIX::FieldMap::const_iterator
-
-Return an iterator to past the end of the FieldMap.
-*/
-SWIGINTERN VALUE
-_wrap_FieldMap_end__SWIG_1(int argc, VALUE *argv, VALUE self) {
-  FIX::FieldMap *arg1 = (FIX::FieldMap *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  SwigValueWrapper< std::vector< FIX::FieldBase,ALLOCATOR< FIX::FieldBase > >::const_iterator > result;
-  VALUE vresult = Qnil;
-  
-  if ((argc < 0) || (argc > 0)) {
-    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
-  }
-  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_FIX__FieldMap, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "FIX::FieldMap const *","end", 1, self )); 
-  }
-  arg1 = reinterpret_cast< FIX::FieldMap * >(argp1);
-  {
-    QuickfixCaught caught;
-    if(tryRubyException([&]() mutable
-        {
-      result = ((FIX::FieldMap const *)arg1)->end();
-          return self;
-        fail:
-          return Qnil;
-        }, caught) == Qnil)
-    {
-      if(caught.caught)
-      {
-        raiseCaught(caught);
-      }
-      SWIG_fail;
-    }
-    redeliverKill();
-  }
-  vresult = SWIG_NewPointerObj((new FIX::FieldMap::const_iterator(result)), SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator, SWIG_POINTER_OWN |  0 );
-  return vresult;
-fail:
-  return Qnil;
-}
-
-
-SWIGINTERN VALUE _wrap_FieldMap_end(int nargs, VALUE *args, VALUE self) {
-  int argc;
-  VALUE argv[2];
-  int ii;
-  
-  argc = nargs + 1;
-  argv[0] = self;
-  if (argc > 2) SWIG_fail;
-  for (ii = 1; (ii < argc); ++ii) {
-    argv[ii] = args[ii-1];
-  }
-  if (argc == 1) {
-    int _v = 0;
-    void *vptr = 0;
-    int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_FIX__FieldMap, 0);
-    _v = SWIG_CheckState(res) || res == SWIG_ObjectPreviouslyDeletedError;
-    if (_v) {
-      return _wrap_FieldMap_end__SWIG_0(nargs, args, self);
-    }
-  }
-  if (argc == 1) {
-    int _v = 0;
-    void *vptr = 0;
-    int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_FIX__FieldMap, 0);
-    _v = SWIG_CheckState(res) || res == SWIG_ObjectPreviouslyDeletedError;
-    if (_v) {
-      return _wrap_FieldMap_end__SWIG_1(nargs, args, self);
-    }
-  }
-  
-fail:
-  Ruby_Format_OverloadedError( argc, 2, "FieldMap.end", 
-    "    FIX::FieldMap::iterator FieldMap.end()\n"
-    "    FIX::FieldMap::const_iterator FieldMap.end()\n");
-  
-  return Qnil;
-}
-
-
-SWIGINTERN VALUE
-_wrap_FieldMap_g_begin__SWIG_0(int argc, VALUE *argv, VALUE self) {
-  FIX::FieldMap *arg1 = (FIX::FieldMap *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  SwigValueWrapper< std::flat_map< int,std::vector< FIX::FieldMap *,std::allocator< FIX::FieldMap * > > >::iterator > result;
-  VALUE vresult = Qnil;
-  
-  if ((argc < 0) || (argc > 0)) {
-    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
-  }
-  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_FIX__FieldMap, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "FIX::FieldMap *","g_begin", 1, self )); 
-  }
-  arg1 = reinterpret_cast< FIX::FieldMap * >(argp1);
-  {
-    QuickfixCaught caught;
-    if(tryRubyException([&]() mutable
-        {
-      result = (arg1)->g_begin();
-          return self;
-        fail:
-          return Qnil;
-        }, caught) == Qnil)
-    {
-      if(caught.caught)
-      {
-        raiseCaught(caught);
-      }
-      SWIG_fail;
-    }
-    redeliverKill();
-  }
-  vresult = SWIG_NewPointerObj((new FIX::FieldMap::g_iterator(result)), SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator, SWIG_POINTER_OWN |  0 );
-  return vresult;
-fail:
-  return Qnil;
-}
-
-
-SWIGINTERN VALUE
-_wrap_FieldMap_g_end__SWIG_0(int argc, VALUE *argv, VALUE self) {
-  FIX::FieldMap *arg1 = (FIX::FieldMap *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  SwigValueWrapper< std::flat_map< int,std::vector< FIX::FieldMap *,std::allocator< FIX::FieldMap * > > >::iterator > result;
-  VALUE vresult = Qnil;
-  
-  if ((argc < 0) || (argc > 0)) {
-    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
-  }
-  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_FIX__FieldMap, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "FIX::FieldMap *","g_end", 1, self )); 
-  }
-  arg1 = reinterpret_cast< FIX::FieldMap * >(argp1);
-  {
-    QuickfixCaught caught;
-    if(tryRubyException([&]() mutable
-        {
-      result = (arg1)->g_end();
-          return self;
-        fail:
-          return Qnil;
-        }, caught) == Qnil)
-    {
-      if(caught.caught)
-      {
-        raiseCaught(caught);
-      }
-      SWIG_fail;
-    }
-    redeliverKill();
-  }
-  vresult = SWIG_NewPointerObj((new FIX::FieldMap::g_iterator(result)), SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator, SWIG_POINTER_OWN |  0 );
-  return vresult;
-fail:
-  return Qnil;
-}
-
-
-SWIGINTERN VALUE
-_wrap_FieldMap_g_begin__SWIG_1(int argc, VALUE *argv, VALUE self) {
-  FIX::FieldMap *arg1 = (FIX::FieldMap *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  SwigValueWrapper< std::flat_map< int,std::vector< FIX::FieldMap *,std::allocator< FIX::FieldMap * > > >::const_iterator > result;
-  VALUE vresult = Qnil;
-  
-  if ((argc < 0) || (argc > 0)) {
-    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
-  }
-  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_FIX__FieldMap, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "FIX::FieldMap const *","g_begin", 1, self )); 
-  }
-  arg1 = reinterpret_cast< FIX::FieldMap * >(argp1);
-  {
-    QuickfixCaught caught;
-    if(tryRubyException([&]() mutable
-        {
-      result = ((FIX::FieldMap const *)arg1)->g_begin();
-          return self;
-        fail:
-          return Qnil;
-        }, caught) == Qnil)
-    {
-      if(caught.caught)
-      {
-        raiseCaught(caught);
-      }
-      SWIG_fail;
-    }
-    redeliverKill();
-  }
-  vresult = SWIG_NewPointerObj((new FIX::FieldMap::g_const_iterator(result)), SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator, SWIG_POINTER_OWN |  0 );
-  return vresult;
-fail:
-  return Qnil;
-}
-
-
-SWIGINTERN VALUE _wrap_FieldMap_g_begin(int nargs, VALUE *args, VALUE self) {
-  int argc;
-  VALUE argv[2];
-  int ii;
-  
-  argc = nargs + 1;
-  argv[0] = self;
-  if (argc > 2) SWIG_fail;
-  for (ii = 1; (ii < argc); ++ii) {
-    argv[ii] = args[ii-1];
-  }
-  if (argc == 1) {
-    int _v = 0;
-    void *vptr = 0;
-    int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_FIX__FieldMap, 0);
-    _v = SWIG_CheckState(res) || res == SWIG_ObjectPreviouslyDeletedError;
-    if (_v) {
-      return _wrap_FieldMap_g_begin__SWIG_0(nargs, args, self);
-    }
-  }
-  if (argc == 1) {
-    int _v = 0;
-    void *vptr = 0;
-    int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_FIX__FieldMap, 0);
-    _v = SWIG_CheckState(res) || res == SWIG_ObjectPreviouslyDeletedError;
-    if (_v) {
-      return _wrap_FieldMap_g_begin__SWIG_1(nargs, args, self);
-    }
-  }
-  
-fail:
-  Ruby_Format_OverloadedError( argc, 2, "FieldMap.g_begin", 
-    "    FIX::FieldMap::g_iterator FieldMap.g_begin()\n"
-    "    FIX::FieldMap::g_const_iterator FieldMap.g_begin()\n");
-  
-  return Qnil;
-}
-
-
-SWIGINTERN VALUE
-_wrap_FieldMap_g_end__SWIG_1(int argc, VALUE *argv, VALUE self) {
-  FIX::FieldMap *arg1 = (FIX::FieldMap *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  SwigValueWrapper< std::flat_map< int,std::vector< FIX::FieldMap *,std::allocator< FIX::FieldMap * > > >::const_iterator > result;
-  VALUE vresult = Qnil;
-  
-  if ((argc < 0) || (argc > 0)) {
-    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
-  }
-  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_FIX__FieldMap, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "FIX::FieldMap const *","g_end", 1, self )); 
-  }
-  arg1 = reinterpret_cast< FIX::FieldMap * >(argp1);
-  {
-    QuickfixCaught caught;
-    if(tryRubyException([&]() mutable
-        {
-      result = ((FIX::FieldMap const *)arg1)->g_end();
-          return self;
-        fail:
-          return Qnil;
-        }, caught) == Qnil)
-    {
-      if(caught.caught)
-      {
-        raiseCaught(caught);
-      }
-      SWIG_fail;
-    }
-    redeliverKill();
-  }
-  vresult = SWIG_NewPointerObj((new FIX::FieldMap::g_const_iterator(result)), SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator, SWIG_POINTER_OWN |  0 );
-  return vresult;
-fail:
-  return Qnil;
-}
-
-
-SWIGINTERN VALUE _wrap_FieldMap_g_end(int nargs, VALUE *args, VALUE self) {
-  int argc;
-  VALUE argv[2];
-  int ii;
-  
-  argc = nargs + 1;
-  argv[0] = self;
-  if (argc > 2) SWIG_fail;
-  for (ii = 1; (ii < argc); ++ii) {
-    argv[ii] = args[ii-1];
-  }
-  if (argc == 1) {
-    int _v = 0;
-    void *vptr = 0;
-    int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_FIX__FieldMap, 0);
-    _v = SWIG_CheckState(res) || res == SWIG_ObjectPreviouslyDeletedError;
-    if (_v) {
-      return _wrap_FieldMap_g_end__SWIG_0(nargs, args, self);
-    }
-  }
-  if (argc == 1) {
-    int _v = 0;
-    void *vptr = 0;
-    int res = SWIG_ConvertPtr(argv[0], &vptr, SWIGTYPE_p_FIX__FieldMap, 0);
-    _v = SWIG_CheckState(res) || res == SWIG_ObjectPreviouslyDeletedError;
-    if (_v) {
-      return _wrap_FieldMap_g_end__SWIG_1(nargs, args, self);
-    }
-  }
-  
-fail:
-  Ruby_Format_OverloadedError( argc, 2, "FieldMap.g_end", 
-    "    FIX::FieldMap::g_iterator FieldMap.g_end()\n"
-    "    FIX::FieldMap::g_const_iterator FieldMap.g_end()\n");
   
   return Qnil;
 }
@@ -48250,6 +48333,11 @@ _wrap_new_Group__SWIG_1(int argc, VALUE *argv, VALUE self) {
     SWIG_exception_fail(SWIG_ArgError(res3), Ruby_Format_TypeError( "", "int const []","Group", 3, argv[2] )); 
   } 
   arg3 = reinterpret_cast< int * >(argp3);
+  {
+    if (!arg3) {
+      SWIG_exception_fail(SWIG_NullReferenceError, "invalid null reference in method 'new_Group', argument 3 of type 'int const []'");
+    }
+  }
   {
     QuickfixCaught caught;
     if(tryRubyException([&]() mutable
@@ -104098,104 +104186,6 @@ fail:
 }
 
 
-/*
-  Document-method: Quickfix::Dictionary.begin
-
-  call-seq:
-    begin -> FIX::Dictionary::iterator
-
-Return an iterator to the beginning of the Dictionary.
-*/
-SWIGINTERN VALUE
-_wrap_Dictionary_begin(int argc, VALUE *argv, VALUE self) {
-  FIX::Dictionary *arg1 = (FIX::Dictionary *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  SwigValueWrapper< std::map< std::string,std::string >::const_iterator > result;
-  VALUE vresult = Qnil;
-  
-  if ((argc < 0) || (argc > 0)) {
-    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
-  }
-  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_FIX__Dictionary, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "FIX::Dictionary const *","begin", 1, self )); 
-  }
-  arg1 = reinterpret_cast< FIX::Dictionary * >(argp1);
-  {
-    QuickfixCaught caught;
-    if(tryRubyException([&]() mutable
-        {
-      result = ((FIX::Dictionary const *)arg1)->begin();
-          return self;
-        fail:
-          return Qnil;
-        }, caught) == Qnil)
-    {
-      if(caught.caught)
-      {
-        raiseCaught(caught);
-      }
-      SWIG_fail;
-    }
-    redeliverKill();
-  }
-  vresult = SWIG_NewPointerObj((new FIX::Dictionary::iterator(result)), SWIGTYPE_p_std__mapT_std__string_std__string_t__const_iterator, SWIG_POINTER_OWN |  0 );
-  return vresult;
-fail:
-  return Qnil;
-}
-
-
-/*
-  Document-method: Quickfix::Dictionary.end
-
-  call-seq:
-    end -> FIX::Dictionary::iterator
-
-Return an iterator to past the end of the Dictionary.
-*/
-SWIGINTERN VALUE
-_wrap_Dictionary_end(int argc, VALUE *argv, VALUE self) {
-  FIX::Dictionary *arg1 = (FIX::Dictionary *) 0 ;
-  void *argp1 = 0 ;
-  int res1 = 0 ;
-  SwigValueWrapper< std::map< std::string,std::string >::const_iterator > result;
-  VALUE vresult = Qnil;
-  
-  if ((argc < 0) || (argc > 0)) {
-    rb_raise(rb_eArgError, "wrong # of arguments(%d for 0)",argc); SWIG_fail;
-  }
-  res1 = SWIG_ConvertPtr(self, &argp1,SWIGTYPE_p_FIX__Dictionary, 0 |  0 );
-  if (!SWIG_IsOK(res1)) {
-    SWIG_exception_fail(SWIG_ArgError(res1), Ruby_Format_TypeError( "", "FIX::Dictionary const *","end", 1, self )); 
-  }
-  arg1 = reinterpret_cast< FIX::Dictionary * >(argp1);
-  {
-    QuickfixCaught caught;
-    if(tryRubyException([&]() mutable
-        {
-      result = ((FIX::Dictionary const *)arg1)->end();
-          return self;
-        fail:
-          return Qnil;
-        }, caught) == Qnil)
-    {
-      if(caught.caught)
-      {
-        raiseCaught(caught);
-      }
-      SWIG_fail;
-    }
-    redeliverKill();
-  }
-  vresult = SWIG_NewPointerObj((new FIX::Dictionary::iterator(result)), SWIGTYPE_p_std__mapT_std__string_std__string_t__const_iterator, SWIG_POINTER_OWN |  0 );
-  return vresult;
-fail:
-  return Qnil;
-}
-
-
 SWIGINTERN VALUE
 _wrap_BEGINSTRING_get(VALUE self) {
   VALUE _val;
@@ -136265,12 +136255,9 @@ static swig_type_info _swigt__p_signed_char = {"_p_signed_char", "int8_t *|int_f
 static swig_type_info _swigt__p_size_type = {"_p_size_type", "size_type *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_ssize_t = {"_p_ssize_t", "ssize_t *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_std__allocatorT_std__string_t = {"_p_std__allocatorT_std__string_t", "std::vector< std::string >::allocator_type *|std::allocator< std::string > *", 0, 0, (void*)0, 0};
-static swig_type_info _swigt__p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator = {"_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator", "FIX::FieldMap::g_const_iterator *|std::flat_map< int,std::vector< FIX::FieldMap *,std::allocator< FIX::FieldMap * > > >::const_iterator *", 0, 0, (void*)0, 0};
-static swig_type_info _swigt__p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator = {"_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator", "FIX::FieldMap::g_iterator *|std::flat_map< int,std::vector< FIX::FieldMap *,std::allocator< FIX::FieldMap * > > >::iterator *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_std__istream = {"_p_std__istream", "std::istream *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_std__lessT_FIX__SessionID_t = {"_p_std__lessT_FIX__SessionID_t", "std::less< FIX::SessionID > *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_std__logic_error = {"_p_std__logic_error", "std::logic_error *", 0, 0, (void*)0, 0};
-static swig_type_info _swigt__p_std__mapT_std__string_std__string_t__const_iterator = {"_p_std__mapT_std__string_std__string_t__const_iterator", "FIX::Dictionary::iterator *|std::map< std::string,std::string >::const_iterator *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_std__ostream = {"_p_std__ostream", "std::ostream *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_std__setT_FIX__SessionID_t = {"_p_std__setT_FIX__SessionID_t", "std::set< FIX::SessionID,std::less< FIX::SessionID >,std::allocator< FIX::SessionID > > *|std::set< FIX::SessionID > *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_std__setT_std__string_std__lessT_std__string_t_std__allocatorT_std__string_t_t = {"_p_std__setT_std__string_std__lessT_std__string_t_std__allocatorT_std__string_t_t", "std::set< std::string,std::less< std::string >,std::allocator< std::string > > *", 0, 0, (void*)0, 0};
@@ -136278,8 +136265,6 @@ static swig_type_info _swigt__p_std__string = {"_p_std__string", "FIX::COUNTRY *
 static swig_type_info _swigt__p_std__string__size_type = {"_p_std__string__size_type", "std::string::size_type *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t_t = {"_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t_t", "FIX::MySQLConnectionPoolPtr *|std::unique_ptr< FIX::DatabaseConnectionPool< FIX::MySQLConnection > > *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t_t = {"_p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t_t", "FIX::PostgreSQLConnectionPoolPtr *|std::unique_ptr< FIX::DatabaseConnectionPool< FIX::PostgreSQLConnection > > *", 0, 0, (void*)0, 0};
-static swig_type_info _swigt__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator = {"_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator", "FIX::FieldMap::const_iterator *|std::vector< FIX::FieldBase,ALLOCATOR< FIX::FieldBase > >::const_iterator *", 0, 0, (void*)0, 0};
-static swig_type_info _swigt__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator = {"_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator", "FIX::FieldMap::iterator *|std::vector< FIX::FieldBase,ALLOCATOR< FIX::FieldBase > >::iterator *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_std__vectorT_std__string_t = {"_p_std__vectorT_std__string_t", "std::vector< std::string,std::allocator< std::string > > *|std::vector< std::string > *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_swig__ConstIterator = {"_p_swig__ConstIterator", "swig::ConstIterator *", 0, 0, (void*)0, 0};
 static swig_type_info _swigt__p_swig__GC_VALUE = {"_p_swig__GC_VALUE", "swig::GC_VALUE *", 0, 0, (void*)0, 0};
@@ -136444,12 +136429,9 @@ static swig_type_info *swig_type_initial[] = {
   &_swigt__p_size_type,
   &_swigt__p_ssize_t,
   &_swigt__p_std__allocatorT_std__string_t,
-  &_swigt__p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator,
-  &_swigt__p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator,
   &_swigt__p_std__istream,
   &_swigt__p_std__lessT_FIX__SessionID_t,
   &_swigt__p_std__logic_error,
-  &_swigt__p_std__mapT_std__string_std__string_t__const_iterator,
   &_swigt__p_std__ostream,
   &_swigt__p_std__setT_FIX__SessionID_t,
   &_swigt__p_std__setT_std__string_std__lessT_std__string_t_std__allocatorT_std__string_t_t,
@@ -136457,8 +136439,6 @@ static swig_type_info *swig_type_initial[] = {
   &_swigt__p_std__string__size_type,
   &_swigt__p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t_t,
   &_swigt__p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t_t,
-  &_swigt__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator,
-  &_swigt__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator,
   &_swigt__p_std__vectorT_std__string_t,
   &_swigt__p_swig__ConstIterator,
   &_swigt__p_swig__GC_VALUE,
@@ -136623,12 +136603,9 @@ static swig_cast_info _swigc__p_signed_char[] = {  {&_swigt__p_signed_char, 0, 0
 static swig_cast_info _swigc__p_size_type[] = {  {&_swigt__p_size_type, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_ssize_t[] = {  {&_swigt__p_ssize_t, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_std__allocatorT_std__string_t[] = {  {&_swigt__p_std__allocatorT_std__string_t, 0, 0, 0},{0, 0, 0, 0}};
-static swig_cast_info _swigc__p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator[] = {  {&_swigt__p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator, 0, 0, 0},{0, 0, 0, 0}};
-static swig_cast_info _swigc__p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator[] = {  {&_swigt__p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_std__istream[] = {  {&_swigt__p_std__istream, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_std__lessT_FIX__SessionID_t[] = {  {&_swigt__p_std__lessT_FIX__SessionID_t, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_std__logic_error[] = {  {&_swigt__p_std__logic_error, 0, 0, 0},  {&_swigt__p_FIX__ConfigError, _p_FIX__ConfigErrorTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__DataDictionaryNotFound, _p_FIX__DataDictionaryNotFoundTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__DoNotSend, _p_FIX__DoNotSendTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__DuplicateFieldNumber, _p_FIX__DuplicateFieldNumberTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__EmbeddedSOH, _p_FIX__EmbeddedSOHTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__Exception, _p_FIX__ExceptionTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__FieldConvertError, _p_FIX__FieldConvertErrorTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__FieldNotFound, _p_FIX__FieldNotFoundTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__IOException, _p_FIX__IOExceptionTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__IncorrectDataFormat, _p_FIX__IncorrectDataFormatTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__IncorrectMessageStructure, _p_FIX__IncorrectMessageStructureTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__IncorrectTagValue, _p_FIX__IncorrectTagValueTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__InvalidMessage, _p_FIX__InvalidMessageTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__InvalidMessageType, _p_FIX__InvalidMessageTypeTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__InvalidTagNumber, _p_FIX__InvalidTagNumberTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__MessageParseError, _p_FIX__MessageParseErrorTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__NoTagValue, _p_FIX__NoTagValueTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__OutOfOrderGroupMembers, _p_FIX__OutOfOrderGroupMembersTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__RejectLogon, _p_FIX__RejectLogonTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__RepeatedTag, _p_FIX__RepeatedTagTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__RepeatingGroupCountMismatch, _p_FIX__RepeatingGroupCountMismatchTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__RequiredTagMissing, _p_FIX__RequiredTagMissingTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__RuntimeError, _p_FIX__RuntimeErrorTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__SessionNotFound, _p_FIX__SessionNotFoundTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__SocketCloseFailed, _p_FIX__SocketCloseFailedTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__SocketException, _p_FIX__SocketExceptionTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__SocketRecvFailed, _p_FIX__SocketRecvFailedTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__SocketSendFailed, _p_FIX__SocketSendFailedTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__TagNotDefinedForMessage, _p_FIX__TagNotDefinedForMessageTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__TagOutOfOrder, _p_FIX__TagOutOfOrderTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__UnsupportedMessageType, _p_FIX__UnsupportedMessageTypeTo_p_std__logic_error, 0, 0},  {&_swigt__p_FIX__UnsupportedVersion, _p_FIX__UnsupportedVersionTo_p_std__logic_error, 0, 0},{0, 0, 0, 0}};
-static swig_cast_info _swigc__p_std__mapT_std__string_std__string_t__const_iterator[] = {  {&_swigt__p_std__mapT_std__string_std__string_t__const_iterator, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_std__ostream[] = {  {&_swigt__p_std__ostream, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_std__setT_FIX__SessionID_t[] = {  {&_swigt__p_std__setT_FIX__SessionID_t, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_std__setT_std__string_std__lessT_std__string_t_std__allocatorT_std__string_t_t[] = {  {&_swigt__p_std__setT_std__string_std__lessT_std__string_t_std__allocatorT_std__string_t_t, 0, 0, 0},{0, 0, 0, 0}};
@@ -136636,8 +136613,6 @@ static swig_cast_info _swigc__p_std__string[] = {  {&_swigt__p_std__string, 0, 0
 static swig_cast_info _swigc__p_std__string__size_type[] = {  {&_swigt__p_std__string__size_type, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t_t[] = {  {&_swigt__p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t_t, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t_t[] = {  {&_swigt__p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t_t, 0, 0, 0},{0, 0, 0, 0}};
-static swig_cast_info _swigc__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator[] = {  {&_swigt__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator, 0, 0, 0},{0, 0, 0, 0}};
-static swig_cast_info _swigc__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator[] = {  {&_swigt__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_std__vectorT_std__string_t[] = {  {&_swigt__p_std__vectorT_std__string_t, 0, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_swig__ConstIterator[] = {  {&_swigt__p_swig__ConstIterator, 0, 0, 0},  {&_swigt__p_swig__Iterator, _p_swig__IteratorTo_p_swig__ConstIterator, 0, 0},{0, 0, 0, 0}};
 static swig_cast_info _swigc__p_swig__GC_VALUE[] = {  {&_swigt__p_swig__GC_VALUE, 0, 0, 0},{0, 0, 0, 0}};
@@ -136802,12 +136777,9 @@ static swig_cast_info *swig_cast_initial[] = {
   _swigc__p_size_type,
   _swigc__p_ssize_t,
   _swigc__p_std__allocatorT_std__string_t,
-  _swigc__p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__const_iterator,
-  _swigc__p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_std__allocatorT_FIX__FieldMap_p_t_t_t__iterator,
   _swigc__p_std__istream,
   _swigc__p_std__lessT_FIX__SessionID_t,
   _swigc__p_std__logic_error,
-  _swigc__p_std__mapT_std__string_std__string_t__const_iterator,
   _swigc__p_std__ostream,
   _swigc__p_std__setT_FIX__SessionID_t,
   _swigc__p_std__setT_std__string_std__lessT_std__string_t_std__allocatorT_std__string_t_t,
@@ -136815,8 +136787,6 @@ static swig_cast_info *swig_cast_initial[] = {
   _swigc__p_std__string__size_type,
   _swigc__p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__MySQLConnection_t_t,
   _swigc__p_std__unique_ptrT_FIX__DatabaseConnectionPoolT_FIX__PostgreSQLConnection_t_t,
-  _swigc__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__const_iterator,
-  _swigc__p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator,
   _swigc__p_std__vectorT_std__string_t,
   _swigc__p_swig__ConstIterator,
   _swigc__p_swig__GC_VALUE,
@@ -137528,6 +137498,32 @@ SWIGEXPORT void Init_quickfix(void) {
   SwigClassSocketCloseFailed.mark = 0;
   SwigClassSocketCloseFailed.destroy = (void (*)(void *)) free_FIX_SocketCloseFailed;
   SwigClassSocketCloseFailed.trackObjects = 0;
+  
+  SwigClassTm.klass = rb_define_class_under(mQuickfix, "Tm", rb_cObject);
+  SWIG_TypeClientData(SWIGTYPE_p_tm, (void *) &SwigClassTm);
+  rb_define_alloc_func(SwigClassTm.klass, _wrap_Tm_allocate);
+  rb_define_method(SwigClassTm.klass, "initialize", VALUEFUNC(_wrap_new_Tm), -1);
+  rb_define_method(SwigClassTm.klass, "tm_sec=", VALUEFUNC(_wrap_Tm_tm_sec_set), -1);
+  rb_define_method(SwigClassTm.klass, "tm_sec", VALUEFUNC(_wrap_Tm_tm_sec_get), -1);
+  rb_define_method(SwigClassTm.klass, "tm_min=", VALUEFUNC(_wrap_Tm_tm_min_set), -1);
+  rb_define_method(SwigClassTm.klass, "tm_min", VALUEFUNC(_wrap_Tm_tm_min_get), -1);
+  rb_define_method(SwigClassTm.klass, "tm_hour=", VALUEFUNC(_wrap_Tm_tm_hour_set), -1);
+  rb_define_method(SwigClassTm.klass, "tm_hour", VALUEFUNC(_wrap_Tm_tm_hour_get), -1);
+  rb_define_method(SwigClassTm.klass, "tm_mday=", VALUEFUNC(_wrap_Tm_tm_mday_set), -1);
+  rb_define_method(SwigClassTm.klass, "tm_mday", VALUEFUNC(_wrap_Tm_tm_mday_get), -1);
+  rb_define_method(SwigClassTm.klass, "tm_mon=", VALUEFUNC(_wrap_Tm_tm_mon_set), -1);
+  rb_define_method(SwigClassTm.klass, "tm_mon", VALUEFUNC(_wrap_Tm_tm_mon_get), -1);
+  rb_define_method(SwigClassTm.klass, "tm_year=", VALUEFUNC(_wrap_Tm_tm_year_set), -1);
+  rb_define_method(SwigClassTm.klass, "tm_year", VALUEFUNC(_wrap_Tm_tm_year_get), -1);
+  rb_define_method(SwigClassTm.klass, "tm_wday=", VALUEFUNC(_wrap_Tm_tm_wday_set), -1);
+  rb_define_method(SwigClassTm.klass, "tm_wday", VALUEFUNC(_wrap_Tm_tm_wday_get), -1);
+  rb_define_method(SwigClassTm.klass, "tm_yday=", VALUEFUNC(_wrap_Tm_tm_yday_set), -1);
+  rb_define_method(SwigClassTm.klass, "tm_yday", VALUEFUNC(_wrap_Tm_tm_yday_get), -1);
+  rb_define_method(SwigClassTm.klass, "tm_isdst=", VALUEFUNC(_wrap_Tm_tm_isdst_set), -1);
+  rb_define_method(SwigClassTm.klass, "tm_isdst", VALUEFUNC(_wrap_Tm_tm_isdst_get), -1);
+  SwigClassTm.mark = 0;
+  SwigClassTm.destroy = (void (*)(void *)) free_tm;
+  SwigClassTm.trackObjects = 0;
   rb_define_singleton_method(mQuickfix, "PRECISION_FACTOR", VALUEFUNC(_wrap_PRECISION_FACTOR_get), 0);
   
   SwigClassDateTime.klass = rb_define_class_under(mQuickfix, "DateTime", rb_cObject);
@@ -137852,10 +137848,6 @@ SWIGEXPORT void Init_quickfix(void) {
   rb_define_method(SwigClassFieldMap.klass, "calculateString", VALUEFUNC(_wrap_FieldMap_calculateString), -1);
   rb_define_method(SwigClassFieldMap.klass, "calculateLength", VALUEFUNC(_wrap_FieldMap_calculateLength), -1);
   rb_define_method(SwigClassFieldMap.klass, "calculateTotal", VALUEFUNC(_wrap_FieldMap_calculateTotal), -1);
-  rb_define_method(SwigClassFieldMap.klass, "begin", VALUEFUNC(_wrap_FieldMap_begin), -1);
-  rb_define_method(SwigClassFieldMap.klass, "end", VALUEFUNC(_wrap_FieldMap_end), -1);
-  rb_define_method(SwigClassFieldMap.klass, "g_begin", VALUEFUNC(_wrap_FieldMap_g_begin), -1);
-  rb_define_method(SwigClassFieldMap.klass, "g_end", VALUEFUNC(_wrap_FieldMap_g_end), -1);
   SwigClassFieldMap.mark = 0;
   SwigClassFieldMap.destroy = (void (*)(void *)) free_FIX_FieldMap;
   SwigClassFieldMap.trackObjects = 0;
@@ -143812,8 +143804,6 @@ SWIGEXPORT void Init_quickfix(void) {
   rb_define_method(SwigClassDictionary.klass, "setDay", VALUEFUNC(_wrap_Dictionary_setDay), -1);
   rb_define_method(SwigClassDictionary.klass, "has", VALUEFUNC(_wrap_Dictionary_has), -1);
   rb_define_method(SwigClassDictionary.klass, "merge", VALUEFUNC(_wrap_Dictionary_merge), -1);
-  rb_define_method(SwigClassDictionary.klass, "begin", VALUEFUNC(_wrap_Dictionary_begin), -1);
-  rb_define_method(SwigClassDictionary.klass, "end", VALUEFUNC(_wrap_Dictionary_end), -1);
   SwigClassDictionary.mark = 0;
   SwigClassDictionary.destroy = (void (*)(void *)) free_FIX_Dictionary;
   SwigClassDictionary.trackObjects = 0;

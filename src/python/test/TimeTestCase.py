@@ -1,4 +1,6 @@
 import quickfix as fix
+import subprocess
+import sys
 import unittest
 
 class TimeTestCase(unittest.TestCase):
@@ -56,6 +58,25 @@ class TimeTestCase(unittest.TestCase):
 			self.assertFalse(later < earlier or later <= earlier)
 		self.assertTrue(times[0] <= times[0] and times[0] >= times[0])
 		self.assertRaises(TypeError, lambda: times[0] < 5)
+
+	# None ended the process (#411).
+	def test_noTime(self):
+		for make in (fix.UtcTimeStamp, fix.LocalTimeStamp, fix.UtcTimeOnly, fix.LocalTimeOnly, fix.UtcDate, fix.LocalDate):
+			with self.subTest(make=make.__name__):
+				self.assertRaises(TypeError, make, None)
+		self.assertRaises(TypeError, fix.UtcTimeStamp, None, 5)
+		self.assertRaises(TypeError, fix.UtcTimeStamp, None, 5, 3)
+		self.assertRaises(TypeError, fix.FieldMap, None)
+		self.assertRaises(TypeError, fix.Group, 453, 448, None)
+
+	# getTmUtc() gave an object that Python could not read. Nobody freed it, and SWIG said so on stdout (#411).
+	def test_partsOfATime(self):
+		tm = fix.UtcTimeStamp(12, 30, 15, 30, 12, 2026).getTmUtc()
+		self.assertEqual((tm.tm_year, tm.tm_mon, tm.tm_mday), (126, 11, 30))
+		self.assertEqual((tm.tm_hour, tm.tm_min, tm.tm_sec), (12, 30, 15))
+		self.assertEqual(fix.UtcTimeStamp(tm).getMinute(), 30)
+		child = subprocess.run([sys.executable, '-c', 'import quickfix as fix; fix.UtcTimeStamp().getTmUtc()'], capture_output=True)
+		self.assertEqual((child.returncode, child.stdout), (0, b''))
 
 if __name__ == '__main__':
 	unittest.main()

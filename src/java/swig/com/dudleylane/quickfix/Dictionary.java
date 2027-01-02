@@ -119,12 +119,4 @@ public class Dictionary {
     quickfixJNI.Dictionary_merge(swigCPtr, this, Dictionary.getCPtr(arg0), arg0);
   }
 
-  public SWIGTYPE_p_std__mapT_std__string_std__string_t__const_iterator begin() {
-    return new SWIGTYPE_p_std__mapT_std__string_std__string_t__const_iterator(quickfixJNI.Dictionary_begin(swigCPtr, this), true);
-  }
-
-  public SWIGTYPE_p_std__mapT_std__string_std__string_t__const_iterator end() {
-    return new SWIGTYPE_p_std__mapT_std__string_std__string_t__const_iterator(quickfixJNI.Dictionary_end(swigCPtr, this), true);
-  }
-
 }

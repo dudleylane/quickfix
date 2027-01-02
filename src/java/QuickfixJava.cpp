@@ -5123,6 +5123,396 @@ SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_delete_1Session
 }
 
 
+SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1sec_1set(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  arg2 = (int)jarg2; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_sec_set: its object was deleted, or the view ended");
+    return ;
+  }
+  if (arg1) (arg1)->tm_sec = arg2;
+}
+
+
+SWIGEXPORT jint JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1sec_1get(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
+  jint jresult = 0 ;
+  tm *arg1 = (tm *) 0 ;
+  int result;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_sec_get: its object was deleted, or the view ended");
+    return 0;
+  }
+  result = (int) ((arg1)->tm_sec);
+  jresult = (jint)result; 
+  return jresult;
+}
+
+
+SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1min_1set(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  arg2 = (int)jarg2; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_min_set: its object was deleted, or the view ended");
+    return ;
+  }
+  if (arg1) (arg1)->tm_min = arg2;
+}
+
+
+SWIGEXPORT jint JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1min_1get(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
+  jint jresult = 0 ;
+  tm *arg1 = (tm *) 0 ;
+  int result;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_min_get: its object was deleted, or the view ended");
+    return 0;
+  }
+  result = (int) ((arg1)->tm_min);
+  jresult = (jint)result; 
+  return jresult;
+}
+
+
+SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1hour_1set(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  arg2 = (int)jarg2; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_hour_set: its object was deleted, or the view ended");
+    return ;
+  }
+  if (arg1) (arg1)->tm_hour = arg2;
+}
+
+
+SWIGEXPORT jint JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1hour_1get(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
+  jint jresult = 0 ;
+  tm *arg1 = (tm *) 0 ;
+  int result;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_hour_get: its object was deleted, or the view ended");
+    return 0;
+  }
+  result = (int) ((arg1)->tm_hour);
+  jresult = (jint)result; 
+  return jresult;
+}
+
+
+SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1mday_1set(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  arg2 = (int)jarg2; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_mday_set: its object was deleted, or the view ended");
+    return ;
+  }
+  if (arg1) (arg1)->tm_mday = arg2;
+}
+
+
+SWIGEXPORT jint JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1mday_1get(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
+  jint jresult = 0 ;
+  tm *arg1 = (tm *) 0 ;
+  int result;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_mday_get: its object was deleted, or the view ended");
+    return 0;
+  }
+  result = (int) ((arg1)->tm_mday);
+  jresult = (jint)result; 
+  return jresult;
+}
+
+
+SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1mon_1set(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  arg2 = (int)jarg2; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_mon_set: its object was deleted, or the view ended");
+    return ;
+  }
+  if (arg1) (arg1)->tm_mon = arg2;
+}
+
+
+SWIGEXPORT jint JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1mon_1get(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
+  jint jresult = 0 ;
+  tm *arg1 = (tm *) 0 ;
+  int result;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_mon_get: its object was deleted, or the view ended");
+    return 0;
+  }
+  result = (int) ((arg1)->tm_mon);
+  jresult = (jint)result; 
+  return jresult;
+}
+
+
+SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1year_1set(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  arg2 = (int)jarg2; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_year_set: its object was deleted, or the view ended");
+    return ;
+  }
+  if (arg1) (arg1)->tm_year = arg2;
+}
+
+
+SWIGEXPORT jint JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1year_1get(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
+  jint jresult = 0 ;
+  tm *arg1 = (tm *) 0 ;
+  int result;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_year_get: its object was deleted, or the view ended");
+    return 0;
+  }
+  result = (int) ((arg1)->tm_year);
+  jresult = (jint)result; 
+  return jresult;
+}
+
+
+SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1wday_1set(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  arg2 = (int)jarg2; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_wday_set: its object was deleted, or the view ended");
+    return ;
+  }
+  if (arg1) (arg1)->tm_wday = arg2;
+}
+
+
+SWIGEXPORT jint JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1wday_1get(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
+  jint jresult = 0 ;
+  tm *arg1 = (tm *) 0 ;
+  int result;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_wday_get: its object was deleted, or the view ended");
+    return 0;
+  }
+  result = (int) ((arg1)->tm_wday);
+  jresult = (jint)result; 
+  return jresult;
+}
+
+
+SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1yday_1set(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  arg2 = (int)jarg2; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_yday_set: its object was deleted, or the view ended");
+    return ;
+  }
+  if (arg1) (arg1)->tm_yday = arg2;
+}
+
+
+SWIGEXPORT jint JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1yday_1get(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
+  jint jresult = 0 ;
+  tm *arg1 = (tm *) 0 ;
+  int result;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_yday_get: its object was deleted, or the view ended");
+    return 0;
+  }
+  result = (int) ((arg1)->tm_yday);
+  jresult = (jint)result; 
+  return jresult;
+}
+
+
+SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1isdst_1set(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
+  tm *arg1 = (tm *) 0 ;
+  int arg2 ;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  arg2 = (int)jarg2; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_isdst_set: its object was deleted, or the view ended");
+    return ;
+  }
+  if (arg1) (arg1)->tm_isdst = arg2;
+}
+
+
+SWIGEXPORT jint JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Tm_1tm_1isdst_1get(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
+  jint jresult = 0 ;
+  tm *arg1 = (tm *) 0 ;
+  int result;
+  
+  (void)jenv;
+  (void)jcls;
+  (void)jarg1_;
+  arg1 = *(tm **)&jarg1; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Tm_tm_isdst_get: its object was deleted, or the view ended");
+    return 0;
+  }
+  result = (int) ((arg1)->tm_isdst);
+  jresult = (jint)result; 
+  return jresult;
+}
+
+
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1Tm(JNIEnv *jenv, jclass jcls) {
+  jlong jresult = 0 ;
+  tm *result = 0 ;
+  
+  (void)jenv;
+  (void)jcls;
+  {
+    try
+    {
+      result = (tm *)new tm();
+    }
+    catch (const FIX::Exception &e)
+    {
+      QuickfixJava::throwToJava(jenv, e);
+      return 0;
+    }
+    catch (const std::exception &e)
+    {
+      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
+      return 0;
+    }
+    catch (...)
+    {
+      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
+      return 0;
+    }
+  }
+  *(tm **)&jresult = result; 
+  return jresult;
+}
+
+
+SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_delete_1Tm(JNIEnv *jenv, jclass jcls, jlong jarg1) {
+  tm *arg1 = (tm *) 0 ;
+  
+  (void)jenv;
+  (void)jcls;
+  arg1 = *(tm **)&jarg1; 
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "delete_Tm: its object was deleted, or the view ended");
+    return ;
+  }
+  {
+    try
+    {
+      delete arg1;
+    }
+    catch (const FIX::Exception &e)
+    {
+      QuickfixJava::throwToJava(jenv, e);
+      return ;
+    }
+    catch (const std::exception &e)
+    {
+      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
+      return ;
+    }
+    catch (...)
+    {
+      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
+      return ;
+    }
+  }
+}
+
+
 SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_PRECISION_1FACTOR_1get(JNIEnv *jenv, jclass jcls) {
   jlong jresult = 0 ;
   int *result = 0 ;
@@ -6887,7 +7277,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1from
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1fromTm_1_1SWIG_10(JNIEnv *jenv, jclass jcls, jlong jarg1, jint jarg2) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1fromTm_1_1SWIG_10(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
   jlong jresult = 0 ;
   tm *arg1 = 0 ;
   int arg2 ;
@@ -6895,6 +7285,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1from
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1;
   if (!arg1) {
     SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const & is null");
@@ -6927,13 +7318,14 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1from
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1fromTm_1_1SWIG_11(JNIEnv *jenv, jclass jcls, jlong jarg1) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1fromTm_1_1SWIG_11(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
   jlong jresult = 0 ;
   tm *arg1 = 0 ;
   FIX::DateTime result;
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1;
   if (!arg1) {
     SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const & is null");
@@ -6965,7 +7357,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1from
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1fromTm_1_1SWIG_12(JNIEnv *jenv, jclass jcls, jlong jarg1, jint jarg2, jint jarg3) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1fromTm_1_1SWIG_12(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2, jint jarg3) {
   jlong jresult = 0 ;
   tm *arg1 = 0 ;
   int arg2 ;
@@ -6974,6 +7366,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_DateTime_1from
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1;
   if (!arg1) {
     SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const & is null");
@@ -7516,7 +7909,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeSt
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeStamp_1_1SWIG_111(JNIEnv *jenv, jclass jcls, jlong jarg1, jint jarg2) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeStamp_1_1SWIG_111(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -7524,8 +7917,15 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeSt
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
   arg2 = (int)jarg2; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -7552,14 +7952,21 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeSt
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeStamp_1_1SWIG_112(JNIEnv *jenv, jclass jcls, jlong jarg1) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeStamp_1_1SWIG_112(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   FIX::UtcTimeStamp *result = 0 ;
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -7586,7 +7993,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeSt
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeStamp_1_1SWIG_113(JNIEnv *jenv, jclass jcls, jlong jarg1, jint jarg2, jint jarg3) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeStamp_1_1SWIG_113(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2, jint jarg3) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -7595,9 +8002,16 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeSt
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
   arg2 = (int)jarg2; 
   arg3 = (int)jarg3; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -8091,7 +8505,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeStamp_1_1SWIG_110(JNIEnv *jenv, jclass jcls, jlong jarg1, jint jarg2) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeStamp_1_1SWIG_110(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -8099,8 +8513,15 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
   arg2 = (int)jarg2; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -8127,14 +8548,21 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeStamp_1_1SWIG_111(JNIEnv *jenv, jclass jcls, jlong jarg1) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeStamp_1_1SWIG_111(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   FIX::LocalTimeStamp *result = 0 ;
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -8161,7 +8589,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeStamp_1_1SWIG_112(JNIEnv *jenv, jclass jcls, jlong jarg1, jint jarg2, jint jarg3) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeStamp_1_1SWIG_112(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2, jint jarg3) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -8170,9 +8598,16 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
   arg2 = (int)jarg2; 
   arg3 = (int)jarg3; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -8567,7 +9002,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOn
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOnly_1_1SWIG_18(JNIEnv *jenv, jclass jcls, jlong jarg1, jint jarg2) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOnly_1_1SWIG_18(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -8575,8 +9010,15 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOn
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
   arg2 = (int)jarg2; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -8603,14 +9045,21 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOn
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOnly_1_1SWIG_19(JNIEnv *jenv, jclass jcls, jlong jarg1) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOnly_1_1SWIG_19(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   FIX::UtcTimeOnly *result = 0 ;
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -8637,7 +9086,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOn
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOnly_1_1SWIG_110(JNIEnv *jenv, jclass jcls, jlong jarg1, jint jarg2, jint jarg3) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOnly_1_1SWIG_110(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2, jint jarg3) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -8646,9 +9095,16 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcTimeOn
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
   arg2 = (int)jarg2; 
   arg3 = (int)jarg3; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -9043,7 +9499,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeOnly_1_1SWIG_18(JNIEnv *jenv, jclass jcls, jlong jarg1, jint jarg2) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeOnly_1_1SWIG_18(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -9051,8 +9507,15 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
   arg2 = (int)jarg2; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -9079,14 +9542,21 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeOnly_1_1SWIG_19(JNIEnv *jenv, jclass jcls, jlong jarg1) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeOnly_1_1SWIG_19(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   FIX::LocalTimeOnly *result = 0 ;
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -9113,7 +9583,7 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeOnly_1_1SWIG_110(JNIEnv *jenv, jclass jcls, jlong jarg1, jint jarg2, jint jarg3) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTimeOnly_1_1SWIG_110(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_, jint jarg2, jint jarg3) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   int arg2 ;
@@ -9122,9 +9592,16 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalTime
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
   arg2 = (int)jarg2; 
   arg3 = (int)jarg3; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -9363,14 +9840,21 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcDate_1
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcDate_1_1SWIG_14(JNIEnv *jenv, jclass jcls, jlong jarg1) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1UtcDate_1_1SWIG_14(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   FIX::UtcDate *result = 0 ;
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -9609,14 +10093,21 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalDate
 }
 
 
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalDate_1_1SWIG_14(JNIEnv *jenv, jclass jcls, jlong jarg1) {
+SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1LocalDate_1_1SWIG_14(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
   jlong jresult = 0 ;
   tm *arg1 = (tm *) 0 ;
   FIX::LocalDate *result = 0 ;
   
   (void)jenv;
   (void)jcls;
+  (void)jarg1_;
   arg1 = *(tm **)&jarg1; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "tm const * is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -13230,6 +13721,12 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1FieldMap_
   (void)jenv;
   (void)jcls;
   arg1 = *(int **)&jarg1; 
+  
+  if (!arg1) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "int const [] is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -14727,162 +15224,6 @@ SWIGEXPORT jint JNICALL Java_com_dudleylane_quickfix_quickfixJNI_FieldMap_1calcu
     }
   }
   jresult = (jint)result; 
-  return jresult;
-}
-
-
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_FieldMap_1begin_1_1SWIG_10(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
-  jlong jresult = 0 ;
-  FIX::FieldMap *arg1 = (FIX::FieldMap *) 0 ;
-  SwigValueWrapper< std::vector< FIX::FieldBase,ALLOCATOR< FIX::FieldBase > >::iterator > result;
-  
-  (void)jenv;
-  (void)jcls;
-  (void)jarg1_;
-  arg1 = *(FIX::FieldMap **)&jarg1; 
-  if (!arg1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "FieldMap_begin: its object was deleted, or the view ended");
-    return 0;
-  }
-  {
-    try
-    {
-      result = (arg1)->begin();
-    }
-    catch (const FIX::Exception &e)
-    {
-      QuickfixJava::throwToJava(jenv, e);
-      return 0;
-    }
-    catch (const std::exception &e)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
-      return 0;
-    }
-    catch (...)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
-      return 0;
-    }
-  }
-  *(FIX::FieldMap::iterator **)&jresult = new FIX::FieldMap::iterator(result); 
-  return jresult;
-}
-
-
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_FieldMap_1end_1_1SWIG_10(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
-  jlong jresult = 0 ;
-  FIX::FieldMap *arg1 = (FIX::FieldMap *) 0 ;
-  SwigValueWrapper< std::vector< FIX::FieldBase,ALLOCATOR< FIX::FieldBase > >::iterator > result;
-  
-  (void)jenv;
-  (void)jcls;
-  (void)jarg1_;
-  arg1 = *(FIX::FieldMap **)&jarg1; 
-  if (!arg1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "FieldMap_end: its object was deleted, or the view ended");
-    return 0;
-  }
-  {
-    try
-    {
-      result = (arg1)->end();
-    }
-    catch (const FIX::Exception &e)
-    {
-      QuickfixJava::throwToJava(jenv, e);
-      return 0;
-    }
-    catch (const std::exception &e)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
-      return 0;
-    }
-    catch (...)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
-      return 0;
-    }
-  }
-  *(FIX::FieldMap::iterator **)&jresult = new FIX::FieldMap::iterator(result); 
-  return jresult;
-}
-
-
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_FieldMap_1g_1begin_1_1SWIG_10(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
-  jlong jresult = 0 ;
-  FIX::FieldMap *arg1 = (FIX::FieldMap *) 0 ;
-  SwigValueWrapper< std::flat_map< int,std::vector< FIX::FieldMap * > >::iterator > result;
-  
-  (void)jenv;
-  (void)jcls;
-  (void)jarg1_;
-  arg1 = *(FIX::FieldMap **)&jarg1; 
-  if (!arg1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "FieldMap_g_begin: its object was deleted, or the view ended");
-    return 0;
-  }
-  {
-    try
-    {
-      result = (arg1)->g_begin();
-    }
-    catch (const FIX::Exception &e)
-    {
-      QuickfixJava::throwToJava(jenv, e);
-      return 0;
-    }
-    catch (const std::exception &e)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
-      return 0;
-    }
-    catch (...)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
-      return 0;
-    }
-  }
-  *(FIX::FieldMap::g_iterator **)&jresult = new FIX::FieldMap::g_iterator(result); 
-  return jresult;
-}
-
-
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_FieldMap_1g_1end_1_1SWIG_10(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
-  jlong jresult = 0 ;
-  FIX::FieldMap *arg1 = (FIX::FieldMap *) 0 ;
-  SwigValueWrapper< std::flat_map< int,std::vector< FIX::FieldMap * > >::iterator > result;
-  
-  (void)jenv;
-  (void)jcls;
-  (void)jarg1_;
-  arg1 = *(FIX::FieldMap **)&jarg1; 
-  if (!arg1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "FieldMap_g_end: its object was deleted, or the view ended");
-    return 0;
-  }
-  {
-    try
-    {
-      result = (arg1)->g_end();
-    }
-    catch (const FIX::Exception &e)
-    {
-      QuickfixJava::throwToJava(jenv, e);
-      return 0;
-    }
-    catch (const std::exception &e)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
-      return 0;
-    }
-    catch (...)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
-      return 0;
-    }
-  }
-  *(FIX::FieldMap::g_iterator **)&jresult = new FIX::FieldMap::g_iterator(result); 
   return jresult;
 }
 
@@ -19334,6 +19675,12 @@ SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_new_1Group_1_1
   arg1 = (int)jarg1; 
   arg2 = (int)jarg2; 
   arg3 = *(int **)&jarg3; 
+  
+  if (!arg3) {
+    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "int const [] is null");
+    return 0;
+  }
+  
   {
     try
     {
@@ -91344,84 +91691,6 @@ SWIGEXPORT void JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Dictionary_1mer
       return ;
     }
   }
-}
-
-
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Dictionary_1begin(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
-  jlong jresult = 0 ;
-  FIX::Dictionary *arg1 = (FIX::Dictionary *) 0 ;
-  SwigValueWrapper< std::map< std::string,std::string >::const_iterator > result;
-  
-  (void)jenv;
-  (void)jcls;
-  (void)jarg1_;
-  arg1 = *(FIX::Dictionary **)&jarg1; 
-  if (!arg1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Dictionary_begin: its object was deleted, or the view ended");
-    return 0;
-  }
-  {
-    try
-    {
-      result = ((FIX::Dictionary const *)arg1)->begin();
-    }
-    catch (const FIX::Exception &e)
-    {
-      QuickfixJava::throwToJava(jenv, e);
-      return 0;
-    }
-    catch (const std::exception &e)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
-      return 0;
-    }
-    catch (...)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
-      return 0;
-    }
-  }
-  *(FIX::Dictionary::iterator **)&jresult = new FIX::Dictionary::iterator(result); 
-  return jresult;
-}
-
-
-SWIGEXPORT jlong JNICALL Java_com_dudleylane_quickfix_quickfixJNI_Dictionary_1end(JNIEnv *jenv, jclass jcls, jlong jarg1, jobject jarg1_) {
-  jlong jresult = 0 ;
-  FIX::Dictionary *arg1 = (FIX::Dictionary *) 0 ;
-  SwigValueWrapper< std::map< std::string,std::string >::const_iterator > result;
-  
-  (void)jenv;
-  (void)jcls;
-  (void)jarg1_;
-  arg1 = *(FIX::Dictionary **)&jarg1; 
-  if (!arg1) {
-    SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, "Dictionary_end: its object was deleted, or the view ended");
-    return 0;
-  }
-  {
-    try
-    {
-      result = ((FIX::Dictionary const *)arg1)->end();
-    }
-    catch (const FIX::Exception &e)
-    {
-      QuickfixJava::throwToJava(jenv, e);
-      return 0;
-    }
-    catch (const std::exception &e)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, e.what());
-      return 0;
-    }
-    catch (...)
-    {
-      SWIG_JavaThrowException(jenv, SWIG_JavaRuntimeException, "unknown C++ exception");
-      return 0;
-    }
-  }
-  *(FIX::Dictionary::iterator **)&jresult = new FIX::Dictionary::iterator(result); 
-  return jresult;
 }
 
 
