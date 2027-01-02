@@ -21,6 +21,7 @@
 
 #include "Settings.h"
 #include <cstring>
+#include <string>
 
 namespace FIX
 {
@@ -100,8 +101,8 @@ std::string resolveEnvVars(const std::string &str)
                     inBraces = true;
                 }
 
-                // actPos now points at start of var name
-                if (actPos >= sourceLen)
+                // c is the first character of the name, unless the string has ended
+                if (actPos > sourceLen)
                 {
                     break;
                 }
@@ -141,14 +142,14 @@ std::string resolveEnvVars(const std::string &str)
 
 std::istream &operator>>(std::istream &stream, Settings &s)
 {
-    char buffer[1024];
     std::string line;
+    std::size_t number = 0;
     Settings::Sections::iterator section = s.m_sections.end();
-    ;
 
-    while (stream.getline(buffer, sizeof(buffer)))
+    while (std::getline(stream, line))
     {
-        line = string_strip(buffer);
+        ++number;
+        line = string_strip(line);
         if (isComment(line))
         {
             continue;
@@ -156,6 +157,11 @@ std::istream &operator>>(std::istream &stream, Settings &s)
         else if (isSection(line))
         {
             section = s.m_sections.insert(s.m_sections.end(), Dictionary(splitSection(line)));
+        }
+        else if (line.starts_with('['))
+        {
+            // Skipped, such as "[SESSION] # comment", it left the settings that follow to the session before (#372).
+            throw ConfigError("Line " + std::to_string(number) + " is not a heading: " + line);
         }
         else if (isKeyValue(line))
         {
@@ -167,6 +173,11 @@ std::istream &operator>>(std::istream &stream, Settings &s)
             (*section).setString(keyValue.first,
                                  s.m_resolveEnvVars ? resolveEnvVars(keyValue.second) : keyValue.second);
         }
+    }
+    // A read that failed ends the loop like the end of the stream does.
+    if (stream.bad())
+    {
+        throw ConfigError("Settings could not be read beyond line " + std::to_string(number));
     }
     return stream;
 }

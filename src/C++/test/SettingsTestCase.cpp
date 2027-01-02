@@ -20,14 +20,106 @@
 #include "config.h"
 
 #include <Settings.h>
+#include <cstdlib>
+#include <ios>
 #include <sstream>
+#include <string>
+#include <utility>
 
 #include "catch_amalgamated.hpp"
 
 using namespace FIX;
 
+namespace
+{
+Settings settingsOf(const std::string &text, bool resolveEnvVars = false)
+{
+    Settings settings(resolveEnvVars);
+    std::istringstream stream(text);
+    stream >> settings;
+    return settings;
+}
+
+// The value that a setting written as this text has.
+std::string valueOf(const std::string &text, bool resolveEnvVars)
+{
+    return settingsOf("[ONE]\na=" + text + "\n", resolveEnvVars).get("ONE").at(0).getString("a");
+}
+
+// Reads fail where its text ends, as those of a file do when its disk or server is gone.
+struct FailingBuffer : std::stringbuf
+{
+    using std::stringbuf::stringbuf;
+
+    int_type underflow() override
+    {
+        const int_type next = std::stringbuf::underflow();
+        if (next == traits_type::eof())
+        {
+            throw std::ios_base::failure("input/output error");
+        }
+        return next;
+    }
+};
+} // namespace
+
 TEST_CASE("SettingsTests")
 {
+    SECTION("aLineCanHaveAnyLength")
+    {
+        for (std::size_t length : {1023, 1024, 100000})
+        {
+            const std::string comment = "#" + std::string(length - 1, 'x');
+            const std::string value(length - 2, 'x');
+            const Settings settings = settingsOf("[ONE]\n" + comment + "\na=1\nb=" + value + "\nc=3\n[TWO]\n");
+            const Dictionary one = settings.get("ONE").at(0);
+            CHECK(one.has("a"));
+            CHECK((one.has("b") && one.getString("b") == value));
+            CHECK(one.has("c"));
+            CHECK(settings.get("TWO").size() == 1);
+        }
+    }
+
+    SECTION("aLineThatBeginsWithABracketIsAHeading")
+    {
+        for (const std::string line : {"[TWO] # second", "[TWO", "[TWO];", "["})
+        {
+            CHECK_THROWS_MATCHES(settingsOf("[ONE]\n# one\n\na=1\n" + line + "\na=2\n"), ConfigError,
+                                 Catch::Matchers::Message("Configuration failed: Line 5 is not a heading: " + line));
+        }
+        CHECK(settingsOf("[ONE]\na=1\n  [ TWO ]\t\na=2\n").get("TWO").size() == 1);
+        // Within a comment or a value a bracket is a character like any other.
+        CHECK(settingsOf("[ONE]\n#[TWO\na=[TWO\n").get("ONE").at(0).getString("a") == "[TWO");
+    }
+
+    SECTION("aFailedReadIsNotTheEndOfTheFile")
+    {
+        FailingBuffer buffer("[ONE]\na=1\nb=");
+        std::istream stream(&buffer);
+        Settings settings;
+        CHECK_THROWS_MATCHES(
+            stream >> settings, ConfigError,
+            Catch::Matchers::Message("Configuration failed: Settings could not be read beyond line 2"));
+    }
+
+    SECTION("aValueCanNameEnvironmentVariables")
+    {
+        setenv("Q", "one", 1);
+        setenv("QF_SETTING", "two", 1);
+        unsetenv("QF_UNSET");
+        for (const auto &[text, value] :
+             {std::pair("$QF_SETTING", "two"), std::pair("$QF_SETTING/x", "two/x"), std::pair("${QF_SETTING}x", "twox"),
+              std::pair("$(QF_SETTING)x", "twox"), std::pair("$Q", "one"), std::pair("x$Q", "xone"),
+              std::pair("$Q$Q", "oneone"), std::pair("${Q}", "one"), std::pair("x$QF_UNSET", "x"),
+              std::pair("x$", "x$"), std::pair("\\$Q", "$Q")})
+        {
+            CHECK(valueOf(text, true) == value);
+        }
+        CHECK(valueOf("$Q", false) == "$Q");
+        unsetenv("Q");
+        unsetenv("QF_SETTING");
+    }
+
     SECTION("readFromIstream")
     {
         Settings object;
