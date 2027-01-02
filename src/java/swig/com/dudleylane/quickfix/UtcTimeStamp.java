@@ -96,16 +96,16 @@ public class UtcTimeStamp extends DateTime {
     this(quickfixJNI.new_UtcTimeStamp__SWIG_10(time, fraction, precision), true);
   }
 
-  public UtcTimeStamp(SWIGTYPE_p_tm time, int millisecond) {
-    this(quickfixJNI.new_UtcTimeStamp__SWIG_11(Proxies.cPtr(SWIGTYPE_p_tm.getCPtr(time), time), millisecond), true);
+  public UtcTimeStamp(Tm time, int millisecond) {
+    this(quickfixJNI.new_UtcTimeStamp__SWIG_11(Proxies.cPtr(Tm.getCPtr(time), time), time, millisecond), true);
   }
 
-  public UtcTimeStamp(SWIGTYPE_p_tm time) {
-    this(quickfixJNI.new_UtcTimeStamp__SWIG_12(Proxies.cPtr(SWIGTYPE_p_tm.getCPtr(time), time)), true);
+  public UtcTimeStamp(Tm time) {
+    this(quickfixJNI.new_UtcTimeStamp__SWIG_12(Proxies.cPtr(Tm.getCPtr(time), time), time), true);
   }
 
-  public UtcTimeStamp(SWIGTYPE_p_tm time, int fraction, int precision) {
-    this(quickfixJNI.new_UtcTimeStamp__SWIG_13(Proxies.cPtr(SWIGTYPE_p_tm.getCPtr(time), time), fraction, precision), true);
+  public UtcTimeStamp(Tm time, int fraction, int precision) {
+    this(quickfixJNI.new_UtcTimeStamp__SWIG_13(Proxies.cPtr(Tm.getCPtr(time), time), time, fraction, precision), true);
   }
 
   public void setCurrent() {

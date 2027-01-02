@@ -153,8 +153,8 @@ public class DateTime implements Comparable<DateTime> {
     return quickfixJNI.DateTime_getTimeT(swigCPtr, this);
   }
 
-  public SWIGTYPE_p_tm getTmUtc() {
-    return new SWIGTYPE_p_tm(quickfixJNI.DateTime_getTmUtc(swigCPtr, this), true);
+  public Tm getTmUtc() {
+    return new Tm(quickfixJNI.DateTime_getTmUtc(swigCPtr, this), true);
   }
 
   public void setYMD(int year, int month, int day) {
@@ -253,16 +253,16 @@ public class DateTime implements Comparable<DateTime> {
     return new DateTime(quickfixJNI.DateTime_fromLocalTimeT__SWIG_2(t, fraction, precision), true);
   }
 
-  public static DateTime fromTm(SWIGTYPE_p_tm tm, int millis) {
-    return new DateTime(quickfixJNI.DateTime_fromTm__SWIG_0(SWIGTYPE_p_tm.getCPtr(tm), millis), true);
+  public static DateTime fromTm(Tm Tm, int millis) {
+    return new DateTime(quickfixJNI.DateTime_fromTm__SWIG_0(Tm.getCPtr(Tm), Tm, millis), true);
   }
 
-  public static DateTime fromTm(SWIGTYPE_p_tm tm) {
-    return new DateTime(quickfixJNI.DateTime_fromTm__SWIG_1(SWIGTYPE_p_tm.getCPtr(tm)), true);
+  public static DateTime fromTm(Tm Tm) {
+    return new DateTime(quickfixJNI.DateTime_fromTm__SWIG_1(Tm.getCPtr(Tm), Tm), true);
   }
 
-  public static DateTime fromTm(SWIGTYPE_p_tm tm, int fraction, int precision) {
-    return new DateTime(quickfixJNI.DateTime_fromTm__SWIG_2(SWIGTYPE_p_tm.getCPtr(tm), fraction, precision), true);
+  public static DateTime fromTm(Tm Tm, int fraction, int precision) {
+    return new DateTime(quickfixJNI.DateTime_fromTm__SWIG_2(Tm.getCPtr(Tm), Tm, fraction, precision), true);
   }
 
   public static int julianDate(int year, int month, int day) {

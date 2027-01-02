@@ -80,16 +80,16 @@ public class UtcTimeOnly extends DateTime {
     this(quickfixJNI.new_UtcTimeOnly__SWIG_7(time, fraction, precision), true);
   }
 
-  public UtcTimeOnly(SWIGTYPE_p_tm time, int millisecond) {
-    this(quickfixJNI.new_UtcTimeOnly__SWIG_8(Proxies.cPtr(SWIGTYPE_p_tm.getCPtr(time), time), millisecond), true);
+  public UtcTimeOnly(Tm time, int millisecond) {
+    this(quickfixJNI.new_UtcTimeOnly__SWIG_8(Proxies.cPtr(Tm.getCPtr(time), time), time, millisecond), true);
   }
 
-  public UtcTimeOnly(SWIGTYPE_p_tm time) {
-    this(quickfixJNI.new_UtcTimeOnly__SWIG_9(Proxies.cPtr(SWIGTYPE_p_tm.getCPtr(time), time)), true);
+  public UtcTimeOnly(Tm time) {
+    this(quickfixJNI.new_UtcTimeOnly__SWIG_9(Proxies.cPtr(Tm.getCPtr(time), time), time), true);
   }
 
-  public UtcTimeOnly(SWIGTYPE_p_tm time, int fraction, int precision) {
-    this(quickfixJNI.new_UtcTimeOnly__SWIG_10(Proxies.cPtr(SWIGTYPE_p_tm.getCPtr(time), time), fraction, precision), true);
+  public UtcTimeOnly(Tm time, int fraction, int precision) {
+    this(quickfixJNI.new_UtcTimeOnly__SWIG_10(Proxies.cPtr(Tm.getCPtr(time), time), time, fraction, precision), true);
   }
 
   public void setCurrent() {

@@ -218,22 +218,6 @@ public class FieldMap {
     return quickfixJNI.FieldMap_calculateTotal__SWIG_1(swigCPtr, this);
   }
 
-  public SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator begin() {
-    return new SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator(quickfixJNI.FieldMap_begin__SWIG_0(swigCPtr, this), true);
-  }
-
-  public SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator end() {
-    return new SWIGTYPE_p_std__vectorT_FIX__FieldBase_ALLOCATORT_FIX__FieldBase_t_t__iterator(quickfixJNI.FieldMap_end__SWIG_0(swigCPtr, this), true);
-  }
-
-  public SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_t_t__iterator g_begin() {
-    return new SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_t_t__iterator(quickfixJNI.FieldMap_g_begin__SWIG_0(swigCPtr, this), true);
-  }
-
-  public SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_t_t__iterator g_end() {
-    return new SWIGTYPE_p_std__flat_mapT_int_std__vectorT_FIX__FieldMap_p_t_t__iterator(quickfixJNI.FieldMap_g_end__SWIG_0(swigCPtr, this), true);
-  }
-
   public byte[] getFieldBytes(int tag) {
     return quickfixJNI.FieldMap_getFieldBytes(swigCPtr, this, tag);
   }

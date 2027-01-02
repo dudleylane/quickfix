@@ -64,8 +64,8 @@ public class UtcDate extends DateTime {
     this(quickfixJNI.new_UtcDate__SWIG_3(sec), true);
   }
 
-  public UtcDate(SWIGTYPE_p_tm time) {
-    this(quickfixJNI.new_UtcDate__SWIG_4(Proxies.cPtr(SWIGTYPE_p_tm.getCPtr(time), time)), true);
+  public UtcDate(Tm time) {
+    this(quickfixJNI.new_UtcDate__SWIG_4(Proxies.cPtr(Tm.getCPtr(time), time), time), true);
   }
 
   public void setCurrent() {

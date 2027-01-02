@@ -88,16 +88,16 @@ public class LocalTimeStamp extends DateTime {
     this(quickfixJNI.new_LocalTimeStamp__SWIG_9(time, fraction, precision), true);
   }
 
-  public LocalTimeStamp(SWIGTYPE_p_tm time, int millisecond) {
-    this(quickfixJNI.new_LocalTimeStamp__SWIG_10(Proxies.cPtr(SWIGTYPE_p_tm.getCPtr(time), time), millisecond), true);
+  public LocalTimeStamp(Tm time, int millisecond) {
+    this(quickfixJNI.new_LocalTimeStamp__SWIG_10(Proxies.cPtr(Tm.getCPtr(time), time), time, millisecond), true);
   }
 
-  public LocalTimeStamp(SWIGTYPE_p_tm time) {
-    this(quickfixJNI.new_LocalTimeStamp__SWIG_11(Proxies.cPtr(SWIGTYPE_p_tm.getCPtr(time), time)), true);
+  public LocalTimeStamp(Tm time) {
+    this(quickfixJNI.new_LocalTimeStamp__SWIG_11(Proxies.cPtr(Tm.getCPtr(time), time), time), true);
   }
 
-  public LocalTimeStamp(SWIGTYPE_p_tm time, int fraction, int precision) {
-    this(quickfixJNI.new_LocalTimeStamp__SWIG_12(Proxies.cPtr(SWIGTYPE_p_tm.getCPtr(time), time), fraction, precision), true);
+  public LocalTimeStamp(Tm time, int fraction, int precision) {
+    this(quickfixJNI.new_LocalTimeStamp__SWIG_12(Proxies.cPtr(Tm.getCPtr(time), time), time, fraction, precision), true);
   }
 
   public void setCurrent() {

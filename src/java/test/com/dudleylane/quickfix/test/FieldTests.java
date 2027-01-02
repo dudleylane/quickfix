@@ -56,4 +56,23 @@ public class FieldTests {
         Check.equal(2026, times.last().getYear(), "the latest");
         Check.equal(2, times.last().getSecond(), "its second");
     }
+
+    /** A null ended the JVM (#411). */
+    public void testNoTime() {
+        Check.raises(NullPointerException.class, () -> new UtcTimeStamp((Tm) null));
+        Check.raises(NullPointerException.class, () -> new LocalTimeOnly((Tm) null, 5));
+        Check.raises(NullPointerException.class, () -> new UtcDate((Tm) null));
+        Check.raises(NullPointerException.class, () -> new FieldMap((SWIGTYPE_p_int) null));
+        Check.raises(NullPointerException.class, () -> new Group(453, 448, (SWIGTYPE_p_int) null));
+    }
+
+    /** getTmUtc() gave an object that Java could not read, and nobody freed it (#411). */
+    public void testPartsOfATime() {
+        Tm tm = new UtcTimeStamp(12, 30, 15, 30, 12, 2026).getTmUtc();
+        Check.equal(126, tm.getTm_year(), "years since 1900");
+        Check.equal(11, tm.getTm_mon(), "months since January");
+        Check.equal(30, tm.getTm_mday(), "the day");
+        Check.equal(12, tm.getTm_hour(), "the hour");
+        Check.equal(30, new UtcTimeStamp(tm).getMinute(), "and back");
+    }
 }
