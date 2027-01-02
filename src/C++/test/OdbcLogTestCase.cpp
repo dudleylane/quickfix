@@ -187,4 +187,12 @@ TEST_CASE_METHOD(odbcLogFixture, "OdbcConnectionTests")
     }
 }
 
+// A log that cannot connect leaves nothing behind (#358): it left its SessionID. The leak checker of an
+// AddressSanitizer build is what sees that. The assertions only say that the connection was refused.
+TEST_CASE("RefusedOdbcLogTests")
+{
+    const SessionID sessionID("FIX.4.2", "REFUSED", "TEST");
+    CHECK_THROWS_AS(OdbcLog(sessionID, "quickfix", "", "DRIVER={no such driver};"), ConfigError);
+}
+
 #endif

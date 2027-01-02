@@ -281,6 +281,7 @@ remains in git history.
 - **Database logs keep every message** (GHSA-fm48-pp7q-jcrj, `c4f8ab22`): `PostgreSQLLog` and `OdbcLog` lost the row of a message holding bytes that the database's encoding does not allow, and cut one short at a NUL. They write such bytes as `\x` and two hex digits; `doc/html/generating_databases.html` gives the format
 - **A refused query keeps its connection** (#322): `PostgreSQLConnection` and `OdbcConnection` answered every failed query with a new connection and then sent the query again, so a log whose user lacked a grant made a new connection for every message, on the thread that logs. They now remake the connection only when it is lost. A query that the server refused is sent again on the same connection, as on MySQL, because a refusal can pass: a deadlock's victim or a lock's timeout
 - **A database log says that it loses rows** (#321): `MySQLLog`, `PostgreSQLLog` and `OdbcLog` never looked at whether a row had been written, so a missing grant or a full disk lost every row without a word. A log now reports its first lost row on `stderr` at once, with the server's reason, then at most one line a minute with the number lost since, and one line when it writes rows again
+- **A database log that cannot connect leaves nothing behind** (#358): `MySQLLog`, `PostgreSQLLog` and `OdbcLog` made their `SessionID` before they connected, and a refused connection left it behind, 238 bytes or more a time. No sanitizer build had compiled the database backends. CI's two do now, and run their test cases
 - **A database store is reset whole or not at all** (#324): `reset()` deleted the session's messages and then set its numbers, each statement committed by itself. A failure in between left a session with its old numbers and no messages, so a later ResendRequest was answered with gap fills. Both statements are now one transaction, which is repeated whole if the connection was lost
 - **An unexpected exception ends one connection, not the process** (#360): what no handler of `Session::next()` expected left it on a transport's thread, where nothing catches it, and every session ended with the process. GHSA-vph7-89v6-883g and GHSA-r3vw-v9c7-cv5f were two ways to that; each was fixed at its cause. Such an exception, from the engine or from an application's callback, is now written to the session's log as "Unexpected error", the connection is ended and the message is not counted. The callbacks that run outside `next()`, when a connection comes or goes, are contained in the same way (#364). Only FIX's own exceptions are contained: any other from a callback still ends the process.
 - **A store that fails keeps its numbers** (GHSA-4w83-2jpp-wx36, `c7285f81`): a store's `refresh()` and `reset()` either work, or throw `IOException` and leave the numbers as they were, a rule that `MessageStore.h` now states. `Session::setResponder()` turns a connection down when the store fails, where the exception used to end the process
@@ -750,7 +751,8 @@ These recipes are how changes are checked under ThreadSanitizer and AddressSanit
 them for anything touching locking, object lifetime, or the repeating-group arena.
 
 CI runs them too (#92): the `sanitizers` job builds with the ASan + UBSan recipe below and with
-TSan on the default allocator, and for every change runs `ut` and the acceptance
+TSan on the default allocator, both with the three database backends on (#358). For every change it
+runs `ut`, the database cases against the runner's servers, and the acceptance
 suite in both transports, which fails on a leak or a TSan report because `runat.sh` fails when `at`
 exits non-zero. The concurrent-churn run below stays a local check.
 
@@ -845,6 +847,11 @@ cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
 cmake --build build-asan -j$(nproc)
 build-asan/out/ut --quickfix-config-file test/cfg/ut.cfg --quickfix-spec-path spec
 ```
+
+To check the database stores and logs too, add `-DHAVE_MYSQL=ON -DHAVE_POSTGRESQL=ON -DHAVE_ODBC=ON`
+to either recipe. Their cases need the servers that `CONTRIBUTING.md` sets up; the filter
+`'*MySQL*,*PostgreSQL*,*Odbc*'` runs them alone. `src/C++/config.h` is tracked and records the
+options, so restore it afterwards.
 
 The acceptance suite runs under the ASan build too: point `test/at` at `build-asan/out/at` and run
 `./runat.sh 54321` and `./runat.sh 54321 -t`. Until #84 that could not report a leak — `at` never

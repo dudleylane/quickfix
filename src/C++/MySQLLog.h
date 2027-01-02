@@ -45,6 +45,7 @@
 #include "MySQLConnection.h"
 #include "SessionSettings.h"
 #include <fstream>
+#include <memory>
 #include <string>
 
 namespace FIX
@@ -81,7 +82,7 @@ private:
     std::string m_eventTable;
     MySQLConnection *m_pConnection;
     MySQLConnectionPool *m_pConnectionPool;
-    SessionID *m_pSessionID;
+    std::unique_ptr<SessionID> m_pSessionID; // owned: a constructor that cannot connect throws (#358)
 };
 
 /// Creates a MySQL based implementation of Log.

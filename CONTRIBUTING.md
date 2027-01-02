@@ -278,8 +278,9 @@ done one after another (`test/lanes.sh`, #297), the long ones divided among seve
 (#392): they mostly wait on timers and the acceptance harness rather than compute. Every suite that
 binds a port runs through `test/isolate.sh`, in its own user, network and PID namespaces, so the
 fixed ports and `runat.sh`'s `killall` belong to one lane each. That needs unprivileged user
-namespaces, which the stock kernel allows. The database lane needs the host's servers, so it takes a
-lock in `~/.cache/quickfix-ci/` instead. The `pt`
+namespaces, which the stock kernel allows. The database lanes, one in the Debug job and one in each
+sanitizer job, need the host's servers, so they take a lock in `~/.cache/quickfix-ci/` instead and
+run one at a time. The `pt`
 gate is a job of its own that runs after the others and waits for an idle machine again,
 waiving nothing, QuantLib's CI included: a timing is what load spoils. The jobs
 that run the suites have time limits with room for a run beside QuantLib's CI, where builds have
@@ -357,7 +358,8 @@ rewrites — that file is tracked.
 
 Lanes then run `ut` in that configuration, so the stores are exercised rather than just
 linked. The PostgreSQL cases run against the runner's server, and the ODBC ones reach the same
-server through psqlODBC.
+server through psqlODBC. Both sanitizer builds have the three options on as well, and a lane in
+each runs the database cases alone (#358).
 
 The MySQL store and log run against a MySQL 8.4 container, which `test/mysqlserver.sh start` brings
 up on `127.0.0.1:61306` with the schema from `src/sql/mysql` and a `quickfix` user without a password.

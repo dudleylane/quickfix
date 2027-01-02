@@ -528,17 +528,7 @@ jobs:
         # removes what an earlier run left, but only if there is a next run, and
         # this machine has other work to do.
         if: always() && matrix.configuration == 'Debug'
-        shell: bash
-        run: |
-          # Only while no run holds the database lock. Another run's database
-          # lane may own the container by now, and its own stop removes it.
-          lock="$HOME/.cache/quickfix-ci/database.lock"
-          mkdir -p "${lock%/*}"
-          flock -n -E 75 "$lock" test/mysqlserver.sh stop || {
-            status=$?
-            [ "$status" -eq 75 ] || exit "$status"
-            echo "another run holds the database lock; its stop removes the container"
-          }
+        run: test/mysqlserver.sh release
 
       - name: Run performance tests
         # Release-only: pt benchmarks against the Debug build are noise.
@@ -563,7 +553,9 @@ jobs:
     # reports (#15). Neither enables the
     # TBB allocator, which would hide FieldMap::Fields and the send queues
     # from ASan. The build goes to the default lib/, so the test links are
-    # this job's own.
+    # this job's own. Both have the three database backends on (#358), which
+    # no sanitizer build had: they handle a counterparty's text and the
+    # database's.
     name: ${{ matrix.sanitizer }}
     needs: idle
     if: needs.idle.outputs.tested == ''
@@ -608,6 +600,7 @@ jobs:
         shell: bash
         run: |
           cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Debug -DHAVE_SSL=ON \
+            -DHAVE_MYSQL=ON -DHAVE_POSTGRESQL=ON -DHAVE_ODBC=ON \
             -DCMAKE_CXX_FLAGS="${{ matrix.compile }}" \
             -DCMAKE_EXE_LINKER_FLAGS="${{ matrix.link }}" \
             -DCMAKE_SHARED_LINKER_FLAGS="${{ matrix.link }}" \
@@ -625,7 +618,8 @@ jobs:
         run: test/ccache.sh report
 
       - name: Run the suites side by side
-        # As in the build job (test/lanes.sh, #297): ut; under ASan + UBSan the
+        # As in the build job (test/lanes.sh, #297): ut; the database cases,
+        # which need the servers and wait for them; under ASan + UBSan the
         # three bindings' suites, with the sanitizer runtime preloaded into
         # their interpreters (#116); and the acceptance suite on the reactor
         # and on the threaded transport. TSan builds no bindings: in an
@@ -636,10 +630,15 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.bindings }}" = ON ]; then
-            test/lanes.sh ut:7 ruby-asan:3 python-asan java-asan acceptance acceptance-threaded
+            test/lanes.sh ut:7 database ruby-asan:3 python-asan java-asan acceptance acceptance-threaded
           else
-            test/lanes.sh ut:7 acceptance acceptance-threaded
+            test/lanes.sh ut:7 database acceptance acceptance-threaded
           fi
+
+      - name: Stop the MySQL server
+        # As in the build job.
+        if: always()
+        run: test/mysqlserver.sh release
 
   pt:
     # The regression gate (#93): the base's pt and this one, run alternately
