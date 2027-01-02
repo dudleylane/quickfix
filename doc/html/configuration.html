@@ -242,7 +242,9 @@ DataDictionary=somewhere/FIX42.xml
           <td><b>EndDay</b></td>
 
           <td>For week long sessions, the ending day of week for
-          the session. Use in combination with EndTime.</td>
+          the session. Use in combination with EndTime. If it is the
+          same day as StartDay, the session lasts a week, and EndTime
+          must not be after StartTime.</td>
 
           <td>Day of week in English using any abbreviation (i.e.
           mo, mon, mond, monda, monday are all valid)</td>
@@ -288,7 +290,9 @@ DataDictionary=somewhere/FIX42.xml
           <td><b>LogoutDay</b></td>
 
           <td>For week long sessions, the day of week
-          the session logs out. Use in combination with LogoutTime.</td>
+          the session logs out. Use in combination with LogoutTime.
+          If it is the same day as LogonDay, LogoutTime must not be
+          after LogonTime.</td>
 
           <td>Day of week in English using any abbreviation (i.e.
           mo, mon, mond, monda, monday are all valid)</td>
@@ -1261,7 +1265,8 @@ AppDataDictionary.FIX.4.4=FIX44.xml
 
           <td>Use database connection pools. When possible,
           sessions will share a single database connection.
-          Otherwise each session gets its own connection.</td>
+          Otherwise each session gets its own connection. Set it in
+          [DEFAULT]: in a session's settings it has no effect.</td>
 
           <td>Y<br>
           N</td>
@@ -1332,7 +1337,8 @@ AppDataDictionary.FIX.4.4=FIX44.xml
 
           <td>Use database connection pools. When possible,
           sessions will share a single database connection.
-          Otherwise each session gets its own connection.</td>
+          Otherwise each session gets its own connection. Set it in
+          [DEFAULT]: in a session's settings it has no effect.</td>
 
           <td>Y<br>
           N</td>
@@ -1529,7 +1535,8 @@ AppDataDictionary.FIX.4.4=FIX44.xml
 
           <td>Use database connection pools. When possible,
           sessions will share a single database connection.
-          Otherwise each session gets its own connection.</td>
+          Otherwise each session gets its own connection. Set it in
+          [DEFAULT]: in a session's settings it has no effect.</td>
 
           <td>Y<br>N</td>
 
@@ -1631,7 +1638,8 @@ AppDataDictionary.FIX.4.4=FIX44.xml
 
           <td>Use database connection pools. When possible,
           sessions will share a single database connection.
-          Otherwise each session gets its own connection.</td>
+          Otherwise each session gets its own connection. Set it in
+          [DEFAULT]: in a session's settings it has no effect.</td>
 
           <td>Y<br>
           N</td>

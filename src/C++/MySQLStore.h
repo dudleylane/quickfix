@@ -62,22 +62,15 @@ public:
     MySQLStoreFactory(const SessionSettings &settings)
         : m_settings(settings), m_useSettings(true), m_useDictionary(false)
     {
-        bool poolConnections = false;
-        try
-        {
-            poolConnections = settings.get().getBool(MYSQL_STORE_USECONNECTIONPOOL);
-        }
-        catch (ConfigError &)
-        {
-        }
-
-        m_connectionPoolPtr = MySQLConnectionPoolPtr(new MySQLConnectionPool(poolConnections));
+        m_connectionPoolPtr = MySQLConnectionPoolPtr(
+            new MySQLConnectionPool(useConnectionPool(settings.get(), MYSQL_STORE_USECONNECTIONPOOL)));
     }
 
     MySQLStoreFactory(const Dictionary &dictionary)
         : m_dictionary(dictionary), m_useSettings(false), m_useDictionary(true)
     {
-        m_connectionPoolPtr = MySQLConnectionPoolPtr(new MySQLConnectionPool(false));
+        m_connectionPoolPtr = MySQLConnectionPoolPtr(
+            new MySQLConnectionPool(useConnectionPool(dictionary, MYSQL_STORE_USECONNECTIONPOOL)));
     }
 
     MySQLStoreFactory(const std::string &database, const std::string &user, const std::string &password,

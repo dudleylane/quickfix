@@ -1572,6 +1572,8 @@ QUICKFIX_RUBY_EXCEPTION
 %include "../C++/SSLSocketAcceptor.h"
 %include "../C++/SSLSocketInitiator.h"
 %include "../C++/DatabaseConnectionID.h"
+// Reads a setting for the constructors of the database factories; nothing for a script (#353).
+%ignore FIX::useConnectionPool;
 %include "../C++/DatabaseConnectionPool.h"
 %include "../C++/MySQLConnection.h"
 %include "../C++/MySQLStore.h"

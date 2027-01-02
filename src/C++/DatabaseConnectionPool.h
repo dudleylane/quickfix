@@ -27,11 +27,19 @@
 #endif
 
 #include "DatabaseConnectionID.h"
+#include "Dictionary.h"
 #include <map>
 #include <string>
 
 namespace FIX
 {
+/// Whether these settings ask for a pool: N if they do not say, and an error if what they say is neither Y nor N
+/// (#353).
+inline bool useConnectionPool(const Dictionary &settings, const std::string &key) EXCEPT(ConfigError)
+{
+    return settings.has(key) && settings.getBool(key);
+}
+
 template <typename T> class DatabaseConnectionPool
 {
 public:

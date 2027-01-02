@@ -97,16 +97,8 @@ public:
 
     MySQLLogFactory(const SessionSettings &settings) : m_settings(settings), m_useSettings(true)
     {
-        bool poolConnections = false;
-        try
-        {
-            poolConnections = settings.get().getBool(MYSQL_LOG_USECONNECTIONPOOL);
-        }
-        catch (ConfigError &)
-        {
-        }
-
-        m_connectionPoolPtr = MySQLConnectionPoolPtr(new MySQLConnectionPool(poolConnections));
+        m_connectionPoolPtr = MySQLConnectionPoolPtr(
+            new MySQLConnectionPool(useConnectionPool(settings.get(), MYSQL_LOG_USECONNECTIONPOOL)));
     }
 
     MySQLLogFactory(const std::string &database, const std::string &user, const std::string &password,

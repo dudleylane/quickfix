@@ -22,6 +22,7 @@
 #ifdef HAVE_MYSQL
 
 #include "DatabaseLogTestCase.h"
+#include "DatabasePoolChecks.h"
 #include <MySQLLog.h>
 #include <PortSetting.h>
 
@@ -131,6 +132,14 @@ TEST_CASE_METHOD(mySQLLogFixture, "MySQLLogTests")
         refused.setString(MYSQL_LOG_PORT, GENERATE("-1", "65536", "not a number"));
         MySQLLogFactory factory(settingsFor(refused));
         CHECK_THROWS_AS(factory.create(plain), ConfigError);
+    }
+
+    SECTION("thePoolSettingIsYOrN")
+    {
+        checkPoolSetting(
+            MYSQL_LOG_USECONNECTIONPOOL,
+            [](const Dictionary &settings) { return MySQLLogFactory(poolSessions(settings)); },
+            [](MySQLLogFactory &factory, const SessionID &sessionID) { return factory.create(sessionID); });
     }
 
     SECTION("aPooledConnectionOutlivesAnyOneLog")
