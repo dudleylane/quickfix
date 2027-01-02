@@ -31,6 +31,7 @@
 #include <future>
 #include <memory>
 #include <netinet/in.h>
+#include <poll.h>
 #include <set>
 #include <sys/socket.h>
 #include <thread>
@@ -217,6 +218,29 @@ TEST_CASE("UtilityTests")
     SECTION("socketPeername_SocketDoesNotExist_SocketNameUnknown")
     {
         CHECK(std::string("UNKNOWN") == socket_peername(1000));
+    }
+
+    // getpeername() has no answer any more then, and an acceptor's log called the client UNKNOWN (#354).
+    SECTION("socketPeername_ConnectionReset_SocketNameFound")
+    {
+        const socket_handle listener = socket_createAcceptor(0, true);
+        const socket_handle client = socket_createConnector();
+        CHECK(socket_connect(client, "127.0.0.1", socket_hostport(listener)) == 0);
+        const socket_handle accepted = socket_accept(listener);
+        const linger atOnce{1, 0};
+        ::setsockopt(client, SOL_SOCKET, SO_LINGER, &atOnce, sizeof(atOnce));
+        ::close(client);
+        pollfd reset{accepted, POLLIN, 0};
+        CHECK(::poll(&reset, 1, 5000) == 1);
+        CHECK(std::string("127.0.0.1") == socket_peername(accepted));
+        ::close(accepted);
+        ::close(listener);
+    }
+
+    SECTION("socketGetLastError_NamesTheError")
+    {
+        errno = ECONNRESET;
+        CHECK("errno 104: Connection reset by peer" == socket_get_last_error());
     }
 
     SECTION("spawnThread_True")

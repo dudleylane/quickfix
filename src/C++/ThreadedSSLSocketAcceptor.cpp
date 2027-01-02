@@ -506,8 +506,6 @@ THREAD_PROC ThreadedSSLSocketAcceptor::socketAcceptorThread(void *p)
         SSL_clear(ssl);
         BIO *sBio = BIO_new_socket(socket, BIO_CLOSE); // unfortunately OpenSSL uses int as socket handle
         SSL_set_bio(ssl, sBio, sBio);
-        // TODO - check this
-        SSL_set_app_data(ssl, pAcceptor->revocationStore());
         SSL_set_verify_result(ssl, X509_V_OK);
 
         ConnectionThreadInfo *info = new ConnectionThreadInfo(pAcceptor, pConnection);
@@ -571,8 +569,14 @@ THREAD_PROC ThreadedSSLSocketAcceptor::socketConnectionThread(void *p)
 
     socket_handle socket = pConnection->getSocket();
 
-    if (acceptSSLConnection(pConnection->getSocket(), pConnection->sslObject(), pAcceptor->getLog(),
-                            pAcceptor->m_verify) != 0)
+    int refused = 0;
+    {
+        PeerCertificateNotes certificate(pConnection->sslObject());
+        refused = acceptSSLConnection(pConnection->getSocket(), pConnection->sslObject(), pAcceptor->getLog(),
+                                      pAcceptor->m_verify);
+        certificate.log(pAcceptor->getLog());
+    }
+    if (refused != 0)
     {
         if (pAcceptor->getLog())
         {

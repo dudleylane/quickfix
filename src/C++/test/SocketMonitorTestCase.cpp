@@ -221,6 +221,29 @@ TEST_CASE("SocketMonitorPeerDisconnectTests")
         CHECK(strategy.events + strategy.errors > 0);
     }
 
+    SECTION("aSocketInErrorAloneIsRead")
+    {
+        // poll() reports a reset without POLLIN if it comes at the moment the system processes the reset. The monitor
+        // then dropped the connection unread, and no log said why it had ended (#354). A UDP socket whose datagram was
+        // refused is reported like that every time.
+        const int refused = ::socket(AF_INET, SOCK_DGRAM, 0);
+        sockaddr_in nobody{};
+        nobody.sin_family = AF_INET;
+        nobody.sin_port = htons(1);
+        nobody.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        REQUIRE(::connect(refused, reinterpret_cast<sockaddr *>(&nobody), sizeof(nobody)) == 0);
+        REQUIRE(::send(refused, "", 1, 0) == 1);
+        pollfd reported{refused, POLLIN, 0};
+        REQUIRE(::poll(&reported, 1, 1000) == 1);
+        REQUIRE(reported.revents == POLLERR);
+        REQUIRE(monitor.addRead(refused));
+
+        RecordingStrategy strategy(refused);
+        monitor.block(strategy);
+        CHECK(strategy.events == 1);
+        CHECK(strategy.errors == 1);
+    }
+
     SECTION("unixPeerCloseIsReported")
     {
         int pair[2];

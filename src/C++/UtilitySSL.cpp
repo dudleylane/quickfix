@@ -113,8 +113,10 @@
 
 #if (HAVE_SSL > 0)
 
+#include <cerrno>
 #include <new>
 #include <pthread.h>
+#include <system_error>
 #include <vector>
 
 #include "Mutex.h"
@@ -535,194 +537,10 @@ static void ssl_rand_seed(void)
 
 int caListX509NameCmp(const X509_NAME *const *a, const X509_NAME *const *b) { return (X509_NAME_cmp(*a, *b)); }
 
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-int lookupX509Store(X509_STORE *pStore, int nType, X509_NAME *pName, X509_OBJECT *pObj)
-{
-    X509_STORE_CTX pStoreCtx;
-    int rc;
-
-    X509_STORE_CTX_init(&pStoreCtx, pStore, 0, 0);
-    rc = X509_STORE_get_by_subject(&pStoreCtx, nType, pName, pObj);
-    X509_STORE_CTX_cleanup(&pStoreCtx);
-    return rc;
-}
-
-int callbackVerifyCRL(int ok, X509_STORE_CTX *ctx, X509_STORE *revStore)
-{
-    X509_OBJECT obj;
-    X509_NAME *subject;
-    X509_NAME *issuer;
-    X509 *xs;
-    X509_CRL *crl;
-    X509_REVOKED *revoked;
-    long serial;
-    BIO *bio;
-    int i, n, rc;
-    char *cp;
-    char *cp2;
-
-    if (revStore == 0)
-    {
-        return ok;
-    }
-
-    /*
-     * Determine certificate ingredients in advance
-     */
-    xs = X509_STORE_CTX_get_current_cert(ctx);
-    subject = X509_get_subject_name(xs);
-    issuer = X509_get_issuer_name(xs);
-
-    /*
-     * Try to retrieve a CRL corresponding to the _subject_ of
-     * the current certificate in order to verify it's integrity.
-     */
-    memset((char *)&obj, 0, sizeof(obj));
-    rc = lookupX509Store(revStore, X509_LU_CRL, subject, &obj);
-    crl = obj.data.crl;
-    if (rc > 0 && crl != 0)
-    {
-        bio = BIO_new(BIO_s_mem());
-        BIO_printf(bio, "lastUpdate: ");
-        ASN1_UTCTIME_print(bio, X509_CRL_get_lastUpdate(crl));
-        BIO_printf(bio, ", nextUpdate: ");
-        ASN1_UTCTIME_print(bio, X509_CRL_get_nextUpdate(crl));
-        n = BIO_pending(bio);
-        cp = (char *)malloc(n + 1);
-        n = BIO_read(bio, cp, n);
-        cp[n] = 0;
-        BIO_free(bio);
-        cp2 = X509_NAME_oneline(subject, NULL, 0);
-        printf("CA CRL: Issuer: %s, %s\n", cp2, cp);
-        free(cp2);
-        free(cp);
-
-        /*
-         * Verify the signature on this CRL
-         */
-        if (X509_CRL_verify(crl, X509_get_pubkey(xs)) <= 0)
-        {
-            printf("Invalid signature on CRL\n");
-            X509_STORE_CTX_set_error(ctx, X509_V_ERR_CRL_SIGNATURE_FAILURE);
-            X509_OBJECT_free_contents(&obj);
-            return 0;
-        }
-
-        /*
-         * Check date of CRL to make sure it's not expired
-         */
-        i = X509_cmp_current_time(X509_CRL_get_nextUpdate(crl));
-        if (i == 0)
-        {
-            printf("Found CRL has invalid nextUpdate field\n");
-            X509_STORE_CTX_set_error(ctx, X509_V_ERR_ERROR_IN_CRL_NEXT_UPDATE_FIELD);
-            X509_OBJECT_free_contents(&obj);
-            return 0;
-        }
-        if (i < 0)
-        {
-            printf("Found CRL is expired - revoking all certificates until you get "
-                   "updated CRL\n");
-            X509_STORE_CTX_set_error(ctx, X509_V_ERR_CRL_HAS_EXPIRED);
-            X509_OBJECT_free_contents(&obj);
-            return false;
-        }
-        X509_OBJECT_free_contents(&obj);
-    }
-
-    /*
-     * Try to retrieve a CRL corresponding to the _issuer_ of
-     * the current certificate in order to check for revocation.
-     */
-    memset((char *)&obj, 0, sizeof(obj));
-    rc = lookupX509Store(revStore, X509_LU_CRL, issuer, &obj);
-    crl = obj.data.crl;
-    if (rc > 0 && crl != NULL)
-    {
-        /*
-         * Check if the current certificate is revoked by this CRL
-         */
-        n = sk_X509_REVOKED_num(X509_CRL_get_REVOKED(crl));
-        for (i = 0; i < n; i++)
-        {
-            revoked = sk_X509_REVOKED_value(X509_CRL_get_REVOKED(crl), i);
-            if (ASN1_INTEGER_cmp(revoked->serialNumber, X509_get_serialNumber(xs)) == 0)
-            {
-                serial = ASN1_INTEGER_get(revoked->serialNumber);
-                cp = X509_NAME_oneline(issuer, NULL, 0);
-                printf("Certificate with serial %ld (0x%lX) revoked per CRL from "
-                       "issuer %s\n",
-                       serial, serial, cp);
-                free(cp);
-                X509_STORE_CTX_set_error(ctx, X509_V_ERR_CERT_REVOKED);
-                X509_OBJECT_free_contents(&obj);
-                return 0;
-            }
-        }
-        X509_OBJECT_free_contents(&obj);
-    }
-    return ok;
-}
-#endif
-
 int callbackVerify(int ok, X509_STORE_CTX *ctx)
 {
-    X509 *xs;
-    int errnum;
-    int errdepth;
-    char *cp;
-    char *cp2;
-
-    /*
-     * Get verify ingredients
-     */
-    xs = X509_STORE_CTX_get_current_cert(ctx);
-    errnum = X509_STORE_CTX_get_error(ctx);
-    errdepth = X509_STORE_CTX_get_error_depth(ctx);
-
-    /*
-     * Log verification information
-     */
-    cp = X509_NAME_oneline(X509_get_subject_name(xs), NULL, 0);
-    cp2 = X509_NAME_oneline(X509_get_issuer_name(xs), NULL, 0);
-    printf("Certificate Verification: depth: %d, subject: %s, issuer: %s\n", errdepth, cp != NULL ? cp : "-unknown-",
-           cp2 != NULL ? cp2 : "-unknown");
-
-    if (cp)
-    {
-        free(cp);
-    }
-    if (cp2)
-    {
-        free(cp2);
-    }
-
-#if (OPENSSL_VERSION_NUMBER < 0x10100000L)
-    /*
-     * Additionally perform CRL-based revocation checks
-     */
-    if (ok)
-    {
-        SSL *ssl = (SSL *)X509_STORE_CTX_get_app_data(ctx);
-        X509_STORE *revStore = (X509_STORE *)SSL_get_app_data(ssl);
-        ok = callbackVerifyCRL(ok, ctx, revStore);
-        if (!ok)
-        {
-            errnum = X509_STORE_CTX_get_error(ctx);
-        }
-    }
-#endif
-
-    /*
-     * If we already know it's not ok, log the real reason
-     */
-    if (!ok)
-    {
-        printf("Certificate Verification: Error (%d): %s\n", errnum, X509_verify_cert_error_string(errnum));
-        ERR_print_errors_fp(stderr);
-    }
-
-    return (ok);
+    PeerCertificateNotes::add(ok, ctx);
+    return ok;
 }
 
 int typeofSSLAlgo(X509 *pCert, EVP_PKEY *pKey)
@@ -1727,9 +1545,6 @@ int acceptSSLConnection(socket_handle socket, SSL *ssl, Log *log, int verify)
     int rc;
     int result = -1;
     time_t timeout = time(0) + 10;
-#ifdef __TOS_AIX__
-    int retries = 0;
-#endif
 #ifndef _MSC_VER
     // The deadline is checked between handshake attempts, so on a blocking socket
     // a peer that sends nothing would hold the calling thread for as long as it
@@ -1809,95 +1624,23 @@ int acceptSSLConnection(socket_handle socket, SSL *ssl, Log *log, int verify)
                 ;
                 return result;
             }
-            else if (result == SSL_ERROR_SYSCALL)
+            else if (result == SSL_ERROR_SYSCALL && errno == EINTR)
             {
-#ifdef __TOS_AIX__
-                if (errno == EINTR)
-                {
-                    continue;
-                }
-                else if (errno == EAGAIN)
-                {
-                    // Please refer:
-                    // http://community.emailogy.com/scripts/wa-COMMUNITY.exe?A2=ind0303&L=lstsrv-l&O=A&P=19558
-                    // http://mirt.net/pipermail/stunnel-users/2007-May/001570.html
-                    ++retries;
-                    if (retries <= 100)
-                    {
-                        if (log)
-                        {
-                            log->onEvent("EAGAIN received during SSL handshake, trying again");
-                        }
-                        process_sleep(0.005);
-                        continue;
-                    }
-                }
-                if (errno > 0)
-                {
-                    if (log)
-                    {
-                        log->onEvent(
-                            std::string("SSL handshake interrupted by system, errno " + IntConvertor::convert(errno)));
-                    }
-                }
-                else if (log)
-                {
-                    log->onEvent("Spurious SSL handshake interrupt");
-                }
-#elif defined(_MSC_VER)
-                // MS Windows will not set errno, but WSEGetLastError() must be queried
-                int lastSocketError = WSAGetLastError();
-                if ((lastSocketError == WSAEINTR) || (lastSocketError == WSAEWOULDBLOCK))
-                {
-                    continue;
-                }
-                if (log)
-                {
-                    log->onEvent(std::string("SSL handshake interrupted by system, system error ") +
-                                 IntConvertor::convert(lastSocketError) + " socket " + std::to_string(socket));
-                }
-
-#else
-                if (errno == EINTR)
-                {
-                    continue;
-                }
-                if (errno > 0)
-                {
-                    if (log)
-                    {
-                        log->onEvent(std::string("SSL handshake interrupted by system, errno ") +
-                                     IntConvertor::convert(errno));
-                    }
-                }
-                else if (log)
-                {
-                    log->onEvent("Spurious SSL handshake interrupt");
-                }
-#endif
-                SSL_set_shutdown(ssl, SSL_RECEIVED_SHUTDOWN);
-                ssl_socket_close(socket, ssl);
-                return result;
+                continue;
             }
             else
             {
                 /*
                  * Ok, anything else is a fatal error
                  */
-                unsigned long err = ERR_get_error();
+                const std::vector<std::string> reasons = sslFailureReasons(result);
                 if (log)
                 {
                     log->onEvent("SSL handshake failed");
-                }
-
-                while (err)
-                {
-                    if (log)
+                    for (const std::string &reason : reasons)
                     {
-                        const char *reason = ERR_reason_error_string(err);
-                        log->onEvent(std::string("SSL failure reason: ") + (reason ? reason : "unknown"));
+                        log->onEvent("SSL failure reason: " + reason);
                     }
-                    err = ERR_get_error();
                 }
 
                 /*
@@ -1939,6 +1682,94 @@ int acceptSSLConnection(socket_handle socket, SSL *ssl, Log *log, int verify)
         ssl_socket_close(socket, ssl);
     }
     return result;
+}
+
+std::vector<std::string> sslFailureReasons(int error)
+{
+    const int systemError = errno;
+    std::vector<std::string> reasons;
+    for (unsigned long queued = ERR_get_error(); queued != 0; queued = ERR_get_error())
+    {
+        const char *reason = ERR_reason_error_string(queued);
+        reasons.push_back(reason ? reason : "unknown");
+    }
+    if (reasons.empty() && error == SSL_ERROR_SYSCALL && systemError != 0)
+    {
+        reasons.push_back(std::generic_category().message(systemError));
+    }
+    return reasons;
+}
+
+namespace
+{
+// Where an SSL object keeps the PeerCertificateNotes that listen to it. Its app data is left to others, since
+// callbackVerify() can be used on any SSL object.
+int notesIndex()
+{
+    static const int index = SSL_get_ex_new_index(0, nullptr, nullptr, nullptr, nullptr);
+    return index;
+}
+
+// Cut to the buffer, however long the peer's names are, and without control characters.
+std::string oneLine(const X509_NAME *name)
+{
+    char text[256] = "";
+    X509_NAME_oneline(name, text, sizeof(text));
+    return text;
+}
+} // namespace
+
+PeerCertificateNotes::PeerCertificateNotes(SSL *ssl) : m_ssl(ssl) { SSL_set_ex_data(m_ssl, notesIndex(), this); }
+
+PeerCertificateNotes::~PeerCertificateNotes() { SSL_set_ex_data(m_ssl, notesIndex(), nullptr); }
+
+void PeerCertificateNotes::log(Log *log)
+{
+    std::vector<std::string> notes;
+    notes.swap(m_notes);
+    for (const std::string &note : notes)
+    {
+        if (log)
+        {
+            log->onEvent(note);
+        }
+    }
+}
+
+void PeerCertificateNotes::add(int ok, X509_STORE_CTX *ctx)
+{
+    const SSL *ssl = static_cast<const SSL *>(X509_STORE_CTX_get_ex_data(ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
+    PeerCertificateNotes *notes =
+        ssl ? static_cast<PeerCertificateNotes *>(SSL_get_ex_data(ssl, notesIndex())) : nullptr;
+    // OpenSSL asks about each certificate of the chain, the peer's own at depth 0. Of those it accepts only that one is
+    // worth a line.
+    const bool peersOwn = X509_STORE_CTX_get_error_depth(ctx) == 0;
+    if (!notes || (ok && !peersOwn))
+    {
+        return;
+    }
+    try
+    {
+        std::string whose = "no certificate";
+        if (const X509 *certificate = X509_STORE_CTX_get_current_cert(ctx))
+        {
+            whose = oneLine(X509_get_subject_name(certificate)) + ", issued by " +
+                    oneLine(X509_get_issuer_name(certificate));
+        }
+        const X509 *own = X509_STORE_CTX_get0_cert(ctx);
+        if (!peersOwn && own)
+        {
+            whose += ", in the chain of " + oneLine(X509_get_subject_name(own));
+        }
+        notes->m_notes.push_back(ok ? "Peer certificate: " + whose
+                                    : "Peer certificate refused: " +
+                                          std::string(X509_verify_cert_error_string(X509_STORE_CTX_get_error(ctx))) +
+                                          ": " + whose);
+    }
+    catch (const std::bad_alloc &)
+    {
+        // The handshake goes on, without the line: no exception may leave a function that OpenSSL calls.
+    }
 }
 
 int checkSSLClient(SSL *ssl, Log *log, int verify)

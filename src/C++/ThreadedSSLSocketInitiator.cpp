@@ -543,33 +543,45 @@ THREAD_PROC ThreadedSSLSocketInitiator::socketThread(void *p)
     int rc = 0;
     int err = SSL_ERROR_NONE;
     bool tooLong = false;
-    for (;;)
     {
-        ERR_clear_error();
-        rc = SSL_connect(pConnection->sslObject());
-        err = rc <= 0 ? SSL_get_error(pConnection->sslObject(), rc) : SSL_ERROR_NONE;
-        if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE)
+        PeerCertificateNotes certificate(pConnection->sslObject());
+        for (;;)
         {
-            break;
+            ERR_clear_error();
+            rc = SSL_connect(pConnection->sslObject());
+            err = rc <= 0 ? SSL_get_error(pConnection->sslObject(), rc) : SSL_ERROR_NONE;
+            if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE)
+            {
+                break;
+            }
+            const auto left =
+                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+            if (left.count() <= 0)
+            {
+                tooLong = true;
+                break;
+            }
+            pollfd ready = {socket, static_cast<short>(err == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT), 0};
+            if (::poll(&ready, 1, static_cast<int>(left.count())) < 0 && errno != EINTR)
+            {
+                break;
+            }
         }
-        const auto left =
-            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
-        if (left.count() <= 0)
+        const std::vector<std::string> reasons = sslFailureReasons(err);
+        ::fcntl(socket, F_SETFL, socketFlags);
+        if (rc <= 0)
         {
-            tooLong = true;
-            break;
+            pInitiator->getLog()->onEvent(tooLong ? std::string("SSL Handshake took too long to complete")
+                                                  : "SSL_connect failed with SSL error " + IntConvertor::convert(err));
+            for (const std::string &reason : reasons)
+            {
+                pInitiator->getLog()->onEvent("SSL failure reason: " + reason);
+            }
         }
-        pollfd ready = {socket, static_cast<short>(err == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT), 0};
-        if (::poll(&ready, 1, static_cast<int>(left.count())) < 0 && errno != EINTR)
-        {
-            break;
-        }
+        certificate.log(pInitiator->getLog());
     }
-    ::fcntl(socket, F_SETFL, socketFlags);
     if (rc <= 0)
     {
-        pInitiator->getLog()->onEvent(tooLong ? std::string("SSL Handshake took too long to complete")
-                                              : "SSL_connect failed with SSL error " + IntConvertor::convert(err));
         pConnection->disconnect();
         SSL *ssl = pConnection->sslObject();
         delete pConnection;

@@ -378,8 +378,6 @@ void SSLSocketAcceptor::onConnect(SocketServer &server, socket_handle a, socket_
     SSL_clear(ssl);
     BIO *sBio = BIO_new_socket(s, BIO_NOCLOSE); // Unfortunately OpenSSL assumes socket is int
     SSL_set_bio(ssl, sBio, sBio);
-    // TODO - check this
-    SSL_set_app_data(ssl, m_revocationStore);
     SSL_set_verify_result(ssl, X509_V_OK);
 
     SSLSocketConnection *sconn = new SSLSocketConnection(s, ssl, sessions, &server.getMonitor());
@@ -438,11 +436,11 @@ SSLSocketAcceptor::HandshakeStep SSLSocketAcceptor::stepHandshake(SSLSocketConne
         }
         else
         {
+            const std::vector<std::string> reasons = sslFailureReasons(err);
             getLog()->onEvent("SSL handshake failed");
-            for (unsigned long e = ERR_get_error(); e != 0; e = ERR_get_error())
+            for (const std::string &reason : reasons)
             {
-                const char *reason = ERR_reason_error_string(e);
-                getLog()->onEvent(std::string("SSL failure reason: ") + (reason ? reason : "unknown"));
+                getLog()->onEvent("SSL failure reason: " + reason);
             }
         }
     }
@@ -458,7 +456,14 @@ bool SSLSocketAcceptor::advanceHandshake(SocketServer &server, PendingHandshakes
         return true;
     }
 
-    switch (stepHandshake(connection))
+    HandshakeStep step;
+    {
+        PeerCertificateNotes certificate(connection->sslObject());
+        step = stepHandshake(connection);
+        certificate.log(getLog());
+    }
+
+    switch (step)
     {
     case HANDSHAKE_IN_PROGRESS:
         return true;
@@ -615,13 +620,14 @@ bool SSLSocketAcceptor::onData(SocketServer &server, socket_handle s)
     return pSocketConnection->read(*this, server);
 }
 
-void SSLSocketAcceptor::onDisconnect(SocketServer &, socket_handle s)
+void SSLSocketAcceptor::onDisconnect(SocketServer &server, socket_handle s)
 {
     PendingHandshakes::iterator pending = m_pendingHandshakes.find(s);
     if (pending != m_pendingHandshakes.end())
     {
-        delete pending->second.connection;
-        m_pendingHandshakes.erase(pending);
+        // A client that resets its connection at once is reported in error before its handshake has taken a step. This
+        // one fails, and logs why (#354).
+        advanceHandshake(server, pending);
         return;
     }
 

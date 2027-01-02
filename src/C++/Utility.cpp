@@ -522,7 +522,7 @@ std::string socket_get_last_error()
     LocalFree(s);
 #else
     int errorNumber = errno;
-    errorMessage << "Winsock error " << errorNumber << ": " << strerror(errorNumber);
+    errorMessage << "errno " << errorNumber << ": " << strerror(errorNumber);
 #endif
     return errorMessage.str();
 }
@@ -689,7 +689,12 @@ const char *socket_peername(socket_handle socket)
     socklen_t len = sizeof(addr);
     if (getpeername(socket, (struct sockaddr *)&addr, &len) < 0)
     {
-        return "UNKNOWN";
+        // Refused once the peer has reset the connection. The system still knows whose it was (#354).
+        len = sizeof(addr);
+        if (getsockopt(socket, SOL_SOCKET, SO_PEERNAME, &addr, &len) < 0)
+        {
+            return "UNKNOWN";
+        }
     }
     char *result = inet_ntoa(addr.sin_addr);
     if (result)

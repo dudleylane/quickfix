@@ -329,17 +329,11 @@ bool ThreadedSSLSocketConnection::read()
                     }
                     else
                     {
-                        std::string error = socket_error();
-
-                        if (m_pSession)
+                        const std::string error =
+                            "SSL read error <" + IntConvertor::convert(errCodeSSL) + "> " + socket_error();
+                        if (Log *log = m_pSession ? m_pSession->getLog() : m_pLog)
                         {
-                            m_pSession->getLog()->onEvent("SSL read error <" + IntConvertor::convert(errCodeSSL) +
-                                                          "> " + error);
-                        }
-                        else
-                        {
-                            std::cerr << UtcTimeStampConvertor::convert(UtcTimeStamp::now()) << "SSL read error <"
-                                      << IntConvertor::convert(errCodeSSL) << "> " << error << std::endl;
+                            log->onEvent(error);
                         }
 
                         throw SocketRecvFailed(size);
