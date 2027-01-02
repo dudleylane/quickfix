@@ -253,6 +253,8 @@ struct DateTime
         result.tm_hour = hour;
         result.tm_min = minute;
         result.tm_sec = second;
+        result.tm_wday = getWeekDay() - 1;
+        result.tm_yday = m_date - julianDate(year, 1, 1);
         result.tm_isdst = -1;
 
         return result;
