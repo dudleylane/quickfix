@@ -315,7 +315,10 @@ void SocketMonitor::processPollList(Strategy &strategy, struct pollfd *pfds, uns
 {
     for (unsigned i = 0; i < pfds_size; ++i)
     {
-        if ((pfds[i].revents & POLLIN) || (pfds[i].revents & POLLPRI))
+        // A socket in error is read before it is reported so, since the read says why. A reset reports POLLIN along
+        // with POLLERR, but POLLERR alone if poll() comes at the moment the system processes it (#354).
+        const bool failedRead = (pfds[i].revents & POLLERR) && m_readSockets.find(pfds[i].fd) != m_readSockets.end();
+        if ((pfds[i].revents & POLLIN) || (pfds[i].revents & POLLPRI) || failedRead)
         {
             processRead(strategy, pfds[i].fd);
         }

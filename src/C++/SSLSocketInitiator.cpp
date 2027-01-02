@@ -462,27 +462,14 @@ SSLHandshakeStatus SSLSocketInitiator::handshakeSSL(SSLSocketConnection *connect
             }
             return SSL_HANDSHAKE_IN_PROGRESS;
         }
-        else if (err == SSL_ERROR_SYSCALL)
-        {
-            getLog()->onEvent("SSL_connect failed with SSL error " + IntConvertor::convert(err) + ". Error stack:");
-
-            char errorBuffer[512];
-            unsigned long systemError;
-
-            while ((systemError = ERR_get_error()) != 0)
-            {
-                ERR_error_string_n(systemError, errorBuffer, sizeof(errorBuffer));
-                getLog()->onEvent(errorBuffer);
-            }
-            getLog()->onEvent("End of error stack");
-
-            getLog()->onEvent(socket_get_last_error());
-
-            return SSL_HANDSHAKE_FAILED;
-        }
         else
         {
+            const std::vector<std::string> reasons = sslFailureReasons(err);
             getLog()->onEvent("SSL_connect failed with SSL error " + IntConvertor::convert(err));
+            for (const std::string &reason : reasons)
+            {
+                getLog()->onEvent("SSL failure reason: " + reason);
+            }
             return SSL_HANDSHAKE_FAILED;
         }
     }
@@ -520,7 +507,12 @@ void SSLSocketInitiator::handshakeSSLAndHandleConnection(SocketConnector &connec
     }
     SSLSocketConnection *pSocketConnection = i->second;
 
-    SSLHandshakeStatus sslHandshakeStatus = handshakeSSL(pSocketConnection);
+    SSLHandshakeStatus sslHandshakeStatus;
+    {
+        PeerCertificateNotes certificate(pSocketConnection->sslObject());
+        sslHandshakeStatus = handshakeSSL(pSocketConnection);
+        certificate.log(getLog());
+    }
 
     if (sslHandshakeStatus == SSL_HANDSHAKE_SUCCEDED)
     {

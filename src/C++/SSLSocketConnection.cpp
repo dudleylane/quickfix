@@ -397,6 +397,10 @@ bool SSLSocketConnection::read(SSLSocketAcceptor &acceptor, SocketServer &server
         {
             m_pSession->getLog()->onEvent(e.what());
         }
+        else if (acceptor.getLog())
+        {
+            acceptor.getLog()->onEvent(e.detail);
+        }
         server.getMonitor().drop(m_socket);
     }
     catch (InvalidMessage &)
@@ -465,19 +469,13 @@ void SSLSocketConnection::readFromSocket() EXCEPT(SocketRecvFailed)
             }
             else
             {
-                std::string error = socket_error();
-
-                if (m_pSession)
+                const std::string error =
+                    "SSL read error <" + IntConvertor::convert(errCodeSSL) + "> " + socket_error();
+                if (!m_pSession)
                 {
-                    m_pSession->getLog()->onEvent("SSL read error <" + IntConvertor::convert(errCodeSSL) + "> " +
-                                                  error);
+                    throw SocketRecvFailed(error); // read() has the acceptor, whose log it is for (#354)
                 }
-                else
-                {
-                    std::cerr << UtcTimeStampConvertor::convert(UtcTimeStamp::now()) << "SSL read error <"
-                              << IntConvertor::convert(errCodeSSL) << "> " << error << std::endl;
-                }
-
+                m_pSession->getLog()->onEvent(error);
                 throw SocketRecvFailed(size);
             }
         }

@@ -24,6 +24,13 @@ public:
         return ("\n" + m_recorded).find("\n" + entry + "\n") != std::string::npos;
     }
 
+    // Whether any entry has this text in it.
+    bool contain(const std::string &text)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_recorded.find(text) != std::string::npos;
+    }
+
 private:
     class RecordingLog : public NullLog
     {

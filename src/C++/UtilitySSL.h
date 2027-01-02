@@ -127,6 +127,8 @@
 #include "Utility.h"
 
 #include <dirent.h>
+#include <string>
+#include <vector>
 
 #include "openssl/err.h"
 #include "openssl/ssl.h" // SSL and SSL_CTX for SSL connections
@@ -192,9 +194,7 @@ extern "C"
 
     int caListX509NameCmp(const X509_NAME *const *a, const X509_NAME *const *b);
     STACK_OF(X509_NAME) * findCAList(const char *cpCAfile, const char *cpCApath);
-    int lookupX509Store(X509_STORE *pStore, int nType, X509_NAME *pName, X509_OBJECT *pObj);
     int callbackVerify(int ok, X509_STORE_CTX *ctx);
-    int callbackVerifyCRL(int ok, X509_STORE_CTX *ctx, X509_STORE *revStore);
     X509_STORE *createX509Store(const char *cpFile, const char *cpPath);
     X509 *readX509(FILE *fp, X509 **x509, passPhraseHandleCallbackType cb, void *passwordCallbackParam);
     EVP_PKEY *readPrivateKey(FILE *fp, EVP_PKEY **key, passPhraseHandleCallbackType cb, void *passwordCallbackParam);
@@ -270,6 +270,33 @@ int acceptSSLConnection(socket_handle socket, SSL *ssl, Log *log, int verify);
 /// X509 verification result if that failed, or 2 if a certificate is required
 /// and none was presented. Logs why, and shuts nothing down.
 int checkSSLClient(SSL *ssl, Log *log, int verify);
+
+/// Why the TLS call that has just failed on this thread did, where error is what SSL_get_error() said of it: OpenSSL's
+/// reasons, or the system's if it has none, as for a connection that was reset. Empties OpenSSL's error queue. Called
+/// before anything is logged: a Log can use OpenSSL itself, a database's client for one, and it can change errno.
+std::vector<std::string> sslFailureReasons(int error);
+
+/// Hears what callbackVerify() finds out about the peer's certificates while it lives, for one step of a handshake. The
+/// transport logs that once OpenSSL has returned: a Log is the application's, which may throw or call the engine back,
+/// and callbackVerify() runs inside OpenSSL. Ends before the SSL object does.
+class PeerCertificateNotes
+{
+public:
+    explicit PeerCertificateNotes(SSL *ssl);
+    ~PeerCertificateNotes();
+    PeerCertificateNotes(const PeerCertificateNotes &) = delete;
+    PeerCertificateNotes &operator=(const PeerCertificateNotes &) = delete;
+
+    /// Whose certificate the peer has, or why one of its chain was refused; nothing if none was looked at.
+    void log(Log *log);
+
+    /// For callbackVerify().
+    static void add(int ok, X509_STORE_CTX *ctx);
+
+private:
+    SSL *m_ssl;
+    std::vector<std::string> m_notes;
+};
 
 /**
  * Check if a string is an IP address (IPv4 or IPv6).

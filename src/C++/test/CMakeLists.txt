@@ -66,6 +66,7 @@ if (QUICKFIX_TESTS)
   ${PROJECT_SOURCE_DIR}/src/C++/test/UtilityTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/UtilitySSLTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/VersionTestCase.cpp
+  ${PROJECT_SOURCE_DIR}/src/C++/test/SSLCertificateLogTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SSLInitiatorPeerNameTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SSLSocketAcceptorTestCase.cpp
   ${PROJECT_SOURCE_DIR}/src/C++/test/SSLTransportTestCase.cpp)
